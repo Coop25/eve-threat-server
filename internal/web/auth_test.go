@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -112,7 +111,7 @@ func newEnv(t *testing.T) *env {
 			AuthorizeURL:      discord.URL + "/authorize",
 			TokenURL:          discord.URL + "/token",
 			UserURL:           discord.URL + "/me",
-			TrustedProxies:    []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")},
+			TrustedProxies:    testTrustedProxies(t, "127.0.0.0/8,::1/128", nil),
 		},
 		OnUserRemoved: func(id string) {
 			e.mu.Lock()

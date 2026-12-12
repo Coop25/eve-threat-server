@@ -78,7 +78,7 @@ func (a *authService) clientIP(r *http.Request) string {
 	if header == "" {
 		header = "CF-Connecting-IP"
 	}
-	if len(a.cfg.TrustedProxies) == 0 || !a.trusted(peer) {
+	if !a.trusted(peer) {
 		return peer
 	}
 	values := strings.Split(strings.Join(r.Header.Values(header), ","), ",")
@@ -104,12 +104,7 @@ func (a *authService) trusted(ip string) bool {
 		return false
 	}
 	addr = addr.Unmap()
-	for _, p := range a.cfg.TrustedProxies {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return a.cfg.TrustedProxies.contains(addr)
 }
 
 // limiterKey buckets IPv6 clients by /64 (one subscriber typically owns a

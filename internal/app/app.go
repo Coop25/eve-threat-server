@@ -8,7 +8,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -106,7 +105,10 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		return stopAll(w, err)
 	}
 
-	deps := webDeps(cfg, st)
+	deps, err := webDeps(cfg, st)
+	if err != nil {
+		return stopAll(w, err)
+	}
 	deps.Hub = hub
 	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
@@ -184,7 +186,11 @@ func listener(l net.Listener, addr string) (net.Listener, error) {
 }
 
 // webDeps builds the web server's dependencies from the configuration.
-func webDeps(cfg config.Config, st *store.Store) web.Deps {
+func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
+	trusted, err := web.ParseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return web.Deps{}, fmt.Errorf("ETS_TRUSTED_PROXIES: %w", err)
+	}
 	redirect := cfg.DiscordRedirectURL
 	if redirect == "" && cfg.PublicBaseURL != "" {
 		redirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/callback"
@@ -205,27 +211,8 @@ func webDeps(cfg config.Config, st *store.Store) web.Deps {
 			SessionSecret:     cfg.SessionSecret,
 			SuperAdminUserIDs: cfg.SuperAdminUserIDs,
 			CookieSecure:      cfg.CookieSecure,
-			TrustedProxies:    trustedProxies(cfg.TrustedProxies),
+			TrustedProxies:    trusted,
 			ClientIPHeader:    cfg.ClientIPHeader,
 		},
-	}
-}
-
-// trustedProxies parses CIDRs or bare IPs; invalid entries are logged and skipped.
-func trustedProxies(entries []string) []netip.Prefix {
-	var out []netip.Prefix
-	for _, e := range entries {
-		e = strings.TrimSpace(e)
-		if e == "" {
-			continue
-		}
-		if p, err := netip.ParsePrefix(e); err == nil {
-			out = append(out, p)
-		} else if a, err := netip.ParseAddr(e); err == nil {
-			out = append(out, netip.PrefixFrom(a, a.BitLen()))
-		} else {
-			log.Printf("ignoring invalid ETS_TRUSTED_PROXIES entry %q", e)
-		}
-	}
-	return out
+	}, nil
 }

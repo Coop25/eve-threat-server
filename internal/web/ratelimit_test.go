@@ -3,7 +3,6 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"testing"
 )
 
@@ -19,7 +18,7 @@ func reqFrom(peer string, headers map[string]string) *http.Request {
 func TestClientIPHeaderHandling(t *testing.T) {
 	a := &authService{cfg: AuthConfig{
 		ClientIPHeader: "X-Forwarded-For",
-		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("172.30.0.2/32"), netip.MustParsePrefix("10.0.0.0/8")},
+		TrustedProxies: testTrustedProxies(t, "172.30.0.2/32,10.0.0.0/8", nil),
 	}}
 	cases := []struct {
 		name, peer, xff, want string

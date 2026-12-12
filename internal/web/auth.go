@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -53,7 +52,7 @@ type AuthConfig struct {
 
 	// TrustedProxies are the peers whose ClientIPHeader (default
 	// CF-Connecting-IP) is believed when rate limiting auth routes.
-	TrustedProxies []netip.Prefix
+	TrustedProxies *TrustedProxies
 	ClientIPHeader string
 }
 
