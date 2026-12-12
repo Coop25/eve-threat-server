@@ -240,8 +240,9 @@ func TestCardCoverageWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
-		t.Fatalf("open gap: %+v", v)
+	// One hour of a three-day window: quiet, with the warning naming it.
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level != threat.VerdictQuiet {
+		t.Fatalf("small open gap: %+v", v)
 	}
 }
 
@@ -263,7 +264,7 @@ func TestCardStalledLiveFeedIsNotQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level != threat.VerdictCaution || v.Headline != "Caution: live kill feed is behind" {
 		t.Fatalf("stalled feed: %+v", v)
 	}
 	if err := st.MarkCaughtUp(ctx, testNow.Add(-time.Minute)); err != nil {
@@ -285,7 +286,7 @@ func TestCardMissingBackfillIsNotQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level != threat.VerdictCaution || v.Headline != "Caution: kill history incomplete" {
 		t.Fatalf("verdict: %+v", v)
 	}
 }

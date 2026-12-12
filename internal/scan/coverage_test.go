@@ -43,3 +43,27 @@ func TestCoverageNote(t *testing.T) {
 		})
 	}
 }
+
+func TestCoverageCaution(t *testing.T) {
+	now := time.Date(2026, 12, 12, 15, 30, 0, 0, time.UTC)
+	since := now.Add(-90 * 24 * time.Hour)
+	today := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		holes []store.Hole
+		want  string
+	}{
+		{"none", nil, ""},
+		{"a few hours this morning", []store.Hole{{Kind: "day", Start: today, End: today.Add(4 * time.Hour)}}, ""},
+		{"live feed behind", []store.Hole{{Kind: "live", Start: now.Add(-20 * time.Minute), End: now}}, "Caution: live kill feed is behind"},
+		{"over a quarter of the window", []store.Hole{{Kind: "day", Start: since, End: since.Add(23 * 24 * time.Hour)}}, "Caution: kill history incomplete"},
+		{"under a quarter", []store.Hole{{Kind: "day", Start: since, End: since.Add(22 * 24 * time.Hour)}}, ""},
+		{"only the part inside the window counts", []store.Hole{{Kind: "gap", Start: since.Add(-60 * 24 * time.Hour), End: since.Add(24 * time.Hour)}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := coverageCaution(tc.holes, since, now); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
