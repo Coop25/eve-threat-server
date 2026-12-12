@@ -13,9 +13,7 @@ const AGE_TICK_MS = 5000;
 const ZKILL_PREFIX = "https://zkillboard.com/";
 
 /** Same order as threat.Rank on the server: unknown is not safe, so it outranks quiet. */
-const VERDICT_RANK = { quiet: 0, unknown: 1, caution: 2, danger: 3 };
 const VERDICT_LABEL = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
-const LEVEL_RANK = { low: 0, unknown: 1, caution: 2, high: 3 };
 const LEVEL_LABEL = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
 
 /**
