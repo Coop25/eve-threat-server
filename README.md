@@ -70,13 +70,15 @@ Behind HTTPS (the tunnel) set `ETS_COOKIE_SECURE=true`.
    at all, start the stack with `--scale cloudflared=0`.
 
 Login is rate limited per client IP. Behind the tunnel every request arrives
-from cloudflared, so compose pins cloudflared to `172.28.0.2` on its own
-network and defaults `ETS_TRUSTED_PROXIES=172.28.0.2` and
-`ETS_CLIENT_IP_HEADER=CF-Connecting-IP`. The header is believed only from the
-listed proxies, so a client cannot choose its own bucket. If `172.28.0.0/24`
-clashes with your network, change the subnet and cloudflared's `ipv4_address`
-in `docker-compose.yml` together, and set `ETS_TRUSTED_PROXIES` to the new
-address.
+from cloudflared, so `ETS_TRUSTED_PROXIES` defaults to
+`127.0.0.0/8,::1/128,cloudflared`: loopback plus the compose `cloudflared`
+service, which is found by name (hostname entries are looked up again every
+30 s, so a recreated container is picked up) and needs no fixed address or
+subnet. `ETS_CLIENT_IP_HEADER` left blank means `CF-Connecting-IP`. The header
+is believed only from the listed proxies, so a client cannot choose its own
+bucket. Entries may be CIDR ranges, single addresses or hostnames; an invalid
+entry stops startup. Never list a range that direct visitors connect from,
+such as your LAN or the Docker gateway.
 
 ### LAN listener (optional)
 

@@ -46,10 +46,16 @@ services:
       ETS_SESSION_SECRET: ${ETS_SESSION_SECRET:-}
       ETS_SUPER_ADMIN_USER_IDS: ${ETS_SUPER_ADMIN_USER_IDS:-}
       ETS_COOKIE_SECURE: ${ETS_COOKIE_SECURE:-false}
-      # Only cloudflared (fixed address on the ets network) is trusted to say
-      # who the client is; see the comment on the network below.
-      ETS_TRUSTED_PROXIES: ${ETS_TRUSTED_PROXIES:-172.28.0.2}
-      ETS_CLIENT_IP_HEADER: ${ETS_CLIENT_IP_HEADER:-CF-Connecting-IP}
+      # Header carrying the real client IP for rate limiting. Left blank, the
+      # app reads CF-Connecting-IP, which cloudflared sends.
+      ETS_CLIENT_IP_HEADER: ${ETS_CLIENT_IP_HEADER:-}
+      # Peers whose client-IP header is believed: CIDR ranges, addresses, or
+      # hostnames. The default trusts loopback and the cloudflared service
+      # below, looked up by name on this compose network (every 30 s), so
+      # tunnel visitors each get their own rate-limit bucket while a direct
+      # connection to a published port (which arrives from the Docker gateway)
+      # cannot pick one.
+      ETS_TRUSTED_PROXIES: ${ETS_TRUSTED_PROXIES:-127.0.0.0/8,::1/128,cloudflared}
       ETS_R2Z2_RPS: ${ETS_R2Z2_RPS:-4}
       ETS_ZKILL_API_INTERVAL: ${ETS_ZKILL_API_INTERVAL:-2s}
       ETS_BACKFILL_DAYS: ${ETS_BACKFILL_DAYS:-365}
@@ -82,19 +88,10 @@ services:
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
     environment:
       CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
-    networks:
-      ets:
-        ipv4_address: 172.28.0.2
+    networks: [ets]
 
-# A fixed subnet gives cloudflared a fixed address, so the app can trust the
-# CF-Connecting-IP header from that one address only (never a whole range).
-# If 172.28.0.0/24 clashes with your network, change the subnet and the
-# cloudflared address together and set ETS_TRUSTED_PROXIES to match.
 networks:
   ets:
-    ipam:
-      config:
-        - subnet: 172.28.0.0/24
 
 volumes:
   ets-db:

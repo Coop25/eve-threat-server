@@ -110,3 +110,29 @@ func TestLoadRejectsEmptyAddr(t *testing.T) {
 		t.Fatalf("empty ETS_ADDR: err = %v, want rejection", err)
 	}
 }
+
+func TestLoadTrustedProxiesDefault(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"127.0.0.0/8", "::1/128", "cloudflared"}
+	if strings.Join(cfg.TrustedProxies, ",") != strings.Join(want, ",") {
+		t.Errorf("TrustedProxies = %q, want %q", cfg.TrustedProxies, want)
+	}
+	if cfg.ClientIPHeader != "" {
+		t.Errorf("ClientIPHeader = %q, want blank (CF-Connecting-IP)", cfg.ClientIPHeader)
+	}
+}
+
+func TestLoadRejectsInvalidTrustedProxy(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	t.Setenv("ETS_TRUSTED_PROXIES", "10.0.0.0/8,10.0.0.300")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "ETS_TRUSTED_PROXIES") || !strings.Contains(err.Error(), "10.0.0.300") {
+		t.Fatalf("err = %v, want an ETS_TRUSTED_PROXIES error naming the entry", err)
+	}
+}

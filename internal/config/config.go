@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/kelseyhightower/envconfig"
+
+	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 )
 
 const (
@@ -31,9 +33,11 @@ type Config struct {
 	SuperAdminUserIDs []string `envconfig:"SUPER_ADMIN_USER_IDS"`
 	CookieSecure      bool     `envconfig:"COOKIE_SECURE"`
 
-	// TrustedProxies are CIDRs/IPs of reverse proxies whose ClientIPHeader
-	// (default CF-Connecting-IP) is believed for per-IP auth rate limits.
-	TrustedProxies []string `envconfig:"TRUSTED_PROXIES"`
+	// TrustedProxies are CIDRs, IPs or hostnames (re-resolved every 30s) of
+	// reverse proxies whose ClientIPHeader (blank means CF-Connecting-IP) is
+	// believed for per-IP auth rate limits. The default trusts loopback and
+	// the compose `cloudflared` service.
+	TrustedProxies []string `envconfig:"TRUSTED_PROXIES" default:"127.0.0.0/8,::1/128,cloudflared"`
 	ClientIPHeader string   `envconfig:"CLIENT_IP_HEADER"`
 
 	R2Z2RPS          float64       `envconfig:"R2Z2_RPS" default:"4"`
@@ -77,6 +81,9 @@ func Load() (Config, error) {
 		if !p.ok {
 			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)
 		}
+	}
+	if _, err := trustedproxy.Parse(c.TrustedProxies); err != nil {
+		return Config{}, fmt.Errorf("ETS_TRUSTED_PROXIES: %w", err)
 	}
 	if c.R2Z2RPS >= maxR2Z2RPS {
 		return Config{}, fmt.Errorf("ETS_R2Z2_RPS must be below %d (zKillboard's per-IP limit)", maxR2Z2RPS)
