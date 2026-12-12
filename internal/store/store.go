@@ -16,7 +16,8 @@ import (
 
 // Store wraps the connection pool.
 type Store struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	hooks userHooks
 }
 
 // New connects to Postgres.

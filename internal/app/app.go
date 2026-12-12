@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/config"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/web"
+	"github.com/Coop25/eve-threat-server/static"
 )
 
 const shutdownTimeout = 30 * time.Second
@@ -30,7 +32,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewServer(web.Deps{DB: st}),
+		Handler:           web.NewServer(webDeps(cfg, st)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
@@ -51,4 +53,25 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return nil
+}
+
+// webDeps builds the web server's dependencies from the configuration.
+func webDeps(cfg config.Config, st *store.Store) web.Deps {
+	redirect := cfg.DiscordRedirectURL
+	if redirect == "" && cfg.PublicBaseURL != "" {
+		redirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/callback"
+	}
+	return web.Deps{
+		DB:     st,
+		Users:  st,
+		Static: static.FS,
+		Auth: web.AuthConfig{
+			ClientID:          cfg.DiscordClientID,
+			ClientSecret:      cfg.DiscordClientSecret,
+			RedirectURL:       redirect,
+			SessionSecret:     cfg.SessionSecret,
+			SuperAdminUserIDs: cfg.SuperAdminUserIDs,
+			CookieSecure:      cfg.CookieSecure,
+		},
+	}
 }

@@ -1,0 +1,143 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"html"
+	"io/fs"
+	"log"
+	"net/http"
+	"strings"
+)
+
+// Perm is a permission a route can require.
+type Perm int
+
+const (
+	PermLookup Perm = iota
+	PermManageUsers
+)
+
+func (p Perm) allowed(s Session) bool {
+	switch p {
+	case PermLookup:
+		return s.CanLookup
+	case PermManageUsers:
+		return s.CanManageUsers
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// requirePage guards HTML pages: no session redirects to login, a session
+// without lookup access redirects to /access-needed.
+func (s *Server) requirePage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok, err := s.auth.resolveSession(r)
+		if err != nil {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !ok {
+			http.Redirect(w, r, "/auth/login", http.StatusFound)
+			return
+		}
+		if !sess.CanLookup {
+			http.Redirect(w, r, "/access-needed", http.StatusFound)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), sess)))
+	})
+}
+
+// requireAPI guards JSON endpoints: 401 without a session, 403 without perm.
+func (s *Server) requireAPI(perm Perm, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok, err := s.auth.resolveSession(r)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "session check unavailable")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "not signed in")
+			return
+		}
+		if !perm.allowed(sess) {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), sess)))
+	})
+}
+
+// requireSession guards endpoints that need only a signed-in user.
+func (s *Server) requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok, err := s.auth.resolveSession(r)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "session check unavailable")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "not signed in")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), sess)))
+	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	sess, _ := SessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]string{"id": sess.UserID, "username": sess.Username, "avatar_url": sess.AvatarURL},
+		"permissions": map[string]bool{
+			"can_lookup":       sess.CanLookup,
+			"can_manage_users": sess.CanManageUsers,
+			"is_super_admin":   sess.IsSuperAdmin,
+		},
+	})
+}
+
+// handleAccessNeeded shows the signed-in user's Discord ID with a copy
+// button. Users who already have access are sent to the app.
+func (s *Server) handleAccessNeeded(w http.ResponseWriter, r *http.Request) {
+	sess, ok, err := s.auth.resolveSession(r)
+	if err != nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !ok {
+		http.Redirect(w, r, "/auth/login", http.StatusFound)
+		return
+	}
+	if sess.CanLookup {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	page, err := fs.ReadFile(s.deps.Static, "access-needed.html")
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("read access-needed.html: %v", err)
+		}
+		http.Error(w, "page unavailable", http.StatusInternalServerError)
+		return
+	}
+	body := strings.ReplaceAll(string(page), "{{USER_ID}}", html.EscapeString(sess.UserID))
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(body))
+}
+
+func withSession(ctx context.Context, s Session) context.Context {
+	return context.WithValue(ctx, sessionCtxKey{}, s)
+}
