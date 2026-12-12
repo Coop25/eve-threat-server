@@ -9,7 +9,10 @@ Plan: [docs/superpowers/plans/2026-12-11-eve-threat-server.md](docs/superpowers/
 
 The app ships as a Docker image, `ghcr.io/coop25/eve-threat-server` (`latest`
 follows `master`; each release also has its own `vX.Y.Z` tag). The compose
-file runs it with Postgres 17 and, optionally, Cloudflare Tunnel.
+file runs it with Postgres 17 and, optionally, Cloudflare Tunnel. It pins the
+compose project name to `eve-threat-server`, so its containers and its
+`eve-threat-server_postgres_data` volume never collide with another stack's
+`postgres` service on the same host (for example in Arcane or Portainer).
 
 ```sh
 cp .env.example .env    # then fill it in (see below)
