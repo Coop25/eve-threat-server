@@ -196,3 +196,26 @@ func TestConcordVictim(t *testing.T) {
 		t.Fatal("bad json should not match")
 	}
 }
+
+func TestFromLiveRejectsDegenerateZKB(t *testing.T) {
+	esi := json.RawMessage(`{"killmail_id":5,"killmail_time":"2026-01-05T12:00:00Z","solar_system_id":1,"victim":{},"attackers":[]}`)
+	for name, zkb := range map[string]string{
+		"nil":          ``,
+		"null":         `null`,
+		"empty object": `{}`,
+		"no hash":      `{"labels":["pvp"]}`,
+		"empty hash":   `{"hash":"","labels":["pvp"]}`,
+		"no labels":    `{"hash":"h"}`,
+		"null labels":  `{"hash":"h","labels":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if km, err := FromLive(esi, json.RawMessage(zkb)); err == nil {
+				t.Fatalf("expected error, got %+v", km)
+			}
+		})
+	}
+	km, err := FromLive(esi, json.RawMessage(`{"hash":"h","labels":[]}`))
+	if err != nil || km.LabelSource != SourceLive {
+		t.Fatalf("empty labels array should be accepted: %+v %v", km, err)
+	}
+}

@@ -39,12 +39,12 @@ type esiAttacker struct {
 }
 
 type zkbBlock struct {
-	Hash       string   `json:"hash"`
-	Labels     []string `json:"labels"`
-	NPC        bool     `json:"npc"`
-	Solo       bool     `json:"solo"`
-	Awox       bool     `json:"awox"`
-	TotalValue float64  `json:"totalValue"`
+	Hash       string    `json:"hash"`
+	Labels     *[]string `json:"labels"`
+	NPC        bool      `json:"npc"`
+	Solo       bool      `json:"solo"`
+	Awox       bool      `json:"awox"`
+	TotalValue float64   `json:"totalValue"`
 }
 
 func parseESI(esi json.RawMessage) (esiKillmail, error) {
@@ -100,9 +100,12 @@ func FromLive(esi, zkb json.RawMessage) (Killmail, error) {
 	if err := json.Unmarshal(zkb, &z); err != nil {
 		return Killmail{}, fmt.Errorf("decode zkb block: %w", err)
 	}
+	if z.Hash == "" || z.Labels == nil {
+		return Killmail{}, fmt.Errorf("zkb block for killmail %d lacks hash or labels", e.KillmailID)
+	}
 	km := e.base()
 	km.Hash = z.Hash
-	km.Labels = z.Labels
+	km.Labels = *z.Labels
 	km.NPC, km.Solo, km.Awox, km.TotalValue = z.NPC, z.Solo, z.Awox, z.TotalValue
 	km.LabelSource = SourceLive
 	return km, nil
