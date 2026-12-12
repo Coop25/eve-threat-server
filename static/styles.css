@@ -198,6 +198,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag { display: inline-block; margin-left: 6px; padding: 1px 5px; font-size: 11px; font-weight: 600; letter-spacing: .03em; color: var(--muted); border: 1px solid var(--line-2); vertical-align: 1px; }
 .tag-hunter { color: #ffb2ab; border-color: #5e2b28; }
 .tag-ganker { color: #f7d28c; border-color: var(--caution-line); }
+.tag-nearby { color: var(--accent); border-color: var(--accent-line); }
 .raised-tag {
   display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 5px; font-size: 10.5px; vertical-align: 1px;
   font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #ffd0cc; background: #4a1714; border: 1px solid #8a2b25;

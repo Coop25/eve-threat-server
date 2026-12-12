@@ -206,6 +206,10 @@ func explain(kills []killInfo, ctx Context, p profile, groupReason string) []str
 		add(tierPvE, b.kills, fmt.Sprintf("%s %s on %d %s",
 			gangPhrase(b.kills), plural(n, "kill", "kills"), n, plural(n, name.one, name.many)))
 	}
+	if pods := filter(kills, func(k killInfo) bool { return k.soloPod }); len(pods) > 0 {
+		n := len(pods)
+		add(tierPvE, pods, fmt.Sprintf("%s %s on %d %s", gangPhrase(pods), plural(n, "kill", "kills"), n, plural(n, "pod", "pods")))
+	}
 	hulls := groupBy(filter(kills, func(k killInfo) bool { return k.hull && k.gang != gangFleet }),
 		func(k killInfo) (int32, bool) { return k.AttackerShipGroup, true })
 	for _, b := range hulls {

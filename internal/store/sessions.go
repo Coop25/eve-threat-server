@@ -396,10 +396,10 @@ func (s *Store) GetSettings(ctx context.Context, userID string) (UserSettings, e
 	var secs int64
 	err := s.pool.QueryRow(ctx, `
 		SELECT window_seconds, space_filter, include_structures, include_deployables, include_padding,
-			high_threat_kills, high_threat_ganks, alert_sound
+			high_threat_kills, high_threat_ganks, nearby_jumps, alert_sound
 		FROM user_settings WHERE user_id = $1`, userID).Scan(&secs, &u.SpaceFilter,
 		&u.IncludeStructures, &u.IncludeDeployables, &u.IncludePadding,
-		&u.HighThreatKills, &u.HighThreatGanks, &u.AlertSound)
+		&u.HighThreatKills, &u.HighThreatGanks, &u.NearbyJumps, &u.AlertSound)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return UserSettings{Settings: threat.DefaultSettings()}, nil
 	}
@@ -416,6 +416,9 @@ var validWindows = map[time.Duration]bool{
 
 var validSpaces = map[string]bool{"all": true, "highsec": true, "lowsec": true, "nullsec": true, "wormhole": true}
 
+// MaxNearbyJumps caps the proximity check radius (Settings.NearbyJumps).
+const MaxNearbyJumps = 10
+
 // SaveSettings validates and stores the user's settings.
 func (s *Store) SaveSettings(ctx context.Context, userID string, u UserSettings) error {
 	if !validWindows[u.Window] {
@@ -427,17 +430,20 @@ func (s *Store) SaveSettings(ctx context.Context, userID string, u UserSettings)
 	if u.HighThreatKills < 1 || u.HighThreatGanks < 1 {
 		return fmt.Errorf("%w: thresholds must be at least 1", ErrInvalidSettings)
 	}
+	if u.NearbyJumps < 0 || u.NearbyJumps > MaxNearbyJumps {
+		return fmt.Errorf("%w: nearby jumps must be 0 to %d", ErrInvalidSettings, MaxNearbyJumps)
+	}
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO user_settings (user_id, window_seconds, space_filter, include_structures, include_deployables,
-			include_padding, high_threat_kills, high_threat_ganks, alert_sound)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			include_padding, high_threat_kills, high_threat_ganks, nearby_jumps, alert_sound)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (user_id) DO UPDATE SET window_seconds = EXCLUDED.window_seconds,
 			space_filter = EXCLUDED.space_filter, include_structures = EXCLUDED.include_structures,
 			include_deployables = EXCLUDED.include_deployables, include_padding = EXCLUDED.include_padding,
 			high_threat_kills = EXCLUDED.high_threat_kills, high_threat_ganks = EXCLUDED.high_threat_ganks,
-			alert_sound = EXCLUDED.alert_sound, updated_at = NOW()`,
+			nearby_jumps = EXCLUDED.nearby_jumps, alert_sound = EXCLUDED.alert_sound, updated_at = NOW()`,
 		userID, int64(u.Window/time.Second), u.SpaceFilter, u.IncludeStructures, u.IncludeDeployables,
-		u.IncludePadding, u.HighThreatKills, u.HighThreatGanks, u.AlertSound); err != nil {
+		u.IncludePadding, u.HighThreatKills, u.HighThreatGanks, u.NearbyJumps, u.AlertSound); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
 	return nil

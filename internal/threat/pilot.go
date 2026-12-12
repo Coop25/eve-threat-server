@@ -26,13 +26,11 @@ const (
 	multGankHull = 2.0
 	// multRecent raises kills inside recentWindow.
 	multRecent = 2.0
-	// multNearby raises kills at most nearbyJumps away.
+	// multNearby raises kills at most Settings.NearbyJumps away.
 	multNearby = 1.5
 
 	// recentWindow is how new a kill must be to count as recent.
 	recentWindow = 48 * time.Hour
-	// nearbyJumps is how close a kill must be to count as nearby.
-	nearbyJumps = 5
 	// gankHullKillsForGanker is how many highsec gank hull kills make a Ganker.
 	// static/scan-render.js (GANK_HULL_KILLS_FOR_GANKER) quotes it in the ganker tooltip.
 	gankHullKillsForGanker = 2
@@ -95,11 +93,45 @@ type killInfo struct {
 	gankHull bool // attacker flew a gank hull in highsec
 	recent   bool
 	nearby   bool
+	// soloPod is a pod kill outside highsec, solo or small gang, that is not
+	// the follow-up of this pilot's own kill on the victim's ship: it
+	// finishes a player on its own.
+	soloPod bool
 }
 
 // hunting reports whether the kill counts toward Hunter.
 func (k killInfo) hunting() bool {
-	return (k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet)
+	return (k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet) || k.soloPod
+}
+
+// podFollowUp is how soon after a ship kill the same pilot's kill on that
+// victim's pod counts as part of the same kill.
+const podFollowUp = 5 * time.Minute
+
+// markSoloPods sets soloPod on pod kills that count as hunting kills of their
+// own: outside highsec, at most a small gang, and not within podFollowUp
+// after this pilot killed the same victim's ship.
+func markSoloPods(out []killInfo) {
+	ships := map[int64][]time.Time{} // victim character -> this pilot's kills on their ships
+	for _, k := range out {
+		if k.VictimCharacterID != 0 && !IsCapsule(k.VictimShipGroup) {
+			ships[k.VictimCharacterID] = append(ships[k.VictimCharacterID], k.Time)
+		}
+	}
+	for i := range out {
+		k := &out[i]
+		if !IsCapsule(k.VictimShipGroup) || k.Space == Highsec || k.gang > gangSmall {
+			continue
+		}
+		followUp := false
+		for _, t := range ships[k.VictimCharacterID] {
+			if !t.After(k.Time) && k.Time.Sub(t) <= podFollowUp {
+				followUp = true
+				break
+			}
+		}
+		k.soloPod = !followUp
+	}
 }
 
 func hasLabel(labels []string, l string) bool {
@@ -175,9 +207,10 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 			ganked:   hasLabel(k.Labels, "ganked"),
 			gankHull: k.Space == Highsec && IsGankHull(k.AttackerShipType, k.AttackerShipGroup),
 			recent:   ctx.Now.Sub(k.Time) <= recentWindow,
-			nearby:   k.JumpsAway >= 0 && k.JumpsAway <= nearbyJumps,
+			nearby:   s.NearbyJumps > 0 && k.JumpsAway >= 0 && k.JumpsAway <= s.NearbyJumps,
 		})
 	}
+	markSoloPods(out)
 	return out
 }
 
@@ -234,6 +267,9 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 		}
 		if k.hunting() {
 			hunts++
+		}
+		if k.soloPod {
+			ps.PodKills++
 		}
 		if k.ganked {
 			ps.Ganks++

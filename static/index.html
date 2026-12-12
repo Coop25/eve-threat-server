@@ -75,13 +75,19 @@
               <span class="rule-tag tag-hunter">Hunter</span>
               <input id="kills" type="number" min="1" max="999" step="1" aria-label="Hunting kills that make a hunter">
               <span>hunting kills</span>
-              <span class="tip"><button type="button" class="tip-btn" aria-label="What is a hunting kill?" aria-describedby="tip-h">?</button><span class="tip-pop" role="tooltip" id="tip-h">A kill on a miner, hauler or other PvE ship by a solo or small gang, or any non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor. Hunters show <b class="hi">HIGH</b> in lowsec, nullsec and wormholes.</span></span>
+              <span class="tip"><button type="button" class="tip-btn" aria-label="What is a hunting kill?" aria-describedby="tip-h">?</button><span class="tip-pop" role="tooltip" id="tip-h">A kill on a miner, hauler or other PvE ship by a solo or small gang, any non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor, or a pod killed outside highsec on its own (a pod right after its ship is part of that kill). Hunters show <b class="hi">HIGH</b> in lowsec, nullsec and wormholes.</span></span>
             </div>
             <div class="rule-line">
               <span class="rule-tag tag-ganker">Ganker</span>
               <input id="ganks" type="number" min="1" max="999" step="1" aria-label="Highsec ganks that make a ganker">
               <span>highsec ganks</span>
               <span class="tip"><button type="button" class="tip-btn" aria-label="What is a gank?" aria-describedby="tip-g">?</button><span class="tip-pop" role="tooltip" id="tip-g">A kill zKillboard tags as ganked. Two kills in a Catalyst, Talos, Tornado or other attack battlecruiser also count. Gankers show <b class="hi">HIGH</b> in highsec.</span></span>
+            </div>
+            <div class="rule-line">
+              <span class="rule-tag tag-nearby">Nearby</span>
+              <input id="nearby" type="number" min="0" max="10" step="1" aria-label="Jumps for the nearby-kill check (0 turns it off)">
+              <span>jumps</span>
+              <span class="tip"><button type="button" class="tip-btn" aria-label="What does nearby do?" aria-describedby="tip-n">?</button><span class="tip-pop" role="tooltip" id="tip-n">Anyone with a kill in the last 48 hours within this many jumps of the scanned system shows <b>CAUTION</b>, and their nearby kills weigh more. 0 (the default) turns this off, so only hunters and gankers count. Up to 10 jumps.</span></span>
             </div>
           </div>
           <div class="set-row">

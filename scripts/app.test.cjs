@@ -224,6 +224,14 @@ test("tagTip hunter uses hunting_kills and the user's threshold", () => {
   assert.ok(g.includes("2 highsec ganks") && g.includes("30d") && !g.includes("<i>"), g);
 });
 
+test("tagTip hunter names the pod kills among the hunting kills", () => {
+  const tip = app.tagTip("hunter", row({ hunting_kills: 6, pod_kills: 2 }), { window: "90d", high_threat_kills: 3 });
+  assert.ok(tip.includes("6 hunting kills (incl. 2 pods)"), tip);
+  assert.ok(tip.includes("a pod killed outside highsec"), tip);
+  const none = app.tagTip("hunter", row({ hunting_kills: 4, pod_kills: 0 }), { window: "90d", high_threat_kills: 3 });
+  assert.ok(none.includes("4 hunting kills") && !none.includes("incl."), none);
+});
+
 test("tagTip ganker names the attack battlecruiser kills when they flagged the capsuleer", () => {
   const settings = { window: "30d", high_threat_ganks: 1 };
   const hull = app.tagTip("ganker", row({ ganks: 0, gank_hull_kills: 2 }), settings);
@@ -425,7 +433,7 @@ function settingsDom() {
   ];
   const els = {
     structures: { checked: false }, deployables: { checked: false }, padding: { checked: false },
-    kills: { value: "" }, ganks: { value: "" }, sound: { checked: false },
+    kills: { value: "" }, ganks: { value: "" }, nearby: { value: "" }, sound: { checked: false },
   };
   return {
     body: { dataset: {} },
@@ -445,13 +453,17 @@ test("readSettingsForm and fillSettingsForm round-trip through radio groups", ()
   ctx.document = dom;
   const s = {
     window: "30d", space_filter: "lowsec", include_structures: false, include_deployables: true, include_padding: false,
-    high_threat_kills: 5, high_threat_ganks: 2, alert_sound: true,
+    high_threat_kills: 5, high_threat_ganks: 2, nearby_jumps: 3, alert_sound: true,
   };
   ctx.fillSettingsForm(s);
   assert.deepStrictEqual(dom.radios.filter((r) => r.checked).map((r) => r.name + "=" + r.value), ["window=30d", "space=lowsec"]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.readSettingsForm())), s);
   ctx.fillSettingsForm({ ...s, window: "1y", space_filter: "wormhole" });
   assert.deepStrictEqual(dom.radios.filter((r) => r.checked).map((r) => r.value), ["1y", "wormhole"]);
+  // Settings saved before the nearby check existed read as 0 (off).
+  const { nearby_jumps: _drop, ...old } = s;
+  ctx.fillSettingsForm(old);
+  assert.strictEqual(ctx.readSettingsForm().nearby_jumps, 0);
 });
 
 // ---------- tooltips, tiles and the detail (scan-render.js) ----------

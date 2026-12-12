@@ -289,7 +289,7 @@
 
   let settings = {
     window: "90d", space_filter: "all", include_structures: true, include_deployables: true, include_padding: true,
-    high_threat_kills: 3, high_threat_ganks: 1, alert_sound: false,
+    high_threat_kills: 3, high_threat_ganks: 1, nearby_jumps: 0, alert_sound: false,
   };
 
   let tokenSeq = 10;

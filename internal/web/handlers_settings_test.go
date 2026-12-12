@@ -23,13 +23,13 @@ func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
 	}
 
 	put := `{"window":"1y","space_filter":"lowsec","include_structures":false,"include_deployables":true,` +
-		`"include_padding":false,"high_threat_kills":5,"high_threat_ganks":2,"alert_sound":true}`
+		`"include_padding":false,"high_threat_kills":5,"high_threat_ganks":2,"nearby_jumps":3,"alert_sound":true}`
 	c.mustStatus(200, "PUT", "/api/me/settings", put)
 	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/me/settings", "")), &got); err != nil {
 		t.Fatal(err)
 	}
 	want = settingsJSON{Window: "1y", SpaceFilter: "lowsec", IncludeDeployables: true,
-		HighThreatKills: 5, HighThreatGanks: 2, AlertSound: true}
+		HighThreatKills: 5, HighThreatGanks: 2, NearbyJumps: 3, AlertSound: true}
 	if got != want {
 		t.Fatalf("round trip = %+v, want %+v", got, want)
 	}
@@ -43,7 +43,7 @@ func TestSettingsInvalidIs400(t *testing.T) {
 	e := newEnv(t)
 	c := e.newClient()
 	c.login(adminID)
-	ok := map[string]string{"window": `"90d"`, "space_filter": `"all"`, "high_threat_kills": `3`, "high_threat_ganks": `1`}
+	ok := map[string]string{"window": `"90d"`, "space_filter": `"all"`, "high_threat_kills": `3`, "high_threat_ganks": `1`, "nearby_jumps": `0`}
 	build := func(over map[string]string) string {
 		var parts []string
 		for k, v := range ok {
@@ -60,6 +60,7 @@ func TestSettingsInvalidIs400(t *testing.T) {
 		"space":     {"space_filter": `"deepspace"`},
 		"kills":     {"high_threat_kills": `0`},
 		"ganks":     {"high_threat_ganks": `-1`},
+		"nearby":    {"nearby_jumps": `11`},
 	} {
 		if got, out := c.do("PUT", "/api/me/settings", build(over)); got != http.StatusBadRequest || !strings.Contains(out, "invalid settings") {
 			t.Errorf("%s: PUT = %d %s, want 400 invalid settings", name, got, out)
