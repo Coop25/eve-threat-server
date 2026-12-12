@@ -1,0 +1,397 @@
+// @ts-check
+// Pure HTML builders for the scan page: live-system tiles, the detail area,
+// the capsuleer table and its rich tooltips. No DOM. Loaded after
+// scan-state.js (LEVEL_RANK, VERDICT_RANK, zkillSystemURL, expiresIn) and
+// common.js (escapeHtml, formatAge); tested by scripts/app.test.cjs.
+//
+// Tooltips: each builder returns tooltip HTML with every server string
+// escaped; the element carrying it stores that HTML escaped again in a
+// data-tip attribute (tipAttr), which the page wiring reads and shows.
+
+const ZKILL_PREFIX = "https://zkillboard.com/";
+/** Same order as threat.Rank on the server: unknown is not safe, so it outranks quiet. */
+const VERDICT_LABEL = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
+const LEVEL_LABEL = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
+const LEVEL_INFO = {
+  high: "Meets your hunter or ganker threshold for this kind of space.",
+  caution: "Some recent PvP, but below your thresholds.",
+  unknown: "No killmail history could be checked for this name. Unknown is not the same as safe.",
+  low: "No kills worth worrying about in your window.",
+};
+/** A last kill newer than this shows red. */
+const RECENT_KILL_MS = 24 * 60 * 60 * 1000;
+const MIX_ORDER = ["high", "caution", "unknown", "low"];
+
+const EXT_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5.5 2.5h-3v9h9v-3M8 2.5h3.5V6M11.5 2.5 6.5 7.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+const WARN_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5L15 14H1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v4M8 11.5v1.2" stroke="currentColor" stroke-width="1.6"/></svg>';
+const Q_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5v4.5M8 10.8v1.2" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+/** @param {any} card */
+function verdictOf(card) {
+  const v = card && card.result && card.result.verdict;
+  return v || { level: "unknown", headline: "", driving: [], reasons: [], coverage_warning: "" };
+}
+
+/**
+ * Who scanned: "you", else the scanning character, else the submitter.
+ * @param {any} scan
+ * @param {string} [meId]
+ */
+function scannedBy(scan, meId) {
+  if (!scan) return "";
+  if (meId && scan.submitted_by === meId) return "you";
+  return scan.scanner_character || scan.submitted_by_name || "";
+}
+
+/**
+ * Worst level first, then highest score.
+ * @param {any} a
+ * @param {any} b
+ */
+function compareRows(a, b) {
+  const la = LEVEL_RANK[a.level] ?? 1;
+  const lb = LEVEL_RANK[b.level] ?? 1;
+  if (la !== lb) return lb - la;
+  return (b.score || 0) - (a.score || 0);
+}
+
+/** @param {any} level */
+function levelKey(level) {
+  return Object.prototype.hasOwnProperty.call(LEVEL_LABEL, level) ? level : "unknown";
+}
+
+/** @param {any} level */
+function verdictKey(level) {
+  return Object.prototype.hasOwnProperty.call(VERDICT_LABEL, level) ? level : "unknown";
+}
+
+/** @param {number} n @param {string} word */
+function plural(n, word) {
+  return n + " " + word + (n === 1 ? "" : "s");
+}
+
+/**
+ * Attributes that give an element a rich tooltip.
+ * @param {string} tipHtml already-escaped tooltip HTML
+ */
+function tipAttr(tipHtml) {
+  return ' data-tip="' + escapeHtml(tipHtml) + '" tabindex="0"';
+}
+
+/**
+ * A zKillboard link in a new tab, or plain escaped text when url is not zKillboard.
+ * @param {string} text
+ * @param {any} url
+ * @param {string} [attrs] extra attributes, already escaped
+ */
+function extLink(text, url, attrs) {
+  if (typeof url === "string" && url.startsWith(ZKILL_PREFIX)) {
+    return '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener"' + (attrs || "") + ">" + escapeHtml(text) + "</a>";
+  }
+  return escapeHtml(text);
+}
+
+/**
+ * Security text and its color class; null when the space is not known.
+ * @param {any} card
+ * @returns {{text: string, cls: string} | null}
+ */
+function securityOf(card) {
+  if (!card || !card.space || card.space === "unknown") return null;
+  const sec = Number(card.security) || 0;
+  const text = sec.toFixed(1);
+  if (card.space === "wormhole") return { text, cls: "sec-wh" };
+  if (sec >= 0.65) return { text, cls: "sec-hi" };
+  if (sec >= 0.45) return { text, cls: "sec-mid" };
+  if (sec >= 0.05) return { text, cls: "sec-low" };
+  return { text, cls: "sec-null" };
+}
+
+/** @param {any} card */
+function systemName(card) {
+  return card.system_id && card.system_name ? card.system_name : "Unknown system";
+}
+
+/** @param {any[]} rows */
+function levelCounts(rows) {
+  /** @type {Record<string, number>} */
+  const c = { high: 0, caution: 0, unknown: 0, low: 0 };
+  for (const r of rows) c[levelKey(r.level)]++;
+  return c;
+}
+
+/**
+ * The thin high/caution/unknown/low proportion bar.
+ * @param {Record<string, number>} counts
+ * @param {string} cls
+ */
+function mixBar(counts, cls) {
+  return '<div class="' + cls + '" aria-hidden="true">' +
+    MIX_ORDER.map((k) => (counts[k] ? '<i class="m-' + k + '" style="flex:' + counts[k] + '"></i>' : "")).join("") + "</div>";
+}
+
+/** @param {string} iso */
+function ageTime(iso, now) {
+  return '<time class="age" data-age="' + escapeHtml(iso) + '" datetime="' + escapeHtml(iso) + '">' + escapeHtml(formatAge(iso, now)) + "</time>";
+}
+
+/** @param {any} card */
+function drivingRows(card) {
+  const ids = new Set(verdictOf(card).driving || []);
+  return (card.rows || []).filter((r) => ids.has(r.character_id));
+}
+
+/**
+ * One live-system tile.
+ * @param {any} card
+ * @param {{selected: boolean, meId?: string, now?: number}} opts
+ * @returns {string}
+ */
+function renderTile(card, opts) {
+  const v = verdictOf(card);
+  const level = verdictKey(v.level);
+  const rows = card.rows || [];
+  const counts = levelCounts(rows);
+  const sec = securityOf(card);
+  const drivers = drivingRows(card);
+  let drv;
+  if (drivers.length) drv = "<span>Driving </span>" + drivers.map((r) => escapeHtml(r.name)).join(", ");
+  else if (counts.unknown) drv = "<span>" + plural(rows.length, "capsuleer") + ", " + counts.unknown + " unknown</span>";
+  else drv = "<span>" + plural(rows.length, "capsuleer") + ", all low threat</span>";
+  const by = scannedBy(card.scan, opts.meId);
+  const created = card.scan && card.scan.created_at;
+  const who = [by ? "by <b>" + escapeHtml(by) + "</b>" : "", created ? ageTime(created, opts.now) : ""].filter(Boolean).join(" · ");
+  return '<li><button type="button" class="tile v-' + level + '" data-system="' + escapeHtml(card.system_id) + '" aria-current="' + (opts.selected ? "true" : "false") + '">' +
+    '<div class="t-top"><span class="t-sys">' + escapeHtml(systemName(card)) + "</span>" +
+    (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + '</span><span class="t-space">' + escapeHtml(card.space) + "</span>" : "") +
+    '<span class="badge">' + VERDICT_LABEL[level] + "</span></div>" +
+    '<div class="t-head">' + escapeHtml(v.headline) + "</div>" +
+    '<div class="t-drv">' + drv + "</div>" +
+    mixBar(counts, "mix") +
+    '<div class="t-meta"><span>' + who + "</span><span>" + plural(rows.length, "capsuleer") + "</span></div>" +
+    "</button></li>";
+}
+
+/** @returns {string} */
+function renderSystemsEmpty() {
+  return '<li class="tiles-empty">No live systems yet. Paste local or scan from the desktop app.</li>';
+}
+
+/** @returns {string} */
+function renderEmptyDetail() {
+  return '<div class="d-empty"><p>No system selected.</p><p>Paste local or scan from the desktop app; the worst live system opens here.</p></div>';
+}
+
+/**
+ * Threat badge tooltip: level, score, what the level means, the reasons.
+ * @param {any} row
+ * @returns {string}
+ */
+function levelTip(row) {
+  const level = levelKey(row.level);
+  const reasons = row.reasons || [];
+  const score = level !== "unknown" && typeof row.score === "number"
+    ? '<span class="ft-score">threat score <b>' + escapeHtml(row.score) + "</b>/100</span>" : "";
+  return '<div class="ft-h"><span class="lvl lvl-' + level + '">' + LEVEL_LABEL[level] + "</span>" + score + "</div>" +
+    "<p>" + LEVEL_INFO[level] + "</p>" +
+    (reasons.length ? "<ul>" + reasons.map((/** @type {any} */ x) => "<li>" + escapeHtml(x) + "</li>").join("") + "</ul>" : "");
+}
+
+/**
+ * hunter / ganker tag tooltip: their count against the user's setting.
+ * @param {"hunter"|"ganker"} kind
+ * @param {any} row
+ * @param {any} settings
+ * @returns {string}
+ */
+function tagTip(kind, row, settings) {
+  const s = settings || {};
+  const win = escapeHtml(s.window || "");
+  const name = "<b>" + escapeHtml(row.name) + "</b>";
+  if (kind === "hunter") {
+    const n = Number(row.hunting_kills) || 0;
+    return '<div class="ft-h"><span class="tag tag-hunter">hunter</span></div>' +
+      "<p>" + name + " has " + plural(n, "hunting kill") + " in your " + win + " window (you flag at <b>" + escapeHtml(s.high_threat_kills) + "</b>).</p>" +
+      '<p class="ft-dim">Hunting kill: a PvE ship killed by a solo or small gang, or a non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor. Hunters show HIGH in lowsec, nullsec and wormholes.</p>';
+  }
+  const g = Number(row.ganks) || 0;
+  return '<div class="ft-h"><span class="tag tag-ganker">ganker</span></div>' +
+    "<p>" + name + " has " + plural(g, "highsec gank") + " in your " + win + " window (you flag at <b>" + escapeHtml(s.high_threat_ganks) + "</b>).</p>" +
+    '<p class="ft-dim">Gank: a kill zKillboard tags as ganked, or kills in a Catalyst, Talos, Tornado or other attack battlecruiser. Gankers show HIGH in highsec.</p>';
+}
+
+/**
+ * "▲ Raised" tooltip: what level the capsuleer rose from on this scan.
+ * @param {any} row
+ * @param {string} from the level they rose from
+ * @param {string} sysName
+ * @param {number} [now]
+ * @returns {string}
+ */
+function raisedTip(row, from, sysName, now) {
+  const before = LEVEL_LABEL[levelKey(from)];
+  const newest = row.last_kill ? "Newest kill " + escapeHtml(formatAge(row.last_kill, now)) + ". " : "No kills in your window. ";
+  return '<div class="ft-h"><span class="raised-tag">&#9650; Raised</span></div>' +
+    "<p>" + escapeHtml(row.name) + " went from <b>" + before + "</b> to <b>" + LEVEL_LABEL[levelKey(row.level)] + "</b> on this scan of " + escapeHtml(sysName) + ".</p>" +
+    '<p class="ft-dim">' + newest + "The highlight fades after a few seconds; the tag stays until the next scan.</p>";
+}
+
+/**
+ * One capsuleer table row, on one line.
+ * @param {any} row
+ * @param {string | undefined} raisedFrom the level they rose from on this scan
+ * @param {any} settings
+ * @param {{systemName?: string, now?: number}} [extra]
+ * @returns {string}
+ */
+function renderRow(row, raisedFrom, settings, extra) {
+  const now = extra && extra.now;
+  const level = levelKey(row.level);
+  const unknown = level === "unknown" || row.resolved === false;
+
+  let name = extLink(row.name, row.zkill_url, ' class="p-name" title="Open ' + escapeHtml(row.name) + ' on zKillboard"');
+  if (!name.startsWith("<a ")) name = '<span class="p-name">' + name + "</span>";
+  let tags = "";
+  if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
+  if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
+  if (raisedFrom) tags += '<span class="raised-tag"' + tipAttr(raisedTip(row, raisedFrom, (extra && extra.systemName) || "this system", now)) + ">&#9650; Raised</span>";
+
+  const orgText = [row.corp_name, row.alliance_name].filter(Boolean).join(" · ");
+  const org = orgText
+    ? '<div class="org" title="' + escapeHtml(orgText) + '">' +
+      [row.corp_name ? extLink(row.corp_name, row.corp_zkill_url) : "", row.alliance_name ? extLink(row.alliance_name, row.alliance_zkill_url) : ""].filter(Boolean).join(" ") +
+      "</div>"
+    : '<div class="org">—</div>';
+
+  /** @param {any} n */
+  const num = (n) => (unknown ? '<td class="num zero">–</td>' : '<td class="num' + (Number(n) ? "" : " zero") + '">' + escapeHtml(Number(n) || 0) + "</td>");
+
+  let last;
+  if (unknown) last = '<span class="last-none">no data</span>';
+  else if (!row.last_kill) last = '<span class="last-none">none in window</span>';
+  else {
+    const t = new Date(row.last_kill).getTime();
+    const hot = (now == null ? Date.now() : now) - t < RECENT_KILL_MS;
+    last = '<span class="' + (hot ? "last-hot" : "") + '">' + ageTime(row.last_kill, now) + "</span>";
+  }
+
+  return '<tr class="row-' + level + (raisedFrom ? " raised" : "") + '">' +
+    '<td class="c-name">' + name + tags + "</td>" +
+    '<td class="c-org">' + org + "</td>" +
+    num(row.kills) + num(row.ganks) +
+    "<td>" + last + "</td>" +
+    '<td><span class="lvl lvl-' + level + '"' + tipAttr(levelTip(row)) + ">" + LEVEL_LABEL[level] + "</span></td></tr>";
+}
+
+/**
+ * One count cell of the strip.
+ * @param {number} n
+ * @param {string} level
+ * @param {string} label
+ */
+function stat(n, level, label) {
+  return '<div class="stat s-' + level + '"><span class="n">' + n + '</span><span class="l">' + label + "</span></div>";
+}
+
+/**
+ * A verdict reason, with the leading "Name:" bold when it names a driving capsuleer.
+ * @param {string} reason
+ * @param {Set<string>} names
+ */
+function reasonItem(reason, names) {
+  const text = String(reason);
+  const i = text.indexOf(": ");
+  if (i > 0 && names.has(text.slice(0, i))) {
+    return "<li><b>" + escapeHtml(text.slice(0, i)) + ":</b> " + escapeHtml(text.slice(i + 2)) + "</li>";
+  }
+  return "<li>" + escapeHtml(text) + "</li>";
+}
+
+/**
+ * The detail area for one system: header, verdict banner, count strip,
+ * notes, and the capsuleer table.
+ * @param {any} card
+ * @param {{meId?: string, now?: number, showLow: boolean, raised: Map<number,string>, settings: any}} opts
+ * @returns {string}
+ */
+function renderDetail(card, opts) {
+  const now = opts.now == null ? Date.now() : opts.now;
+  const settings = opts.settings || {};
+  const raised = opts.raised || new Map();
+  const v = verdictOf(card);
+  const level = verdictKey(v.level);
+  const rows = (card.rows || []).slice().sort(compareRows);
+  const counts = levelCounts(rows);
+  const total = rows.length;
+  const visible = opts.showLow ? rows : rows.filter((r) => levelKey(r.level) !== "low");
+  const sysName = systemName(card);
+  const sec = securityOf(card);
+  const scan = card.scan || {};
+  const by = scannedBy(card.scan, opts.meId);
+
+  // header
+  const url = card.system_id && card.system_name ? zkillSystemURL(card.system_id) : "";
+  const title = url
+    ? '<a class="sys-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="Open ' + escapeHtml(sysName) + ' on zKillboard (new tab)">' + escapeHtml(sysName) + EXT_ICON + "</a>"
+    : escapeHtml(sysName);
+  const meta = [];
+  if (sec) meta.push("<span>" + escapeHtml(card.space) + "</span>");
+  if (by || scan.created_at) {
+    meta.push("<span>" + [by ? "scanned by <b>" + escapeHtml(by) + "</b>" : "", scan.created_at ? ageTime(scan.created_at, now) : ""].filter(Boolean).join(" · ") + "</span>");
+  }
+  meta.push("<span><b>" + total + "</b> " + (total === 1 ? "capsuleer" : "capsuleers") + "</span>");
+  if (settings.window) meta.push("<span>window " + escapeHtml(settings.window) + "</span>");
+  if (scan.expires_at) meta.push("<span>expires in " + escapeHtml(expiresIn(scan.expires_at, now)) + "</span>");
+  let h = '<header class="d-head"><h1>' + title + "</h1>" +
+    (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") +
+    '<div class="d-meta">' + meta.join('<span class="sep">|</span>') + "</div></header>";
+
+  // verdict banner
+  const drivers = drivingRows(card);
+  const driverNames = new Set(drivers.map((r) => String(r.name)));
+  let drv;
+  if (drivers.length) {
+    drv = "Driving: " + drivers.map((r) => extLink(r.name, r.zkill_url)).join("");
+  } else if (level === "unknown") {
+    drv = "Unknown is not the same as safe.";
+  } else {
+    drv = "Nobody in local has kills or ganks above your thresholds.";
+  }
+  const reasons = v.reasons || [];
+  h += '<section class="banner v-' + level + '" aria-label="Verdict">' +
+    '<div class="b-level">' + VERDICT_LABEL[level] + "</div>" +
+    '<div class="b-headline">' + escapeHtml(v.headline) + "</div>" +
+    '<div class="b-drv">' + drv + "</div>" +
+    (reasons.length ? '<ul class="reasons">' + reasons.map((/** @type {string} */ r) => reasonItem(r, driverNames)).join("") + "</ul>" : "") +
+    "</section>";
+
+  // count strip
+  h += '<div class="strip">' +
+    stat(counts.high, "high", "High") + stat(counts.caution, "caution", "Caution") +
+    stat(counts.unknown, "unknown", "Unknown") + stat(counts.low, "low", "Low") +
+    mixBar(counts, "mixbar") + "</div>";
+
+  // notes
+  if (v.coverage_warning) h += '<p class="note note-cov" role="alert">' + WARN_ICON + "<span>" + escapeHtml(v.coverage_warning) + "</span></p>";
+  const unresolved = card.unresolved || [];
+  if (unresolved.length) {
+    h += '<p class="note note-unres">' + Q_ICON + "<span><b>Not found, not safe:</b> " +
+      unresolved.map((/** @type {string} */ n) => "<code>" + escapeHtml(n) + "</code>").join(" ") +
+      " — names that did not resolve to a character. Check spelling or treat as hostile.</span></p>";
+  }
+
+  // table
+  h += '<div class="tbl-bar"><h3>Capsuleers<span>' + total + " in local, worst first</span></h3>" +
+    '<label class="switch"><input type="checkbox" id="low-tg"' + (opts.showLow ? " checked" : "") + '><span class="tr" aria-hidden="true"></span>Show low threat (' + counts.low + ")</label></div>";
+  h += '<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap"><table><thead><tr><th>Capsuleer</th><th>Corp / Alliance</th><th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
+  if (!total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
+  else if (!visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
+  const extra = { systemName: sysName, now };
+  h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
+  if (!opts.showLow && counts.low) {
+    h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +
+      (counts.low === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
+  }
+  h += '</tbody></table></div><button type="button" class="below" id="below" hidden tabindex="-1"></button></div>';
+  return h;
+}

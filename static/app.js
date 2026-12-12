@@ -10,11 +10,6 @@
 const SETTLE_MS = 2500;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
-const ZKILL_PREFIX = "https://zkillboard.com/";
-
-/** Same order as threat.Rank on the server: unknown is not safe, so it outranks quiet. */
-const VERDICT_LABEL = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
-const LEVEL_LABEL = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
 
 /**
  * Anchor to zKillboard when the server gave a zKill URL, else plain text.
@@ -28,23 +23,6 @@ function zkillLink(text, url) {
     return '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(text) + "</a>";
   }
   return escapeHtml(text);
-}
-
-/** @param {any} card */
-function verdictOf(card) {
-  const v = card && card.result && card.result.verdict;
-  return v || { level: "unknown", headline: "", driving: [], reasons: [], coverage_warning: "" };
-}
-
-/**
- * Who scanned, as shown in the card header.
- * @param {any} scan
- * @param {string} [meId]
- */
-function scannedBy(scan, meId) {
-  if (!scan) return "";
-  if (meId && scan.submitted_by === meId) return "you";
-  return scan.scanner_character || scan.submitted_by_name || "";
 }
 
 /** @param {any} card */
@@ -100,7 +78,7 @@ function renderCard(card, opts) {
   if (rows.length) {
     html += '<div class="table-wrap"><table class="pilots"><thead><tr><th>Pilot</th><th>Corp / Alliance</th>' +
       '<th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-    for (const r of rows) html += renderRow(r, card.flash && driving.has(r.character_id), now);
+    for (const r of rows) html += renderCardRow(r, card.flash && driving.has(r.character_id), now);
     html += "</tbody></table></div>";
   }
   if ((card.unresolved || []).length) {
@@ -111,22 +89,11 @@ function renderCard(card, opts) {
 }
 
 /**
- * @param {any} a
- * @param {any} b
- */
-function compareRows(a, b) {
-  const la = LEVEL_RANK[a.level] ?? 1;
-  const lb = LEVEL_RANK[b.level] ?? 1;
-  if (la !== lb) return lb - la;
-  return (b.score || 0) - (a.score || 0);
-}
-
-/**
  * @param {any} r
  * @param {boolean} flash
  * @param {number | undefined} now
  */
-function renderRow(r, flash, now) {
+function renderCardRow(r, flash, now) {
   const level = Object.prototype.hasOwnProperty.call(LEVEL_RANK, r.level) ? r.level : "unknown";
   const orgs = [];
   if (r.corp_name) orgs.push(zkillLink(r.corp_name, r.corp_zkill_url));

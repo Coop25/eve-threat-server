@@ -247,3 +247,176 @@ test("confirmButton resets after 3 seconds without a second click", () => {
   btn.click();
   assert.strictEqual(confirmed, 0, "the first click after a reset only asks again");
 });
+
+// ---------- scan render functions (scan-render.js) ----------
+
+const SETTINGS = { window: "90d", space_filter: "all", high_threat_kills: 3, high_threat_ganks: 1, alert_sound: false };
+
+function detailOpts(over = {}) {
+  return { now: Date.parse("2026-12-11T10:00:12Z"), showLow: true, raised: new Map(), settings: SETTINGS, ...over };
+}
+
+test("renderRow escapes names, corp and alliance", () => {
+  const html = app.renderRow(row({
+    name: "<script>a</script>", corp_name: "<script>b</script>", alliance_name: "<script>c</script>",
+    reasons: ["<script>d</script>"],
+  }), "caution", SETTINGS);
+  assert.ok(!html.includes("<script"), html);
+  assert.ok(html.includes("&lt;script&gt;a"));
+  assert.ok(html.includes("&lt;script&gt;b"));
+  assert.ok(html.includes("&lt;script&gt;c"));
+});
+
+test("renderRow links by ID in a new tab", () => {
+  const html = app.renderRow(row(), undefined, SETTINGS);
+  assert.ok(html.includes('href="https://zkillboard.com/character/1/"'), html);
+  assert.ok(html.includes('href="https://zkillboard.com/corporation/2/"'));
+  assert.ok(html.includes('href="https://zkillboard.com/alliance/3/"'));
+  const anchors = html.match(/<a [^>]*>/g) || [];
+  assert.ok(anchors.length >= 3);
+  for (const a of anchors) assert.ok(a.includes('target="_blank"') && a.includes('rel="noopener"'), a);
+  // Only zKillboard URLs become links.
+  const evil = app.renderRow(row({ zkill_url: "javascript:alert(1)" }), undefined, SETTINGS);
+  assert.ok(!evil.includes("javascript:"));
+});
+
+test("renderRow puts hunter tag next to the name and the level badge alone in the last cell", () => {
+  const html = app.renderRow(row(), undefined, SETTINGS);
+  assert.ok(!html.includes("<br"));
+  const cells = html.split("<td").slice(1);
+  assert.strictEqual(cells.length, 6);
+  assert.ok(cells[0].includes("Bob Hunter") && cells[0].includes('class="tag tag-hunter"'), cells[0]);
+  const last = cells[5];
+  assert.ok(/^><span class="lvl lvl-high"[^>]*>HIGH<\/span><\/td><\/tr>$/.test(last), last);
+});
+
+test("renderRow shows Raised with the previous level in its tooltip", () => {
+  const html = app.renderRow(row(), "caution", SETTINGS, { systemName: "Tama" });
+  assert.ok(html.includes('class="row-high raised"'), html);
+  const m = html.match(/<span class="raised-tag" data-tip="([^"]*)" tabindex="0">/);
+  assert.ok(m, html);
+  assert.ok(m[1].includes("CAUTION") && m[1].includes("HIGH") && m[1].includes("Tama"), m[1]);
+  assert.ok(!app.renderRow(row(), undefined, SETTINGS).includes("raised"));
+});
+
+test("tagTip hunter uses hunting_kills and the user's threshold", () => {
+  const tip = app.tagTip("hunter", row({ hunting_kills: 5 }), { window: "90d", high_threat_kills: 3 });
+  assert.ok(tip.includes("5 hunting kills"), tip);
+  assert.ok(tip.includes("90d") && tip.includes("3"), tip);
+  const g = app.tagTip("ganker", row({ name: "<i>x</i>", ganks: 2 }), { window: "30d", high_threat_ganks: 1 });
+  assert.ok(g.includes("2 highsec ganks") && g.includes("30d") && !g.includes("<i>"), g);
+});
+
+test("levelTip shows score, meaning and escaped reasons", () => {
+  const tip = app.levelTip(row({ score: 82, reasons: ["<b>41 kills</b>"] }));
+  assert.ok(tip.includes("HIGH") && tip.includes("82") && tip.includes("/100"), tip);
+  assert.ok(tip.includes("&lt;b&gt;41 kills") && !tip.includes("<b>41"), tip);
+});
+
+test("renderDetail links the system to zKillboard", () => {
+  const html = app.renderDetail(withVerdict("danger", { rows: [row()] }), detailOpts());
+  assert.ok(html.includes('href="https://zkillboard.com/system/30002813/" target="_blank" rel="noopener"'), html);
+  assert.ok(html.includes("Tama"));
+});
+
+test("renderDetail unknown system has no system link", () => {
+  const html = app.renderDetail(card({ system_id: 0, system_name: "", space: "unknown", security: 0 }), detailOpts());
+  assert.ok(html.includes("Unknown system"));
+  assert.ok(!html.includes("zkillboard.com/system/"), html);
+});
+
+test("renderDetail escapes server strings and shows notes", () => {
+  const c = withVerdict("danger", { system_name: "<i>Sys</i>", rows: [row()], unresolved: ["<u>Ghost</u>"] });
+  c.result.verdict.headline = "<s>bad</s>";
+  c.result.verdict.reasons = ["Bob Hunter: <em>why</em>"];
+  c.result.verdict.driving = [1];
+  c.result.verdict.coverage_warning = "<q>holes</q>";
+  c.scan.scanner_character = "<b>me</b>";
+  const html = app.renderDetail(c, detailOpts());
+  for (const tag of ["<i>", "<s>", "<em>", "<q>", "<u>", "<b>me"]) assert.ok(!html.includes(tag), tag);
+  assert.ok(html.includes("Not found, not safe") && html.includes("&lt;u&gt;Ghost"));
+  assert.ok(html.includes("&lt;q&gt;holes"));
+  assert.ok(html.includes("Driving:") && html.includes('href="https://zkillboard.com/character/1/"'));
+});
+
+test("renderDetail with showLow false hides low rows and offers +N more", () => {
+  const rows = [row(), row({ character_id: 5, name: "Low One", level: "low", hunter: false }), row({ character_id: 6, name: "Low Two", level: "low", hunter: false })];
+  const shown = app.renderDetail(withVerdict("danger", { rows }), detailOpts());
+  assert.ok(shown.includes("Low One") && shown.includes('id="low-tg" checked'));
+  assert.ok(shown.includes("Show low threat (2)"));
+  const hidden = app.renderDetail(withVerdict("danger", { rows }), detailOpts({ showLow: false }));
+  assert.ok(!hidden.includes("Low One") && !hidden.includes("Low Two"), hidden);
+  assert.ok(hidden.includes("+2 more") && hidden.includes('id="more-low"'), hidden);
+  assert.ok(!hidden.includes('id="low-tg" checked'));
+});
+
+test("renderDetail renders 300 rows on one line each", () => {
+  const rows = [];
+  for (let i = 1; i <= 300; i++) rows.push(row({ character_id: i, name: "P" + i, level: i % 3 ? "low" : "caution", score: i % 50, hunter: false }));
+  const html = app.renderDetail(withVerdict("caution", { rows }), detailOpts());
+  assert.ok(!html.includes("<br"));
+  assert.strictEqual((html.match(/<tr class="row-/g) || []).length, 300);
+  assert.ok(html.includes('<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap">'));
+  assert.ok(html.includes('<button type="button" class="below" id="below" hidden tabindex="-1"></button></div>'));
+  // Sorted by level rank then score: every caution row comes before every low row.
+  const order = [...html.matchAll(/<tr class="row-([a-z]+)/g)].map((m) => m[1]);
+  assert.strictEqual(order.lastIndexOf("caution") < order.indexOf("low"), true);
+});
+
+test("renderDetail marks raised rows from the raised map", () => {
+  const html = app.renderDetail(withVerdict("danger", { rows: [row()] }), detailOpts({ raised: new Map([[1, "low"]]) }));
+  assert.ok(html.includes("row-high raised") && html.includes("Raised"));
+});
+
+test("renderTile marks the selected tile and shows the verdict word", () => {
+  const c = withVerdict("danger", { rows: [row()] });
+  c.result.verdict.driving = [1];
+  c.result.verdict.headline = "1 known hunter in local";
+  const html = app.renderTile(c, { selected: true, meId: "u1", now: Date.parse("2026-12-11T10:00:12Z") });
+  assert.ok(html.startsWith('<li><button type="button" class="tile v-danger" data-system="30002813" aria-current="true">'), html);
+  assert.ok(html.includes(">DANGER<"));
+  assert.ok(html.includes('class="sec sec-low"') && html.includes("0.3") && html.includes("lowsec"));
+  assert.ok(html.includes("Driving") && html.includes("Bob Hunter"));
+  assert.ok(html.includes("by <b>you</b>") && html.includes("12s ago"));
+  assert.ok(html.includes("1 capsuleer"));
+  assert.ok(app.renderTile(c, { selected: false }).includes('aria-current="false"'));
+});
+
+test("renderTile for unknown-only system says \"unknown\"", () => {
+  const c = withVerdict("unknown", {
+    rows: [row({ character_id: 0, name: "Ghost", resolved: false, level: "unknown", hunter: false }), row({ character_id: 7, name: "Nobody", level: "unknown", hunter: false })],
+  });
+  const html = app.renderTile(c, { selected: false });
+  assert.ok(html.includes(">UNKNOWN<"));
+  assert.ok(html.includes("2 capsuleers, 2 unknown"), html);
+  const quiet = app.renderTile(withVerdict("quiet", { rows: [row({ level: "low", hunter: false })] }), { selected: false });
+  assert.ok(quiet.includes("1 capsuleer, all low threat"), quiet);
+});
+
+test("renderTile security bands", () => {
+  const band = (security, space) => app.renderTile(card({ security, space }), { selected: false }).match(/class="sec (sec-[a-z]+)"/)[1];
+  assert.strictEqual(band(0.9, "highsec"), "sec-hi");
+  assert.strictEqual(band(0.65, "highsec"), "sec-hi");
+  assert.strictEqual(band(0.5, "highsec"), "sec-mid");
+  assert.strictEqual(band(0.3, "lowsec"), "sec-low");
+  assert.strictEqual(band(-0.4, "nullsec"), "sec-null");
+  assert.strictEqual(band(-1, "wormhole"), "sec-wh");
+});
+
+test("every level badge carries its word", () => {
+  const words = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
+  for (const [level, word] of Object.entries(words)) {
+    const html = app.renderRow(row({ level, hunter: false }), undefined, SETTINGS);
+    assert.ok(new RegExp(`class="lvl lvl-${level}"[^>]*>${word}</span>`).test(html), level);
+  }
+  const verdicts = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
+  for (const [level, word] of Object.entries(verdicts)) {
+    assert.ok(app.renderTile(withVerdict(level), { selected: false }).includes(`>${word}<`), level);
+    assert.ok(app.renderDetail(withVerdict(level), detailOpts()).includes(`>${word}<`), level);
+  }
+});
+
+test("renderSystemsEmpty and renderEmptyDetail", () => {
+  assert.ok(app.renderSystemsEmpty().includes("No live systems yet. Paste local or scan from the desktop app."));
+  assert.ok(typeof app.renderEmptyDetail() === "string" && app.renderEmptyDetail().length > 0);
+});
