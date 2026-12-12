@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -116,6 +117,14 @@ func (s *Server) handlePostScan(w http.ResponseWriter, r *http.Request) {
 	systemID, err := s.resolveSystem(body.System)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	// The request answers before the scan is scored, so nothing else holds
+	// a user back: the same limit as a desktop token, per user. Checked
+	// after validation so a mistyped request does not use up the burst.
+	if ok, wait := s.tokenLimit.allow("user:"+sess.UserID, s.deps.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+		writeError(w, http.StatusTooManyRequests, "too many scans; slow down")
 		return
 	}
 	cur, err := s.submitScan(r.Context(), sess.UserID, body.Text, systemID, "", "paste")

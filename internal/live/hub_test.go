@@ -863,3 +863,95 @@ func TestReplacedScanStopsSendingProgress(t *testing.T) {
 	<-done
 	none(t, s)
 }
+
+// holdSource is fakeSource whose CardWithProgress, while hold is set, waits
+// for it to close (or for its context to end) before it reports and scores.
+type holdSource struct {
+	*fakeSource
+	held chan struct{} // closed when a call starts waiting
+	hold chan struct{}
+}
+
+func (h *holdSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+	h.fakeSource.mu.Lock()
+	hold, held := h.hold, h.held
+	h.fakeSource.mu.Unlock()
+	if hold != nil {
+		close(held)
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return scan.Card{}, ctx.Err()
+		}
+	}
+	return h.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress)
+}
+
+func (h *holdSource) setHold() {
+	h.fakeSource.mu.Lock()
+	defer h.fakeSource.mu.Unlock()
+	h.hold, h.held = make(chan struct{}), make(chan struct{})
+}
+
+func newHoldHub(t *testing.T) (*Hub, *holdSource, *fakeClock) {
+	t.Helper()
+	src := &holdSource{fakeSource: newFakeSource()}
+	fc := newFakeClock()
+	h := NewHub(src, 2*time.Second, 15*time.Minute, fc.clock())
+	t.Cleanup(h.Close)
+	fc.blockUntil(t, 1)
+	return h, src, fc
+}
+
+// A re-score that finishes while a new scan is still scoring delivers that
+// scan's final card; the scan's own late progress must not bring the bar back.
+func TestNoProgressAfterFinalCardOfSameScan(t *testing.T) {
+	h, src, fc := newHoldHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, s)
+
+	src.setHold()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Bob"))
+	}()
+	<-src.held
+	progressOf(t, nextAny(t, s))
+	if ev := nextAny(t, s); ev.Card == nil || !ev.Card.Partial {
+		t.Fatalf("want the partial card, got %+v", ev)
+	}
+
+	// Bob kills: the re-score delivers the new scan's final card first.
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.KillCommitted(killBy(1, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := nextAny(t, s); ev.Type != EventCard || ev.Card.Partial || ev.Card.Result.Verdict.Level != threat.VerdictCaution {
+		t.Fatalf("want the re-scored final card, got %+v", ev)
+	}
+
+	close(src.hold) // the publish now reports names and history, then scores
+	<-done
+	none(t, s)
+}
+
+// Closing the hub stops a background publish that is still scoring.
+func TestCloseCancelsPublish(t *testing.T) {
+	h, src, _ := newHoldHub(t)
+	h.Subscribe("S", viewer("ua"), nil)
+	src.setHold()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	}()
+	<-src.held
+	h.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("publish kept scoring after the hub closed")
+	}
+}

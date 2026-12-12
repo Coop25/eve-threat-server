@@ -107,7 +107,9 @@ func NewServer(deps Deps) *Server {
 	if deps.ScanLimits.MaxBytes <= 0 {
 		deps.ScanLimits.MaxBytes = scan.DefaultLimits.MaxBytes
 	}
-	s := &Server{deps: deps, mux: http.NewServeMux()}
+	// tokenLimit holds the scan rate buckets: per desktop token and per
+	// user for the paste box (keys "user:<id>").
+	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter()}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)
@@ -170,7 +172,6 @@ func (s *Server) routeLive() {
 }
 
 func (s *Server) routeTokens(lookup func(http.HandlerFunc) http.Handler) {
-	s.tokenLimit = newTokenLimiter()
 	admin := func(h http.HandlerFunc) http.Handler { return s.requireAPI(PermManageUsers, h) }
 	s.mux.Handle("GET /api/tokens", lookup(s.handleListTokens))
 	s.mux.Handle("POST /api/tokens", lookup(s.handleCreateToken))

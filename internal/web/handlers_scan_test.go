@@ -737,3 +737,35 @@ func TestPostScanAnswersBeforeScoringFinishes(t *testing.T) {
 		t.Fatalf("desktop final card = %+v", d)
 	}
 }
+
+// The paste box answers before scoring, so it is rate-limited per user like
+// the desktop endpoint (1 a second, bursts of 5).
+func TestPostScanRateLimitedPerUser(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	// A slow machine must not refill the bucket between requests.
+	e.freeze(time.Now())
+	for range 5 {
+		admin.mustStatus(200, "POST", "/api/scans", `{"text":"Bob"}`)
+	}
+	req, _ := http.NewRequest(http.MethodPost, e.app.URL+"/api/scans", strings.NewReader(`{"text":"Bob"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("sixth paste scan = %d, want 429", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "1" {
+		t.Fatalf("Retry-After = %q", ra)
+	}
+	if out := admin.mustStatus(429, "POST", "/api/scans", `{"text":"Bob"}`); !strings.Contains(out, "too many scans") {
+		t.Fatalf("429 body = %s", out)
+	}
+	// Buckets are per user.
+	u.mustStatus(200, "POST", "/api/scans", `{"text":"Bob"}`)
+}

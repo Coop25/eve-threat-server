@@ -386,6 +386,11 @@ func (h *Hub) BeginScan(sc store.Scan) (publish func(ctx context.Context)) {
 }
 
 func (h *Hub) publish(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, cb func(scan.Card)) {
+	// Closing the hub stops the scoring.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(h.ctx, cancel)
+	defer stop()
+	defer cancel()
 	var card scan.Card
 	var ok bool
 	if len(targets) > 0 {
@@ -601,7 +606,8 @@ func (h *Hub) deliverPartial(ctx context.Context, k cardKey, gen uint64, sc stor
 // progress forwards a new scan's progress to its pages as "scan_progress"
 // events while the scan is still the card's generation, at most one per
 // progressInterval within a stage (a stage's last report, done == total, and
-// the first report of a new stage always go out). Used from one goroutine.
+// the first report of a new stage always go out), except to a page that
+// already has this scan's final card. Used from one goroutine.
 type progress struct {
 	h       *Hub
 	k       cardKey
@@ -623,6 +629,9 @@ func (p *progress) report(stage string, done, total int) {
 		return // replaced or expired
 	}
 	for _, s := range p.targets {
+		if sh := s.shown[p.k.system]; sh.gen == p.gen && sh.final {
+			continue // the page already has this scan's final card (a re-score got there first)
+		}
 		p.h.sendLocked(s, Event{Type: EventScanProgress, SystemID: p.k.system, Stage: stage, Done: done, Total: total})
 	}
 }
