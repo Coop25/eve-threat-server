@@ -1,6 +1,7 @@
 package threat
 
 import (
+	"fmt"
 	"math"
 	"time"
 )
@@ -97,6 +98,9 @@ type killInfo struct {
 	// the follow-up of this pilot's own kill on the victim's ship: it
 	// finishes a player on its own.
 	soloPod bool
+	// followUp is a pod kill within podFollowUp after this pilot killed the
+	// same victim's ship.
+	followUp bool
 }
 
 // hunting reports whether the kill counts toward Hunter.
@@ -108,9 +112,10 @@ func (k killInfo) hunting() bool {
 // victim's pod counts as part of the same kill.
 const podFollowUp = 5 * time.Minute
 
-// markSoloPods sets soloPod on pod kills that count as hunting kills of their
-// own: outside highsec, at most a small gang, and not within podFollowUp
-// after this pilot killed the same victim's ship.
+// markSoloPods sets followUp on pod kills within podFollowUp after this pilot
+// killed the same victim's ship, and soloPod on pod kills that count as
+// hunting kills of their own: outside highsec, at most a small gang, and not
+// a follow-up.
 func markSoloPods(out []killInfo) {
 	ships := map[int64][]time.Time{} // victim character -> this pilot's kills on their ships
 	for _, k := range out {
@@ -120,18 +125,22 @@ func markSoloPods(out []killInfo) {
 	}
 	for i := range out {
 		k := &out[i]
-		if !IsCapsule(k.VictimShipGroup) || k.Space == Highsec || k.gang > gangSmall {
+		if !IsCapsule(k.VictimShipGroup) {
 			continue
 		}
-		followUp := false
-		for _, t := range ships[k.VictimCharacterID] {
-			if !t.After(k.Time) && k.Time.Sub(t) <= podFollowUp {
-				followUp = true
-				break
-			}
-		}
-		k.soloPod = !followUp
+		k.followUp = followsWithin(ships[k.VictimCharacterID], k.Time)
+		k.soloPod = k.Space != Highsec && k.gang <= gangSmall && !k.followUp
 	}
+}
+
+// followsWithin reports whether at is at most podFollowUp after one of times.
+func followsWithin(times []time.Time, at time.Time) bool {
+	for _, t := range times {
+		if !t.After(at) && at.Sub(t) <= podFollowUp {
+			return true
+		}
+	}
+	return false
 }
 
 func hasLabel(labels []string, l string) bool {
@@ -173,23 +182,26 @@ func gangOf(k KillFact) gang {
 }
 
 // keep reports whether a kill passes the window and the filters.
-func keep(k KillFact, ctx Context, s Settings) bool {
+func keep(k KillFact, ctx Context, s Settings) bool { return dropReason(k, ctx, s) == "" }
+
+// dropReason says which setting drops a kill, or "" when it is kept.
+func dropReason(k KillFact, ctx Context, s Settings) string {
 	if s.Window > 0 && k.Time.Before(ctx.Now.Add(-s.Window)) {
-		return false
+		return fmt.Sprintf("outside your %d-day window", int(math.Round(s.Window.Hours()/24)))
 	}
 	if s.SpaceFilter != "" && s.SpaceFilter != "all" && k.Space != Space(s.SpaceFilter) {
-		return false
+		return "only " + s.SpaceFilter + " kills count"
 	}
 	if k.VictimCategory == StructureCategory && !s.IncludeStructures {
-		return false
+		return "structure kills are off"
 	}
 	if k.VictimCategory == DeployableCategory && !s.IncludeDeployables {
-		return false
+		return "deployable kills are off"
 	}
 	if !s.IncludePadding && hasLabel(k.Labels, "padding") {
-		return false
+		return "shuttle and rookie ship kills are off"
 	}
-	return true
+	return ""
 }
 
 // classify filters a pilot's kills and classifies the rest.

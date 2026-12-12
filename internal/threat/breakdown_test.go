@@ -1,0 +1,236 @@
+package threat
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// highsec turns a kill into a highsec kill.
+func highsec(k KillFact) KillFact {
+	k.Space = Highsec
+	return k
+}
+
+// explainOne classifies a single kill.
+func explainOne(t *testing.T, k KillFact, s Settings) KillExplanation {
+	t.Helper()
+	got := ExplainKills([]KillFact{k}, ctxIn(Nullsec), s)
+	if len(got) != 1 {
+		t.Fatalf("ExplainKills returned %d explanations, want 1", len(got))
+	}
+	return got[0]
+}
+
+func wantCategory(t *testing.T, name string, got KillExplanation, cat string, counts bool, textHas string) {
+	t.Helper()
+	if got.Category != cat || got.Counts != counts {
+		t.Errorf("%s: category %q counts %v, want %q %v (%q)", name, got.Category, got.Counts, cat, counts, got.Explanation)
+	}
+	if !strings.Contains(got.Explanation, textHas) {
+		t.Errorf("%s: explanation %q, want it to contain %q", name, got.Explanation, textHas)
+	}
+}
+
+func TestBreakdownFiltered(t *testing.T) {
+	s := DefaultSettings()
+	wantCategory(t, "window", explainOne(t, kill(100*day, 463, -1), s), CategoryFiltered, false, "outside your 90-day window")
+
+	only := DefaultSettings()
+	only.SpaceFilter = "lowsec"
+	wantCategory(t, "space", explainOne(t, kill(day, 463, -1), only), CategoryFiltered, false, "only lowsec kills count")
+
+	off := DefaultSettings()
+	off.IncludeStructures, off.IncludeDeployables, off.IncludePadding = false, false, false
+	st := kill(day, 1657, -1)
+	st.VictimCategory = StructureCategory
+	wantCategory(t, "structure", explainOne(t, st, off), CategoryFiltered, false, "structure kills are off")
+	dep := kill(day, 1250, -1)
+	dep.VictimCategory = DeployableCategory
+	wantCategory(t, "deployable", explainOne(t, dep, off), CategoryFiltered, false, "deployable kills are off")
+	pad := kill(day, 31, -1, "solo", "padding")
+	wantCategory(t, "padding", explainOne(t, pad, off), CategoryFiltered, false, "shuttle and rookie ship kills are off")
+	if got := explainOne(t, pad, off); !strings.HasPrefix(got.Explanation, "Not counted by your settings (") {
+		t.Errorf("filtered explanation = %q", got.Explanation)
+	}
+}
+
+func TestBreakdownGank(t *testing.T) {
+	// A fleet gank (CONCORD on the mail, 120 attackers) is a gank, not a fleet fight.
+	k := highsec(kill(day, 513, -1, "ganked", "#:100+"))
+	k.AttackerCount = 120
+	wantCategory(t, "fleet gank", explainOne(t, k, DefaultSettings()), CategoryGank, true, "Gank: CONCORD responded")
+}
+
+func TestBreakdownGankHull(t *testing.T) {
+	k := highsec(kill(day, 25, -1, "#:2+"))
+	k.AttackerCount, k.AttackerShipType, k.AttackerShipGroup = 3, 4310, GankHullGroup
+	wantCategory(t, "tornado", explainOne(t, k, DefaultSettings()), CategoryGankHull, true, "Highsec kill in a Tornado")
+	k.AttackerShipType = 4302 // Oracle: an attack battlecruiser that is not a named gank hull
+	wantCategory(t, "abc", explainOne(t, k, DefaultSettings()), CategoryGankHull, true, "Highsec kill in an Attack Battlecruiser")
+}
+
+func TestBreakdownFleet(t *testing.T) {
+	k := kill(day, 463, -1, "#:100+")
+	k.AttackerCount = 150
+	wantCategory(t, "fleet", explainOne(t, k, DefaultSettings()), CategoryFleet, false, "Fleet fight (50+ capsuleers): barely counts")
+}
+
+func TestBreakdownHuntingPvE(t *testing.T) {
+	wantCategory(t, "solo barge", explainOne(t, kill(day, 463, -1), DefaultSettings()), CategoryHuntingPvE, true, "Hunting: killed a Mining Barge solo")
+	k := kill(day, 28, -1, "#:5+")
+	k.AttackerCount = 6
+	wantCategory(t, "gang hauler", explainOne(t, k, DefaultSettings()), CategoryHuntingPvE, true, "Hunting: killed a Hauler in a small gang")
+}
+
+func TestBreakdownHuntingHull(t *testing.T) {
+	k := kill(day, 26, -1, "#:2+")
+	k.AttackerCount, k.AttackerShipGroup = 3, 834
+	wantCategory(t, "bomber", explainOne(t, k, DefaultSettings()), CategoryHuntingHull, true, "Hunting: flew a Stealth Bomber")
+}
+
+func TestBreakdownPod(t *testing.T) {
+	wantCategory(t, "lone pod", explainOne(t, pod(day, 11, Lowsec), DefaultSettings()), CategoryPod, true, "Killed a pod on its own")
+}
+
+func TestBreakdownPodFollowUp(t *testing.T) {
+	frig := shipOf(5*time.Hour+time.Minute, 25, 22, Nullsec)
+	got := ExplainKills([]KillFact{frig, pod(5*time.Hour, 22, Nullsec)}, ctxIn(Nullsec), DefaultSettings())
+	wantCategory(t, "frigate", got[0], CategoryPvP, false, "PvP against a combat ship")
+	wantCategory(t, "its pod", got[1], CategoryPodFollowUp, false, "Pod of a ship they had just killed")
+}
+
+func TestBreakdownAntiGank(t *testing.T) {
+	// The victim flew a Tornado in highsec: shooting a criminal.
+	tornado := highsec(shipOf(time.Hour+time.Minute, GankHullGroup, 51, Highsec))
+	tornado.VictimShipType = 4310
+	// The same victim's pod a minute later.
+	itsPod := pod(time.Hour, 51, Highsec)
+	// A Thrasher (destroyer group 420) with no gank label.
+	thrasher := shipOf(2*time.Hour, 420, 52, Highsec)
+	thrasher.VictimShipType = 16242
+	got := ExplainKills([]KillFact{tornado, itsPod, thrasher}, ctxIn(Highsec), DefaultSettings())
+	wantCategory(t, "tornado victim", got[0], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "ganker's pod", got[1], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "thrasher victim", got[2], CategoryAntiGank, false, "legal to shoot")
+	// A pod with no gank ship before it is a plain legal highsec kill.
+	wantCategory(t, "other pod", explainOne(t, pod(time.Hour, 53, Highsec), DefaultSettings()), CategoryLegalHighsec, false, "Legal highsec kill")
+}
+
+func TestBreakdownLegalHighsec(t *testing.T) {
+	wantCategory(t, "frigate", explainOne(t, shipOf(day, 25, 61, Highsec), DefaultSettings()), CategoryLegalHighsec, false,
+		"Legal highsec kill: the victim was shootable (war target, suspect, criminal, duel or kill right)")
+}
+
+func TestBreakdownPvP(t *testing.T) {
+	wantCategory(t, "cruiser", explainOne(t, kill(day, 26, -1), DefaultSettings()), CategoryPvP, false, "PvP against a combat ship: not hunting")
+}
+
+func TestBreakdownKeepsInputOrderAndIndex(t *testing.T) {
+	kills := []KillFact{kill(100*day, 463, -1), kill(day, 463, -1), kill(day, 26, -1)}
+	got := ExplainKills(kills, ctxIn(Nullsec), DefaultSettings())
+	want := []string{CategoryFiltered, CategoryHuntingPvE, CategoryPvP}
+	for i, e := range got {
+		if e.Index != i || e.Category != want[i] {
+			t.Fatalf("explanation %d = %+v, want index %d category %s", i, e, i, want[i])
+		}
+	}
+}
+
+func TestBreakdownNearbyNote(t *testing.T) {
+	s := DefaultSettings()
+	s.NearbyJumps = 3
+	got := explainOne(t, kill(3*time.Hour, 26, 2), s)
+	if got.Note != "2 jumps away, 3h ago: counts as a nearby kill" {
+		t.Fatalf("note = %q", got.Note)
+	}
+	if got = explainOne(t, kill(30*time.Minute, 26, 0), s); got.Note != "in this system, 30m ago: counts as a nearby kill" {
+		t.Fatalf("note = %q", got.Note)
+	}
+	// Old, far, unknown distance, fleet, or the check off: no note.
+	fleet := kill(time.Hour, 26, 1, "#:100+")
+	fleet.AttackerCount = 100
+	for name, k := range map[string]KillFact{"old": kill(3*day, 26, 1), "far": kill(time.Hour, 26, 5), "unknown": kill(time.Hour, 26, -1), "fleet": fleet} {
+		if got := explainOne(t, k, s); got.Note != "" {
+			t.Errorf("%s: note = %q, want none", name, got.Note)
+		}
+	}
+	if got := explainOne(t, kill(time.Hour, 26, 1), DefaultSettings()); got.Note != "" {
+		t.Errorf("check off: note = %q", got.Note)
+	}
+}
+
+// counted is what Evaluate counts toward Hunter and Ganker.
+func counted(p PilotScore) int { return p.HuntingKills + p.Ganks + p.GankHullKills }
+
+// TestBreakdownCountsMatchEvaluate checks, for a mix of every category, that
+// a kill marked as counting is exactly one whose removal lowers what
+// Evaluate counts (hunting kills, ganks, gank hull kills).
+func TestBreakdownCountsMatchEvaluate(t *testing.T) {
+	ganked := highsec(kill(2*day, 513, -1, "ganked", "#:5+"))
+	ganked.AttackerCount = 7
+	gankHull := highsec(kill(3*day, 25, -1, "#:2+"))
+	gankHull.AttackerCount, gankHull.AttackerShipType, gankHull.AttackerShipGroup = 2, 16240, 420
+	fleet := kill(4*day, 463, -1, "#:100+")
+	fleet.AttackerCount = 150
+	bomber := kill(5*day, 26, -1, "#:2+")
+	bomber.AttackerCount, bomber.AttackerShipGroup = 2, 834
+	tornado := shipOf(6*day+time.Minute, GankHullGroup, 51, Highsec)
+	tornado.VictimShipType = 4310
+	thrasher := shipOf(7*day, 420, 52, Highsec)
+	thrasher.VictimShipType = 16242
+	structure := kill(8*day, 1657, -1)
+	structure.VictimCategory = StructureCategory
+
+	kills := []KillFact{
+		kill(200*day, 463, -1), // filtered: outside the window
+		ganked, gankHull, fleet,
+		kill(day, 463, -1), // hunting_pve
+		bomber,
+		pod(9*day, 11, Lowsec),
+		shipOf(10*day+time.Minute, 25, 22, Nullsec), pod(10*day, 22, Nullsec), // pvp + its pod
+		tornado, pod(6*day, 51, Highsec), thrasher,
+		shipOf(11*day, 25, 61, Highsec),
+		kill(12*day, 26, -1),
+		structure,
+	}
+	s := DefaultSettings()
+	s.IncludeStructures = false
+	for _, space := range []Space{Highsec, Nullsec, UnknownSpace} {
+		ctx := ctxIn(space)
+		exps := ExplainKills(kills, ctx, s)
+		cats := map[string]bool{}
+		for _, e := range exps {
+			cats[e.Category] = true
+		}
+		for _, c := range Categories {
+			if !cats[c] {
+				t.Errorf("fixture misses category %s", c)
+			}
+		}
+		all := counted(Evaluate([]PilotInput{pilot(1, "Mix", kills...)}, ctx, s).Pilots[0])
+		for i, e := range exps {
+			rest := append(append([]KillFact{}, kills[:i]...), kills[i+1:]...)
+			without := counted(Evaluate([]PilotInput{pilot(1, "Mix", rest...)}, ctx, s).Pilots[0])
+			if lowers := without < all; lowers != e.Counts {
+				t.Errorf("%s kill %d (%s): counts %v, but removing it lowers Evaluate's count: %v (%d -> %d)", space, i, e.Category, e.Counts, lowers, all, without)
+			}
+		}
+	}
+}
+
+func TestEveryCategoryHasALabelAndText(t *testing.T) {
+	seen := map[string]bool{}
+	for _, c := range Categories {
+		if seen[c] {
+			t.Fatalf("category %s listed twice", c)
+		}
+		seen[c] = true
+		if CategoryLabel(c) == "" || CategoryText(c) == "" {
+			t.Errorf("category %s: label %q text %q", c, CategoryLabel(c), CategoryText(c))
+		}
+	}
+	if len(Categories) != 11 {
+		t.Fatalf("%d categories, want 11", len(Categories))
+	}
+}
