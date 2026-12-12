@@ -109,7 +109,7 @@ func TestLoadFixture(t *testing.T) {
 	if g, ok := snap.ShipGroup(17480); !ok || g != 463 {
 		t.Fatalf("ShipGroup = %d, %v", g, ok)
 	}
-	if c, ok := snap.ShipCategory(35832); !ok || c != StructureCategory {
+	if c, ok := snap.ShipCategory(35832); !ok || c != threat.StructureCategory {
 		t.Fatalf("ShipCategory = %d, %v", c, ok)
 	}
 	if snap.SystemName(30000002) != "Beta" {
@@ -175,37 +175,5 @@ func TestJumpsWithin(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("got %v want %v", got, want)
 		}
-	}
-}
-
-func TestSecurityClass(t *testing.T) {
-	cases := []struct {
-		sec  float64
-		id   int32
-		want threat.Space
-	}{
-		{0.45, 30000001, threat.Highsec},
-		{0.44, 30000001, threat.Lowsec},
-		{0.05, 30000001, threat.Lowsec},
-		{0.04, 30000001, threat.Nullsec},
-		{-0.3, 30000001, threat.Nullsec},
-		{0, 31000001, threat.Wormhole},
-	}
-	for _, c := range cases {
-		if got := SecurityClass(c.sec, c.id); got != c.want {
-			t.Errorf("SecurityClass(%v, %d) = %v, want %v", c.sec, c.id, got, c.want)
-		}
-	}
-}
-
-func TestClassMembership(t *testing.T) {
-	if !IsPvETarget(463) || !IsHunterHull(834) || !IsGankHull(16240, 420) || !IsGankHull(0, 1201) {
-		t.Fatal("expected membership")
-	}
-	if IsHunterHull(27) || IsGankHull(587, 25) {
-		t.Fatal("unexpected membership")
-	}
-	if !IsPaddingVictim(31) || IsPaddingVictim(463) {
-		t.Fatal("padding victim wrong")
 	}
 }

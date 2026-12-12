@@ -1,6 +1,4 @@
-package staticdata
-
-import "github.com/Coop25/eve-threat-server/internal/threat"
+package threat
 
 // Group and category IDs verified against EVE Ref on 2026-12-11.
 var (
@@ -50,15 +48,15 @@ func IsPaddingVictim(groupID int32) bool { return PaddingVictimGroups[groupID] }
 // SecurityClass classifies a system. Highsec is security rounded to one
 // decimal being at least 0.5 (true value at least 0.45); lowsec is 0.1 to 0.4;
 // wormhole systems (IDs 31000000-31999999) are identified by ID.
-func SecurityClass(sec float64, systemID int32) threat.Space {
+func SecurityClass(sec float64, systemID int32) Space {
 	switch {
 	case systemID >= 31000000 && systemID <= 31999999:
-		return threat.Wormhole
+		return Wormhole
 	case sec >= 0.45:
-		return threat.Highsec
+		return Highsec
 	case sec >= 0.05:
-		return threat.Lowsec
+		return Lowsec
 	default:
-		return threat.Nullsec
+		return Nullsec
 	}
 }
