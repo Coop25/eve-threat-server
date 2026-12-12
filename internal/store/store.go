@@ -43,7 +43,9 @@ func newWithParams(ctx context.Context, url string, params map[string]string) (*
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	st := &Store{pool: pool}
+	st.registerSessionHooks()
+	return st, nil
 }
 
 // Close releases the pool.
