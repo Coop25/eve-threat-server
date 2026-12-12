@@ -1,0 +1,179 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/store"
+)
+
+const (
+	// maxDesktopBody is the scan text limit plus room for the JSON envelope.
+	maxDesktopBody = scan.MaxBytes + 8<<10
+	// maxCharacterLen caps the scanner character name.
+	maxCharacterLen = 64
+	// maxClientLen caps the logged client string.
+	maxClientLen = 64
+
+	desktopRate  = 1.0 // scans per second per token
+	desktopBurst = 5.0
+
+	tokenBucketIdle = time.Minute // a bucket idle this long is full again
+	tokenBucketMax  = 10000
+)
+
+// TokenStore is the slice of the store the token routes and the desktop
+// endpoint need.
+type TokenStore interface {
+	CreateToken(ctx context.Context, userID, name string) (string, store.Token, error)
+	ListTokens(ctx context.Context, userID string) ([]store.Token, error)
+	RevokeToken(ctx context.Context, tokenID, actorUserID string, actorIsAdmin bool) error
+	UserForToken(ctx context.Context, plain string) (userID, tokenID string, err error)
+}
+
+// tokenLimiter is a bounded set of per-token buckets kept in memory.
+type tokenLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]*rateBucket
+}
+
+func newTokenLimiter() *tokenLimiter { return &tokenLimiter{buckets: map[string]*rateBucket{}} }
+
+// allow takes a token from the bucket; when empty it reports how long until
+// the next one.
+func (l *tokenLimiter) allow(key string, now time.Time) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.buckets[key]
+	if b == nil {
+		if len(l.buckets) >= tokenBucketMax {
+			l.evictLocked(now)
+		}
+		l.buckets[key] = &rateBucket{tokens: desktopBurst - 1, lastSeen: now}
+		return true, 0
+	}
+	b.tokens = min(desktopBurst, b.tokens+max(0, now.Sub(b.lastSeen).Seconds())*desktopRate)
+	b.lastSeen = now
+	if b.tokens < 1 {
+		return false, time.Duration((1 - b.tokens) / desktopRate * float64(time.Second))
+	}
+	b.tokens--
+	return true, 0
+}
+
+// evictLocked drops idle buckets (a refilled bucket equals a new one); if
+// every bucket is active it drops an arbitrary one so the map stays bounded.
+func (l *tokenLimiter) evictLocked(now time.Time) {
+	for k, b := range l.buckets {
+		if now.Sub(b.lastSeen) > tokenBucketIdle {
+			delete(l.buckets, k)
+		}
+	}
+	for k := range l.buckets {
+		if len(l.buckets) < tokenBucketMax {
+			break
+		}
+		delete(l.buckets, k)
+	}
+}
+
+func bearerToken(r *http.Request) string {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(h) < 7 || !strings.EqualFold(h[:7], "bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(h[7:])
+}
+
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// handleDesktopScan is POST /api/v1/scans for eve-maj-preview: bearer-token
+// authenticated, no cookies.
+func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	plain := bearerToken(r)
+	if plain == "" {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "missing or invalid token")
+		return
+	}
+	userID, tokenID, err := s.deps.Tokens.UserForToken(ctx, plain)
+	switch {
+	case errors.Is(err, store.ErrTokenInvalid):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, http.StatusUnauthorized, "missing or invalid token")
+		return
+	case errors.Is(err, store.ErrNoAccess):
+		// Configured super-admins always have access.
+		if !s.auth.isSuperAdmin(userID) {
+			writeError(w, http.StatusForbidden, "this account no longer has access")
+			return
+		}
+	case err != nil:
+		log.Printf("desktop token lookup: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "token check unavailable")
+		return
+	}
+	if ok, wait := s.tokenLimit.allow(tokenID, s.deps.Now()); !ok {
+		secs := max(1, int(math.Ceil(wait.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeError(w, http.StatusTooManyRequests, "too many scans; slow down")
+		return
+	}
+
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDesktopBody))
+	if err != nil {
+		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+			writeError(w, http.StatusRequestEntityTooLarge, "scan too large: at most 1000 lines and 64 KiB")
+			return
+		}
+		writeError(w, http.StatusUnprocessableEntity, "unreadable request body")
+		return
+	}
+	var body struct {
+		Text      string          `json:"text"`
+		System    json.RawMessage `json:"system"`
+		Character string          `json:"character"`
+		Client    string          `json:"client"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&body); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "invalid JSON body")
+		return
+	}
+	systemID, err := s.resolveSystem(body.System)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	character := truncateRunes(strings.TrimSpace(body.Character), maxCharacterLen)
+	cur, err := s.submitScan(ctx, userID, body.Text, systemID, character, "desktop")
+	if err != nil {
+		writeScanError(w, err)
+		return
+	}
+	if c := strings.TrimSpace(body.Client); c != "" {
+		log.Printf("desktop scan: client=%q", truncateRunes(c, maxClientLen))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"delivered": s.deps.Hub.HasUserPage(cur.ID, userID),
+		"url":       strings.TrimRight(s.deps.PublicBaseURL, "/") + "/",
+		"session":   cur.ID,
+	})
+}

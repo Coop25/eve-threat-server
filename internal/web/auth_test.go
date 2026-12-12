@@ -117,6 +117,7 @@ func newEnv(t *testing.T) *env {
 		},
 		OnUserAccessChanged: func(id string) { e.hub.CloseUser(id) },
 		Sessions:            hookedSessions{SessionStore: e.st, e: e},
+		Tokens:              e.st,
 		Hub:                 e.hub,
 		Systems:             func() SystemIndex { return snap },
 		PublicBaseURL:       "https://ets.example",

@@ -45,6 +45,7 @@ func newWithParams(ctx context.Context, url string, params map[string]string) (*
 	}
 	st := &Store{pool: pool}
 	st.registerSessionHooks()
+	st.registerTokenHooks()
 	return st, nil
 }
 

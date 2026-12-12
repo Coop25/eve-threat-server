@@ -35,6 +35,8 @@ type Deps struct {
 	// Sessions and Hub enable the scan, session and stream routes (with Users).
 	Sessions SessionStore
 	Hub      *live.Hub
+	// Tokens enables desktop tokens and POST /api/v1/scans (with Sessions and Hub).
+	Tokens TokenStore
 	// Systems returns the current static data snapshot.
 	Systems func() SystemIndex
 	// PublicBaseURL prefixes share links, e.g. https://threat.example.
@@ -71,11 +73,12 @@ const defaultCardTTL = 15 * time.Minute
 
 // Server is the HTTP handler.
 type Server struct {
-	deps    Deps
-	mux     *http.ServeMux
-	auth    *authService
-	limiter *rateLimiter
-	handler http.Handler
+	deps       Deps
+	mux        *http.ServeMux
+	auth       *authService
+	limiter    *rateLimiter
+	tokenLimit *tokenLimiter
+	handler    http.Handler
 }
 
 // NewServer builds the router.
@@ -97,7 +100,11 @@ func NewServer(deps Deps) *Server {
 		}
 	}
 	// Refuses cross-site state-changing requests (Origin / Sec-Fetch-Site).
-	s.handler = http.NewCrossOriginProtection().Handler(s.mux)
+	// The desktop endpoint is bearer-authenticated (no cookies, so no CSRF
+	// risk) and called by a native app that may send any Origin.
+	cop := http.NewCrossOriginProtection()
+	cop.AddInsecureBypassPattern("POST /api/v1/scans")
+	s.handler = cop.Handler(s.mux)
 	return s
 }
 
@@ -128,6 +135,21 @@ func (s *Server) routeLive() {
 	// Owner (with lookup) or a user manager; checked in the handler.
 	s.mux.Handle("POST /api/sessions/{id}/end", s.requireSession(http.HandlerFunc(s.handleEndChannel)))
 	s.mux.Handle("GET /s/{token}", s.requirePage(http.HandlerFunc(s.handleJoinLink)))
+	if s.deps.Tokens != nil {
+		s.routeTokens(lookup)
+	}
+}
+
+func (s *Server) routeTokens(lookup func(http.HandlerFunc) http.Handler) {
+	s.tokenLimit = newTokenLimiter()
+	admin := func(h http.HandlerFunc) http.Handler { return s.requireAPI(PermManageUsers, h) }
+	s.mux.Handle("GET /api/tokens", lookup(s.handleListTokens))
+	s.mux.Handle("POST /api/tokens", lookup(s.handleCreateToken))
+	s.mux.Handle("DELETE /api/tokens/{id}", lookup(s.handleRevokeToken))
+	s.mux.Handle("GET /api/me/endpoint", lookup(s.handleEndpoint))
+	s.mux.Handle("GET /api/admin/users/{id}/tokens", admin(s.handleAdminListTokens))
+	s.mux.Handle("DELETE /api/admin/tokens/{id}", admin(s.handleAdminRevokeToken))
+	s.mux.HandleFunc("POST /api/v1/scans", s.handleDesktopScan)
 }
 
 // ServeHTTP implements http.Handler.
