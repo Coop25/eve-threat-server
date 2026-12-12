@@ -24,9 +24,13 @@ import (
 const (
 	sessionCookieName = "ets_session"
 	stateCookieName   = "ets_oauth_state"
+	returnCookieName  = "ets_return"
 
 	defaultSessionDuration = 7 * 24 * time.Hour
 	stateTTL               = 10 * time.Minute
+	// returnTTL bounds how long a signed-out visitor's wanted page is kept
+	// while they log in.
+	returnTTL = 10 * time.Minute
 
 	defaultAuthorizeURL = "https://discord.com/oauth2/authorize"
 	defaultTokenURL     = "https://discord.com/api/oauth2/token"
@@ -468,6 +472,25 @@ func validSnowflake(id string) bool {
 	}
 	for _, r := range id {
 		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// safeReturnPath reports whether p may be returned to after login: only the
+// app's own pages and invite links, never another site or an API route.
+func safeReturnPath(p string) bool {
+	switch p {
+	case "/", "/profile", "/admin":
+		return true
+	}
+	token, ok := strings.CutPrefix(p, "/s/")
+	if !ok || token == "" || len(token) > 128 {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 			return false
 		}
 	}

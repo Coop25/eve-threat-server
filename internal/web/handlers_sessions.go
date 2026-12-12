@@ -91,7 +91,9 @@ func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
 // handleJoinLink joins the channel behind a share link and opens the app.
 func (s *Server) handleJoinLink(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
-	if _, err := s.deps.Sessions.JoinByToken(r.Context(), sess.UserID, r.PathValue("token")); err != nil {
+	prev, prevErr := s.deps.Sessions.CurrentSession(r.Context(), sess.UserID)
+	ch, err := s.deps.Sessions.JoinByToken(r.Context(), sess.UserID, r.PathValue("token"))
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.Error(w, "This channel link is invalid or the channel has ended.", http.StatusNotFound)
 			return
@@ -101,18 +103,26 @@ func (s *Server) handleJoinLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.deps.Hub.SessionChanged([]string{sess.UserID})
+	s.deps.Hub.MembersChanged(ch.ID)
+	if prevErr == nil && prev.Shared && prev.ID != ch.ID {
+		s.deps.Hub.MembersChanged(prev.ID) // joining moved them out of another channel
+	}
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
 // handleLeave returns the caller to their personal session.
 func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
+	prev, prevErr := s.deps.Sessions.CurrentSession(r.Context(), sess.UserID)
 	if err := s.deps.Sessions.Leave(r.Context(), sess.UserID); err != nil {
 		log.Printf("leave: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to leave")
 		return
 	}
 	s.deps.Hub.SessionChanged([]string{sess.UserID})
+	if prevErr == nil && prev.Shared {
+		s.deps.Hub.MembersChanged(prev.ID)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

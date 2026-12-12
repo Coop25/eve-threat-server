@@ -29,6 +29,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	// Set before any error or redirect commits the response.
 	s.auth.clearCookie(w, r, stateCookieName)
+	s.auth.clearCookie(w, r, returnCookieName)
 
 	if !s.auth.checkState(r) {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
@@ -62,6 +63,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.setCookie(w, r, sessionCookieName, token, expires)
 	dest := "/"
+	if v, ok := s.auth.readCookie(r, returnCookieName); ok {
+		if p, ok := s.auth.verifySignedValue(v); ok && safeReturnPath(p) {
+			dest = p
+		}
+	}
 	if !known && !s.auth.isSuperAdmin(profile.ID) {
 		dest = "/access-needed"
 	}
