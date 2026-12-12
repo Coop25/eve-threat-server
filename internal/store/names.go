@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Character is a cached EVE character with its last known affiliation.
@@ -39,6 +42,22 @@ func (s *Store) CachedCharacters(ctx context.Context, lowerNames []string) (map[
 		out[lower] = c
 	}
 	return out, rows.Err()
+}
+
+// CharacterByID returns a cached character; ok is false when the cache does
+// not know the ID.
+func (s *Store) CharacterByID(ctx context.Context, id int64) (Character, bool, error) {
+	var c Character
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, name, corporation_id, alliance_id, affiliation_checked_at
+		FROM characters WHERE id = $1`, id).Scan(&c.ID, &c.Name, &c.CorporationID, &c.AllianceID, &c.AffiliationCheckedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Character{}, false, nil
+	}
+	if err != nil {
+		return Character{}, false, fmt.Errorf("query character %d: %w", id, err)
+	}
+	return c, true, nil
 }
 
 // SaveCharacters upserts characters by ID.

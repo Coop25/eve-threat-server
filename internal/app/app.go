@@ -111,6 +111,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		return stopAll(w, err)
 	}
 	deps.Hub = hub
+	deps.Breakdowns = cards
 	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser

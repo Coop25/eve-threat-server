@@ -38,6 +38,8 @@ type env struct {
 	deps    Deps
 	hub     *live.Hub
 	cards   *fakeCards // the hub's card source
+	// breakdowns answers /api/capsuleers/{id}/breakdown.
+	breakdowns *fakeBreakdowns
 	// beforeSubscribe, when set, runs once in the stream handler's last
 	// store read, just before it subscribes.
 	beforeSubscribe func()
@@ -107,6 +109,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(discord.Close)
 	snap := testSnapshot(t, e.st)
 	e.cards = &fakeCards{}
+	e.breakdowns = &fakeBreakdowns{}
 	e.hub = live.NewHub(e.cards, 2*time.Second, 15*time.Minute, live.Clock{})
 	t.Cleanup(e.hub.Close)
 	e.deps = Deps{
@@ -136,6 +139,7 @@ func newEnv(t *testing.T) *env {
 		Sessions:            hookedSessions{SessionStore: e.st, e: e},
 		Tokens:              e.st,
 		Hub:                 e.hub,
+		Breakdowns:          e.breakdowns,
 		Systems:             func() SystemIndex { return snap },
 		PublicBaseURL:       "https://ets.example",
 		CardTTL:             15 * time.Minute,

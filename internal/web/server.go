@@ -40,6 +40,8 @@ type Deps struct {
 	Tokens TokenStore
 	// Systems returns the current static data snapshot.
 	Systems func() SystemIndex
+	// Breakdowns enables GET /api/capsuleers/{id}/breakdown (with the scan routes).
+	Breakdowns BreakdownSource
 	// PublicBaseURL prefixes share links, e.g. https://threat.example.
 	PublicBaseURL string
 	// CardTTL is how long a channel card lives after its scan (default 15m).
@@ -149,6 +151,9 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /api/stream", s.withHubEpoch(lookup(s.handleStream)))
 	s.mux.Handle("POST /api/scans", lookup(s.handlePostScan))
 	s.mux.Handle("GET /api/systems", lookup(s.handleSystems))
+	if s.deps.Breakdowns != nil {
+		s.mux.Handle("GET /api/capsuleers/{id}/breakdown", lookup(s.handleBreakdown))
+	}
 	s.mux.Handle("GET /api/me/settings", lookup(s.handleGetSettings))
 	s.mux.Handle("PUT /api/me/settings", lookup(s.handlePutSettings))
 	s.mux.Handle("GET /api/sessions/current", lookup(s.handleCurrentSession))

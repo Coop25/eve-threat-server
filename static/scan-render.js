@@ -353,7 +353,22 @@ function renderRow(row, raisedFrom, settings, extra) {
     '<td class="c-org">' + org + "</td>" +
     num(row.kills) + num(row.ganks) +
     "<td>" + last + "</td>" +
-    '<td><span class="lvl lvl-' + level + '"' + tipAttr(levelTip(row)) + ">" + LEVEL_LABEL[level] + "</span></td></tr>";
+    "<td>" + levelBadge(row, level, unknown) + "</td></tr>";
+}
+
+/**
+ * The threat badge with its tooltip. A scored capsuleer's badge is a button
+ * that opens the kill breakdown (breakdown.js); names with no data keep a
+ * plain badge.
+ * @param {any} row
+ * @param {string} level a key of LEVEL_LABEL
+ * @param {boolean} unknown
+ */
+function levelBadge(row, level, unknown) {
+  const id = Number(row.character_id) || 0;
+  if (unknown || id <= 0) return '<span class="lvl lvl-' + level + '"' + tipAttr(levelTip(row)) + ">" + LEVEL_LABEL[level] + "</span>";
+  return '<button type="button" class="lvl lvl-' + level + '" data-breakdown="' + id + '" aria-haspopup="dialog"' + tipAttr(levelTip(row)) + ">" +
+    LEVEL_LABEL[level] + "</button>";
 }
 
 /**

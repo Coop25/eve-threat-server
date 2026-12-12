@@ -49,3 +49,19 @@ func TestEntityNamesRoundTrip(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestCharacterByID(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+	if err := s.SaveCharacters(ctx, []Character{{ID: 7, Name: "Alice Pilot", CorporationID: 10, AllianceID: 100, AffiliationCheckedAt: at}}); err != nil {
+		t.Fatal(err)
+	}
+	c, ok, err := s.CharacterByID(ctx, 7)
+	if err != nil || !ok || c.Name != "Alice Pilot" || c.CorporationID != 10 || c.AllianceID != 100 || !c.AffiliationCheckedAt.Equal(at) {
+		t.Fatalf("CharacterByID(7) = %+v, %v, %v", c, ok, err)
+	}
+	if _, ok, err := s.CharacterByID(ctx, 8); ok || err != nil {
+		t.Fatalf("CharacterByID(8) = %v, %v, want not found", ok, err)
+	}
+}

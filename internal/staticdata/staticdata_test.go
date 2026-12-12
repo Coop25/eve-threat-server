@@ -109,6 +109,12 @@ func TestLoadFixture(t *testing.T) {
 	if g, ok := snap.ShipGroup(17480); !ok || g != 463 {
 		t.Fatalf("ShipGroup = %d, %v", g, ok)
 	}
+	if n := snap.ShipName(17480); n != "Procurer" {
+		t.Fatalf("ShipName = %q", n)
+	}
+	if n := snap.ShipName(1); n != "" {
+		t.Fatalf("ShipName(unknown) = %q", n)
+	}
 	if c, ok := snap.ShipCategory(35832); !ok || c != threat.StructureCategory {
 		t.Fatalf("ShipCategory = %d, %v", c, ok)
 	}

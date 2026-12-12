@@ -11,7 +11,9 @@
 // expanded; stored in localStorage like the page's own toggle), ?scanning=1
 // (two seconds in, a 1,248-name scan of Tama starts: progress, a partial card,
 // then the final card), ?scanning=new (the same for Jita, which has no card
-// yet: a stand-in tile until its partial card comes). Submitting the paste box
+// yet: a stand-in tile until its partial card comes), ?breakdown=anti /
+// ?breakdown=hunter (opens the kill breakdown of Sera Valkyr, an anti-ganker
+// in Uedama, or of Korrin Thale, a hunter in Tama). Submitting the paste box
 // plays such a scan too.
 // Never served by the Go binary.
 (function () {
@@ -200,7 +202,8 @@
         threat("Pell Morrow", "Ninth Ledger", "", 3, 0, "12d", "caution"),
       ].concat(lows(61)) },
     { id: 30002768, name: "Uedama", security: 0.5, space: "highsec", by: "coop25", age: "2m", coverage: true,
-      rows: [threat("Murl Gantry", "Saltgrave Collective", "", 6, 5, "1d", "caution", ["ganker"])].concat(lows(22)) },
+      rows: [threat("Murl Gantry", "Saltgrave Collective", "", 6, 5, "1d", "caution", ["ganker"]),
+        threat("Sera Valkyr", "Highway Patrol Watch", "Safe Lanes Accord", 19, 0, "3h", "low")].concat(lows(22)) },
     { id: 30003504, name: "Rancer", security: 0.4, space: "lowsec", by: "Halvard", age: "3m", character: "Halvard Rask",
       rows: [threat("Isk Harrow", "Gatecamp Gentry", "", 19, 0, "2h", "high", ["hunter"])].concat(lows(14)) },
     { id: 30004759, name: "1DQ1-A", security: -0.4, space: "nullsec", by: "coop25", age: "4m", character: "Coop Varn",
@@ -406,6 +409,130 @@
     };
   }
 
+  // ---------- kill breakdowns (GET /api/capsuleers/{id}/breakdown) ----------
+
+  // Category labels and texts as internal/threat/breakdown.go words them.
+  const CATEGORY = {
+    filtered: ["Left out by your settings", "Not counted by your settings (window, space, structures, deployables or shuttles and rookie ships)"],
+    gank: ["Ganks", "Gank: CONCORD responded"],
+    gank_hull: ["Highsec kills in gank ships", "Highsec kill in a Catalyst, Talos, Tornado or other attack battlecruiser"],
+    fleet: ["Fleet fights", "Fleet fight (50+ capsuleers): barely counts"],
+    hunting_pve: ["Hunting PvE ships", "Hunting: killed a miner, hauler or other PvE ship solo or in a small gang"],
+    hunting_hull: ["Hunting in hunter hulls", "Hunting: flew a covert ops, bomber, recon, T3 cruiser or dictor"],
+    pod: ["Pods on their own", "Killed a pod on its own: finishes the player"],
+    pod_followup: ["Pods after their ships", "Pod of a ship they had just killed: part of that kill"],
+    anti_gank: ["Shooting gankers", "Shot a ganker: victim flew a gank ship in highsec (criminal, legal to shoot)"],
+    legal_highsec: ["Legal highsec kills", "Legal highsec kill: the victim was shootable (war target, suspect, criminal, duel or kill right)"],
+    pvp: ["PvP", "PvP against a combat ship: not hunting"],
+  };
+  const COUNTS = { gank: true, gank_hull: true, hunting_pve: true, hunting_hull: true, pod: true };
+  const KB_SYSTEMS = {
+    Jita: [30000142, 0.946, "highsec"], Perimeter: [30000144, 0.906, "highsec"], Uedama: [30002768, 0.5, "highsec"],
+    Tama: [30002813, 0.3, "lowsec"], Nourvukaiken: [30002812, 0.3, "lowsec"], Kedama: [30002811, 0.3, "lowsec"],
+  };
+  let kbSeq = 128800000;
+
+  /** One breakdown kill: [age, system, victim ship, victim group, their ship, attackers, category, explanation?, note?]. */
+  function bkill(age, sys, victim, group, theirs, attackers, category, explanation, note) {
+    const s = KB_SYSTEMS[sys];
+    const id = kbSeq++;
+    return {
+      killmail_id: id, time: ago(age), system_id: s[0], system_name: sys, security: s[1], space: s[2],
+      victim_ship_type: 0, victim_ship_name: victim, victim_group_name: group, attacker_ship_name: theirs, attackers,
+      category, counts: Boolean(COUNTS[category]), explanation: explanation || CATEGORY[category][1], note: note || "",
+      zkill_url: zkill("kill", id),
+    };
+  }
+
+  /** The summary the server builds: counting categories first, then the biggest. */
+  function breakdownOf(r, kills, level) {
+    const order = Object.keys(CATEGORY);
+    const by = {};
+    for (const k of kills) by[k.category] = (by[k.category] || 0) + 1;
+    const cats = Object.keys(by).map((c) => ({ category: c, label: CATEGORY[c][0], count: by[c], counts: Boolean(COUNTS[c]), explanation: CATEGORY[c][1] }))
+      .sort((a, b) => (a.counts !== b.counts ? (a.counts ? -1 : 1) : b.count - a.count || order.indexOf(a.category) - order.indexOf(b.category)));
+    kills.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+    return {
+      capsuleer: { character_id: r.character_id, name: r.name, corp_name: r.corp_name, alliance_name: r.alliance_name, zkill_url: r.zkill_url, corp_zkill_url: r.corp_zkill_url, alliance_zkill_url: r.alliance_zkill_url },
+      system_id: 0,
+      summary: { kills: kills.length, counted: kills.filter((k) => k.counts).length, level: level || r.level, hunter: r.hunter, ganker: r.ganker, window_days: 90, by_category: cats },
+      kills,
+    };
+  }
+
+  /** An anti-ganker in Jita: Tornadoes and Thrashers shot with their pods, and one rookie ship. */
+  function antiGankerKills() {
+    const out = [];
+    const ships = [["Tornado", "Attack Battlecruiser"], ["Thrasher", "Destroyer"], ["Tornado", "Attack Battlecruiser"], ["Thrasher", "Destroyer"], ["Tornado", "Attack Battlecruiser"],
+      ["Catalyst", "Destroyer"], ["Tornado", "Attack Battlecruiser"], ["Thrasher", "Destroyer"], ["Tornado", "Attack Battlecruiser"]];
+    ships.forEach(([ship, group], i) => {
+      const hours = 3 + i * 19;
+      out.push(bkill(hours + "h", i % 4 ? "Jita" : "Perimeter", ship, group, i % 3 ? "Vexor Navy Issue" : "Brutix Navy Issue", 4 + (i % 5), "anti_gank"));
+      out.push(bkill(hours - 1 + "h", i % 4 ? "Jita" : "Perimeter", "Capsule", "Capsule", i % 3 ? "Vexor Navy Issue" : "Brutix Navy Issue", 2 + (i % 3), "anti_gank"));
+    });
+    out.push(bkill("12d", "Jita", "Ibis", "Corvette", "Vexor Navy Issue", 1, "legal_highsec"));
+    return out;
+  }
+
+  /** A lowsec hunter around Tama. */
+  function hunterKills() {
+    const near = (age) => "in this system, " + age + " ago: counts as a nearby kill";
+    return [
+      bkill("38m", "Tama", "Procurer", "Mining Barge", "Sabre", 2, "hunting_pve", "Hunting: killed a Mining Barge in a small gang", near("38m")),
+      bkill("37m", "Tama", "Capsule", "Capsule", "Sabre", 2, "pod_followup"),
+      bkill("5h", "Nourvukaiken", "Retriever", "Mining Barge", "Sabre", 1, "hunting_pve", "Hunting: killed a Mining Barge solo"),
+      bkill("19h", "Tama", "Capsule", "Capsule", "Sabre", 1, "pod"),
+      bkill("2d", "Kedama", "Hulk", "Exhumer", "Sabre", 3, "hunting_pve", "Hunting: killed an Exhumer in a small gang"),
+      bkill("2d", "Kedama", "Capsule", "Capsule", "Sabre", 3, "pod_followup"),
+      bkill("3d", "Tama", "Buzzard", "Covert Ops", "Sabre", 1, "hunting_hull", "Hunting: flew an Interdictor"),
+      bkill("4d", "Tama", "Capsule", "Capsule", "Sabre", 1, "pod"),
+      bkill("6d", "Nourvukaiken", "Iteron Mark V", "Hauler", "Sabre", 2, "hunting_pve", "Hunting: killed a Hauler in a small gang"),
+      bkill("9d", "Tama", "Rifter", "Frigate", "Svipul", 1, "pvp"),
+      bkill("11d", "Tama", "Capsule", "Capsule", "Svipul", 1, "pod_followup"),
+      bkill("14d", "Kedama", "Vexor", "Cruiser", "Hurricane", 6, "pvp"),
+      bkill("20d", "Tama", "Drake", "Combat Battlecruiser", "Hurricane", 84, "fleet"),
+      bkill("27d", "Nourvukaiken", "Caracal", "Cruiser", "Svipul", 2, "pvp"),
+      bkill("33d", "Tama", "Capsule", "Capsule", "Sabre", 1, "pod"),
+      bkill("45d", "Tama", "Venture", "Frigate", "Sabre", 1, "pvp"),
+      bkill("61d", "Kedama", "Merlin", "Frigate", "Sabre", 1, "pvp"),
+    ];
+  }
+
+  /** Every capsuleer row in the samples, by character ID. */
+  function rowByCharacter(id) {
+    for (const s of SYSTEMS) {
+      for (const t of s.rows) {
+        if (!t.unresolved && fakeId("character", t.name) === id) return row(t);
+      }
+    }
+    return null;
+  }
+
+  function breakdownFor(id) {
+    const r = rowByCharacter(id);
+    if (!r) return null;
+    if (r.name === "Sera Valkyr") return breakdownOf(r, antiGankerKills());
+    if (r.name === "Korrin Thale") return breakdownOf(r, hunterKills(), "high");
+    const kills = [];
+    for (let i = 0; i < r.kills; i++) kills.push(bkill(3 + i * 4 + "d", "Tama", "Rifter", "Frigate", "Svipul", 1 + (i % 3), "pvp"));
+    return breakdownOf(r, kills);
+  }
+
+  /** ?breakdown=anti or ?breakdown=hunter: open that capsuleer's breakdown once the cards are in. */
+  function openBreakdownOnLoad() {
+    const which = params.get("breakdown");
+    if (!which) return;
+    const [sysId, name] = which === "hunter" ? [30002813, "Korrin Thale"] : [30002768, "Sera Valkyr"];
+    setTimeout(() => {
+      const tile = document.querySelector('.tile[data-system="' + sysId + '"]');
+      if (tile) tile.click();
+      const badge = document.querySelector('[data-breakdown="' + fakeId("character", name) + '"]');
+      if (badge) badge.click();
+      // Headless screenshots capture the top of the page; the dialog is fixed.
+      window.scrollTo(0, 0);
+    }, 1800);
+  }
+
   // ---------- fake fetch ----------
 
   const realFetch = window.fetch.bind(window);
@@ -462,6 +589,12 @@
       return json(200, prefix.concat(contains).slice(0, 10));
     }
     if (method === "POST" && path === "/api/scans") return submitScan(body);
+    if (method === "GET" && (m = /^\/api\/capsuleers\/(\d+)\/breakdown$/.exec(path))) {
+      const b = breakdownFor(Number(m[1]));
+      if (!b) return json(404, { error: "capsuleer not known to this server" });
+      b.system_id = Number(query.get("system")) || 0;
+      return json(200, b);
+    }
     if (path === "/api/tokens") {
       if (method === "GET") return json(200, { tokens: tokensOf(ME.user_id) });
       if (method === "POST") {
@@ -603,5 +736,6 @@
   FakeEventSource.CLOSED = 2;
 
   window.EventSource = FakeEventSource;
+  openBreakdownOnLoad();
   window.__previewFixtures = { SYSTEMS, cardEvent, currentSession, emitAll };
 })();

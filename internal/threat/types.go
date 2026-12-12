@@ -63,6 +63,8 @@ type KillFact struct {
 	AttackerShipGroup int32
 	VictimShipGroup   int32
 	VictimCategory    int32
+	// VictimShipType tells a gank ship victim (anti-ganking) apart.
+	VictimShipType int32
 	// VictimCharacterID ties a pod kill to the ship kill before it; 0 when
 	// the victim was not a player.
 	VictimCharacterID int64

@@ -15,6 +15,10 @@ var (
 )
 
 const (
+	// ThrasherType is the Thrasher, a common gank destroyer. It only tells
+	// anti-ganking apart in the kill breakdown (a highsec victim in one); it
+	// is not a gank hull for scoring.
+	ThrasherType = 16242
 	// GankHullGroup is Attack Battlecruiser.
 	GankHullGroup = 1201
 	// StructureCategory is the Structure category.
