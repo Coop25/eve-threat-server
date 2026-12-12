@@ -81,7 +81,7 @@
   function row(t) {
     if (t.unresolved) {
       return {
-        character_id: 0, name: t.name, resolved: false, kills: 0, ganks: 0, hunting_kills: 0, last_kill: null,
+        character_id: 0, name: t.name, resolved: false, kills: 0, ganks: 0, hunting_kills: 0, gank_hull_kills: 0, last_kill: null,
         hunter: false, ganker: false, score: 0, level: "unknown", reasons: [],
         corp_name: "", alliance_name: "", zkill_url: "", corp_zkill_url: "", alliance_zkill_url: "",
       };
@@ -101,7 +101,7 @@
     const corpId = t.corp ? fakeId("corporation", t.corp) : 0;
     const allyId = t.ally ? fakeId("alliance", t.ally) : 0;
     return {
-      character_id: charId, name: t.name, resolved: true, kills, ganks, hunting_kills: huntingKills,
+      character_id: charId, name: t.name, resolved: true, kills, ganks, hunting_kills: huntingKills, gank_hull_kills: ganker ? ganks : 0,
       last_kill: t.last ? ago(t.last) : null, hunter, ganker, score: scoreOf(t.level, kills, ganks), level: t.level,
       reasons: reasons.slice(0, 3),
       corp_name: t.corp || "", alliance_name: t.ally || "",

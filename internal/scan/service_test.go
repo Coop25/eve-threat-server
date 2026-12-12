@@ -426,7 +426,7 @@ func TestCardJSONIsSnakeCase(t *testing.T) {
 		`"watch":{"characters":[1],"corporations":null,"alliances":null}`,
 		`"result":{"pilots":[`, `"verdict":{"level":"danger","headline":"","driving":[1],"reasons":null,"coverage_warning":"w"}`,
 		`"groups":[{"label":"g","member_ids":[1]}]`,
-		`"rows":[{"character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"last_kill":`,
+		`"rows":[{"character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"gank_hull_kills":0,"last_kill":`,
 		`"hunter":false,"ganker":false,"score":0,"level":"high","reasons":null,"corp_name":"C","alliance_name":"","zkill_url":"z","corp_zkill_url":"","alliance_zkill_url":""}`,
 	} {
 		if !strings.Contains(string(b), key) {

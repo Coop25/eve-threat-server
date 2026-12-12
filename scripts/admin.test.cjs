@@ -119,7 +119,7 @@ test("admin health shows the ban reason prominently and stops the summary", () =
     labels: { ganked_match: 0.975, padding_match: 0.5, ganked_sample: 120, padding_sample: 340 },
     enrichment: { queued: 7 },
   });
-  assert.match(html, /class="ad-alert ad-alert-danger"[^>]*role="alert"/);
+  assert.match(html, /class="ad-alert ad-alert-danger"/);
   assert.ok(html.includes("&lt;b&gt;403 ACCESS DENIED&lt;/b&gt;"), html);
   assert.ok(!html.includes("<b>403"), html);
   assert.match(html, /Ingest stopped/i);
@@ -271,4 +271,54 @@ test("the admin page is rebuilt on the shared top bar and has no leftover legacy
   for (const gone of ["page-bar", 'class="panel"', "table-wrap", "alert-banner"]) assert.ok(!src.includes(gone), gone);
   const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
   assert.ok(!/LEGACY/.test(css), "legacy CSS section removed");
+});
+
+// healthPage loads the admin scripts with a #health box, a #notice toast and a
+// fetch that answers /api/admin/health from the `next` list in order.
+function healthPage(next) {
+  const elements = { health: el(), notice: el() };
+  const ctx = loadPage(["common.js", "admin.js"], {
+    document: { body: { dataset: {} }, getElementById: (id) => elements[id] || null, querySelectorAll: () => [], addEventListener() {} },
+    fetch: async () => {
+      const h = next.shift();
+      return h ? json(200, h) : json(500, { error: "db down" });
+    },
+    window: { location: {} },
+    setTimeout: () => 0, clearTimeout() {},
+  });
+  return { ctx, notice: elements.notice, health: elements.health };
+}
+
+test("data health is not a live region and announces only a change of its worst level", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "admin.html"), "utf8");
+  assert.ok(/<div id="health" class="ad-health-body">/.test(src), "#health has no aria-live");
+
+  const banned = { ...HEALTHY, live: { ...HEALTHY.live, banned: true, ban_reason: "x" } };
+  const { ctx, notice, health } = healthPage([HEALTHY, HEALTHY, banned, banned, null, HEALTHY]);
+  const step = async () => {
+    notice.textContent = "";
+    await ctx.loadHealth();
+    return notice.textContent;
+  };
+  assert.strictEqual(await step(), "", "a healthy first load says nothing");
+  assert.ok(!/role="(status|alert)"|aria-live/.test(health.innerHTML), "the re-rendered block holds no live region");
+  assert.strictEqual(await step(), "", "an unchanged refresh says nothing");
+  assert.match(await step(), /ingest stopped/i);
+  assert.strictEqual(notice.className, "toast bad");
+  assert.ok(!/role="(status|alert)"|aria-live/.test(health.innerHTML), "nor does a danger render");
+  assert.strictEqual(await step(), "", "still banned says nothing");
+  assert.match(await step(), /could not load data health/i);
+  assert.match(await step(), /healthy/i);
+
+  const first = healthPage([banned]);
+  first.notice.textContent = "";
+  await first.ctx.loadHealth();
+  assert.match(first.notice.textContent, /ingest stopped/i, "a problem on the first load is announced");
+  const warn = healthPage([{ ...HEALTHY, gaps: GAP }, HEALTHY]);
+  await warn.ctx.loadHealth();
+  assert.strictEqual(warn.notice.textContent, "", "warnings on the first load are on screen, not announced");
+  await warn.ctx.loadHealth();
+  assert.match(warn.notice.textContent, /healthy again/i);
 });

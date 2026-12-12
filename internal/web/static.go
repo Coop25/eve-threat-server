@@ -16,7 +16,10 @@ var staticTypes = map[string]string{
 	".woff2": "font/woff2",
 }
 
-// immutableCache is sent for font files, which never change under a name.
+// immutableCache is sent for font files, which never change under a name:
+// browsers keep them for a year without asking again, so a replaced font
+// must ship under a new file name (and the @font-face url in styles.css must
+// change with it), or users keep the old file.
 const immutableCache = "public, max-age=31536000, immutable"
 
 // handleIndex serves the main scan screen.

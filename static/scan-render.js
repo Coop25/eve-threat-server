@@ -21,6 +21,8 @@ const LEVEL_INFO = {
 /** A last kill newer than this shows red. */
 const RECENT_KILL_MS = 24 * 60 * 60 * 1000;
 const MIX_ORDER = ["high", "caution", "unknown", "low"];
+/** Highsec attack battlecruiser kills that flag a ganker on their own (threat.gankHullKillsForGanker). */
+const GANK_HULL_KILLS_FOR_GANKER = 2;
 
 const EXT_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5.5 2.5h-3v9h9v-3M8 2.5h3.5V6M11.5 2.5 6.5 7.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
 const WARN_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5L15 14H1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v4M8 11.5v1.2" stroke="currentColor" stroke-width="1.6"/></svg>';
@@ -223,8 +225,14 @@ function tagTip(kind, row, settings) {
       '<p class="ft-dim">Hunting kill: a PvE ship killed by a solo or small gang, or a non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor. Hunters show HIGH in lowsec, nullsec and wormholes.</p>';
   }
   const g = Number(row.ganks) || 0;
+  const hulls = Number(row.gank_hull_kills) || 0;
+  // The server flags a ganker on either count; name the hull kills whenever
+  // there are any, so the tooltip shows which one did it.
+  const hullClause = hulls
+    ? " and <b>" + hulls + "</b> " + (hulls === 1 ? "kill" : "kills") + " in attack battlecruisers (" + GANK_HULL_KILLS_FOR_GANKER + " flag a ganker)"
+    : "";
   return '<div class="ft-h"><span class="tag tag-ganker">ganker</span></div>' +
-    "<p>" + name + " has " + plural(g, "highsec gank") + clause(s.high_threat_ganks) + ".</p>" +
+    "<p>" + name + " has " + plural(g, "highsec gank") + clause(s.high_threat_ganks) + hullClause + ".</p>" +
     '<p class="ft-dim">Gank: a kill zKillboard tags as ganked, or kills in a Catalyst, Talos, Tornado or other attack battlecruiser. Gankers show HIGH in highsec.</p>';
 }
 
@@ -283,7 +291,7 @@ function renderRow(row, raisedFrom, settings, extra) {
     last = '<span class="' + (hot ? "last-hot" : "") + '">' + ageTime(row.last_kill, now) + "</span>";
   }
 
-  return '<tr class="row-' + level + (raisedFrom ? " raised" : "") + '">' +
+  return '<tr class="row-' + level + (raisedFrom ? " raised" : "") + '" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
     '<td class="c-name">' + name + tags + "</td>" +
     '<td class="c-org">' + org + "</td>" +
     num(row.kills) + num(row.ganks) +
@@ -361,7 +369,11 @@ function renderDetail(card, opts) {
   const driverNames = new Set(drivers.map((r) => String(r.name)));
   let drv;
   if (drivers.length) {
-    drv = "Driving: " + drivers.map((r) => extLink(r.name, r.zkill_url)).join("");
+    // Every driver is its own chip: a zKillboard link, or a span when there is no link.
+    drv = "Driving: " + drivers.map((r) => {
+      const link = extLink(r.name, r.zkill_url);
+      return link.startsWith("<a ") ? link : '<span class="drv">' + link + "</span>";
+    }).join("");
   } else if (level === "unknown") {
     drv = "Unknown is not the same as safe.";
   } else {

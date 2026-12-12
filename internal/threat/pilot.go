@@ -34,6 +34,7 @@ const (
 	// nearbyJumps is how close a kill must be to count as nearby.
 	nearbyJumps = 5
 	// gankHullKillsForGanker is how many highsec gank hull kills make a Ganker.
+	// static/scan-render.js (GANK_HULL_KILLS_FOR_GANKER) quotes it in the ganker tooltip.
 	gankHullKillsForGanker = 2
 	// groupActivityBonus is added to a pilot's weight when a corp or alliance
 	// group they are in has recent activity.
@@ -246,6 +247,7 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 		w += k.weight(p)
 	}
 	ps.HuntingKills = hunts
+	ps.GankHullKills = gankHulls
 	ps.Hunter = hunts >= max(1, s.HighThreatKills)
 	ps.Ganker = (ps.Ganks > 0 && ps.Ganks >= s.HighThreatGanks) || gankHulls >= gankHullKillsForGanker
 

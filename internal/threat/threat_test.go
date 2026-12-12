@@ -171,6 +171,12 @@ func TestGankHullKillsMakeGanker(t *testing.T) {
 	if !r.Pilots[0].Ganker || r.Verdict.Level != VerdictDanger {
 		t.Fatalf("ganker %v verdict %s", r.Pilots[0].Ganker, r.Verdict.Level)
 	}
+	if got := r.Pilots[0].GankHullKills; got != 2 {
+		t.Fatalf("GankHullKills = %d, want 2", got)
+	}
+	if got := r.Pilots[0].Ganks; got != 0 {
+		t.Fatalf("Ganks = %d, want 0 (flagged by gank hulls alone)", got)
+	}
 }
 
 func TestHighsecHunterWithoutGanksIsLessSevere(t *testing.T) {

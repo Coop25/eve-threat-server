@@ -200,21 +200,24 @@ function healthRow(k, v, cls) {
 }
 
 /**
- * The data health block: summary bar, one alert line per problem, five tiles.
- * Warning rules are the ones the page always had (LAG_WARN_SECONDS, an ingest
- * error, a ban, open coverage gaps, backfill partial/unavailable/failed).
- * @param {any} h the /api/admin/health response
- * @param {string} [updatedAt] time of the refresh, shown in the summary
- * @returns {string}
+ * Seconds a coverage gap spans; 0 when its times do not parse.
+ * @param {any} g
  */
-function renderHealth(h, updatedAt) {
+function gapSeconds(g) {
+  return Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0;
+}
+
+/**
+ * What is wrong with data health, worst first: one entry per alert line.
+ * @param {any} h the /api/admin/health response
+ * @returns {{level: string, title: string, html: string}[]}
+ */
+function healthProblems(h) {
   const live = (h && h.live) || {};
   const bf = (h && h.backfill) || { done: 0, total: 0 };
   const gaps = (h && h.gaps) || [];
   const lag = live.lag_seconds;
-  const lagBad = lag == null || lag > LAG_WARN_SECONDS;
   const bfBad = Boolean(bf.partial || bf.unavailable || bf.failed);
-
   /** @type {{level: string, title: string, html: string}[]} */
   const problems = [];
   if (live.banned) {
@@ -235,13 +238,8 @@ function renderHealth(h, updatedAt) {
         "). It warns above " + Math.round(LAG_WARN_SECONDS / 60) + "m.",
     });
   }
-  let missing = 0;
-  /** @type {number[]} */
-  const gapSecs = [];
   for (const g of gaps) {
-    const secs = Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0;
-    gapSecs.push(secs);
-    missing += secs;
+    const secs = gapSeconds(g);
     problems.push({
       level: "caution", title: "Killmail history has a coverage gap",
       html: "<b>Coverage gap: " + escapeHtml(formatWhen(g.from)) + " to " + escapeHtml(formatWhen(g.to)) + ".</b> No killmails were stored for those " +
@@ -256,8 +254,54 @@ function renderHealth(h, updatedAt) {
   if (bfBad) {
     problems.push({ level: "caution", title: "Backfill needs attention", html: "<b>Backfill needs attention:</b> " + bfExtra.join(", ") + " days." });
   }
+  return problems;
+}
 
-  const worst = problems.some((p) => p.level === "danger") ? "danger" : problems.length ? "caution" : "quiet";
+/**
+ * The summary level of a problem list: danger, caution or quiet.
+ * @param {{level: string}[]} problems
+ */
+function healthWorst(problems) {
+  return problems.some((p) => p.level === "danger") ? "danger" : problems.length ? "caution" : "quiet";
+}
+
+/**
+ * The toast for a change of data health's worst level ("error" when it could
+ * not load), or null when nothing should be said: the level is unchanged, or
+ * the first load only has warnings (it is on screen; a stop or a failed load
+ * is still announced). The block itself is not a live region, so its
+ * 30-second refresh is never read out.
+ * @param {string | null} prev the level last shown, null before the first load
+ * @param {string} next
+ * @returns {{msg: string, bad: boolean} | null}
+ */
+function healthNotice(prev, next) {
+  if (prev === next || (prev === null && (next === "quiet" || next === "caution"))) return null;
+  if (next === "danger") return { msg: "Data health: ingest stopped.", bad: true };
+  if (next === "error") return { msg: "Could not load data health.", bad: true };
+  if (next === "caution") return { msg: "Data health: something needs attention.", bad: true };
+  return { msg: "Data health: healthy again.", bad: false };
+}
+
+/**
+ * The data health block: summary bar, one alert line per problem, five tiles.
+ * Warning rules are the ones the page always had (LAG_WARN_SECONDS, an ingest
+ * error, a ban, open coverage gaps, backfill partial/unavailable/failed).
+ * @param {any} h the /api/admin/health response
+ * @param {string} [updatedAt] time of the refresh, shown in the summary
+ * @returns {string}
+ */
+function renderHealth(h, updatedAt) {
+  const live = (h && h.live) || {};
+  const bf = (h && h.backfill) || { done: 0, total: 0 };
+  const gaps = (h && h.gaps) || [];
+  const lag = live.lag_seconds;
+  const lagBad = lag == null || lag > LAG_WARN_SECONDS;
+  const bfBad = Boolean(bf.partial || bf.unavailable || bf.failed);
+  const problems = healthProblems(h);
+  const missing = gaps.reduce((/** @type {number} */ sum, /** @type {any} */ g) => sum + gapSeconds(g), 0);
+
+  const worst = healthWorst(problems);
   const n = problems.length;
   const levelText = worst === "danger" ? "Ingest stopped" : worst === "caution" ? n + (n === 1 ? " warning" : " warnings") : "Healthy";
   const head = worst === "danger" ? problems[0].title : n === 0 ? "Ingest is running and killmail history is complete" : n === 1 ? problems[0].title : n + " things need attention";
@@ -266,11 +310,11 @@ function renderHealth(h, updatedAt) {
     "</b> days · <b>" + gaps.length + "</b> open coverage " + (gaps.length === 1 ? "gap" : "gaps");
 
   let html =
-    '<div class="ad-overall v-' + worst + '" role="status"><div class="ad-level">' + escapeHtml(levelText) + '</div><div><div class="ad-head">' + escapeHtml(head) +
+    '<div class="ad-overall v-' + worst + '"><div class="ad-level">' + escapeHtml(levelText) + '</div><div><div class="ad-head">' + escapeHtml(head) +
     '</div><div class="ad-sub">' + sub + '</div></div><div class="ad-refresh"><span class="live' + (worst === "quiet" ? "" : " bad") + '">Live</span>' +
     (updatedAt ? "<span>updated " + escapeHtml(updatedAt) + "</span>" : "") + "</div></div>";
   for (const p of problems) {
-    html += '<p class="ad-alert' + (p.level === "danger" ? ' ad-alert-danger" role="alert' : "") + '">' + ADMIN_WARN_ICON + "<span>" + p.html + "</span></p>";
+    html += '<p class="ad-alert' + (p.level === "danger" ? " ad-alert-danger" : "") + '">' + ADMIN_WARN_ICON + "<span>" + p.html + "</span></p>";
   }
 
   // Tiles.
@@ -309,9 +353,9 @@ function renderHealth(h, updatedAt) {
     gaps.length ? "caution" : "quiet", "Coverage gaps", gaps.length ? gaps.length + " open" : "None",
     gaps.length
       ? '<div class="ht-val vc">' + escapeHtml(formatDuration(missing)) + "<small>missing</small></div>" +
-        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g, /** @type {number} */ i) =>
+        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g) =>
           "<li><span>" + escapeHtml(formatWhen(g.from)) + " → " + escapeHtml(formatWhen(g.to)) + "</span><b>" +
-          escapeHtml(formatDuration(gapSecs[i])) + "</b></li>").join("") + "</ul>"
+          escapeHtml(formatDuration(gapSeconds(g))) + "</b></li>").join("") + "</ul>"
       : '<div class="ht-val">0<small>gaps</small></div>',
     gaps.length ? "Verdicts on capsuleers active then may be too low." : "Every stretch of history has killmails.",
   );
@@ -341,6 +385,8 @@ function renderHealth(h, updatedAt) {
 // Page wiring. Runs only on the admin page.
 
 const adminState = {
+  /** Data health's worst level last shown ("error" when it failed to load); null before the first load. @type {string | null} */
+  healthLevel: null,
   /** @type {any} */
   me: null,
   /** @type {any} */
@@ -348,13 +394,19 @@ const adminState = {
 };
 
 async function loadHealth() {
+  let level;
   try {
     const h = await api("/api/admin/health");
     byId("health").innerHTML = renderHealth(h, new Date().toLocaleTimeString());
+    level = healthWorst(healthProblems(h));
   } catch (e) {
-    byId("health").innerHTML = '<p class="ad-alert ad-alert-danger" role="alert">' + ADMIN_WARN_ICON + "<span><b>Could not load data health:</b> " +
+    byId("health").innerHTML = '<p class="ad-alert ad-alert-danger">' + ADMIN_WARN_ICON + "<span><b>Could not load data health:</b> " +
       escapeHtml(/** @type {Error} */ (e).message) + "</span></p>";
+    level = "error";
   }
+  const say = healthNotice(adminState.healthLevel, level);
+  adminState.healthLevel = level;
+  if (say) notify(say.msg, say.bad);
 }
 
 async function loadUsers() {

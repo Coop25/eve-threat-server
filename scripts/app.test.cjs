@@ -224,6 +224,15 @@ test("tagTip hunter uses hunting_kills and the user's threshold", () => {
   assert.ok(g.includes("2 highsec ganks") && g.includes("30d") && !g.includes("<i>"), g);
 });
 
+test("tagTip ganker names the attack battlecruiser kills when they flagged the capsuleer", () => {
+  const settings = { window: "30d", high_threat_ganks: 1 };
+  const hull = app.tagTip("ganker", row({ ganks: 0, gank_hull_kills: 2 }), settings);
+  assert.ok(hull.includes("0 highsec ganks") && hull.includes("you flag at <b>1</b>"), hull);
+  assert.ok(hull.includes("<b>2</b> kills in attack battlecruisers (2 flag a ganker)"), hull);
+  const ganks = app.tagTip("ganker", row({ ganks: 3 }), settings);
+  assert.ok(ganks.includes("3 highsec ganks") && !ganks.includes("attack battlecruisers ("), ganks);
+});
+
 test("levelTip shows score, meaning and escaped reasons", () => {
   const tip = app.levelTip(row({ score: 82, reasons: ["<b>41 kills</b>"] }));
   assert.ok(tip.includes("HIGH") && tip.includes("82") && tip.includes("/100"), tip);
@@ -621,4 +630,100 @@ test("the tooltip's aria-describedby is removed when it hides", () => {
 test("the detail is not an aria-live region", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "static", "index.html"), "utf8");
   assert.ok(/<main class="col detail" id="detail">/.test(html), "detail without aria-live");
+});
+
+// tipApp loads the app with a stub #ftip and a focusable element whose rect the test moves.
+function tipApp() {
+  const ctx = loadApp();
+  const tip = { innerHTML: "", offsetWidth: 100, offsetHeight: 40, style: {}, on: false };
+  tip.classList = { add: () => { tip.on = true; }, remove: () => { tip.on = false; } };
+  const el = {
+    dataset: { tip: "<p>x</p>" }, rect: { left: 100, right: 120, top: 300, bottom: 320, width: 20, height: 20 },
+    setAttribute() {}, removeAttribute() {},
+    getBoundingClientRect() { return this.rect; },
+  };
+  const wrap = { contains: (n) => n === el, getBoundingClientRect: () => ({ left: 0, right: 800, top: 200, bottom: 600 }) };
+  ctx.document = { ...ctx.document, activeElement: el, getElementById: (id) => (id === "ftip" ? tip : null) };
+  ctx.window = { innerWidth: 1000, innerHeight: 800 };
+  return { ctx, tip, el, wrap };
+}
+
+test("a scroll keeps the tooltip of a focused element and moves it along", () => {
+  const { ctx, tip, el, wrap } = tipApp();
+  ctx.showTip(el);
+  assert.strictEqual(tip.top, undefined);
+  el.rect = { left: 100, right: 120, top: 250, bottom: 270, width: 20, height: 20 };
+  ctx.onTipScroll({ target: wrap });
+  assert.strictEqual(tip.on, true, "the focus-induced scroll keeps the tooltip");
+  assert.strictEqual(tip.style.top, 250 - 8 - 40 + "px", "it follows the element");
+});
+
+test("a scroll hides the tooltip once the focused element leaves its scroller", () => {
+  const { ctx, tip, el, wrap } = tipApp();
+  ctx.showTip(el);
+  el.rect = { left: 100, right: 120, top: 170, bottom: 190, width: 20, height: 20 };
+  ctx.onTipScroll({ target: wrap });
+  assert.strictEqual(tip.on, false);
+});
+
+test("a scroll hides the tooltip of an element that only has the mouse", () => {
+  const { ctx, tip, el, wrap } = tipApp();
+  ctx.document.activeElement = null;
+  ctx.showTip(el);
+  ctx.onTipScroll({ target: wrap });
+  assert.strictEqual(tip.on, false);
+});
+
+test("the tile row leaves the wheel alone on phones", () => {
+  for (const phone of [false, true]) {
+    const ul = { scrollWidth: 2000, clientWidth: 500, scrollLeft: 100 };
+    const ctx = loadApp({ getComputedStyle: () => ({ flexDirection: "row" }) });
+    ctx.window = { matchMedia: () => ({ matches: phone }) };
+    ctx.document = { ...ctx.document, getElementById: (id) => (id === "tiles" ? ul : null) };
+    let prevented = false;
+    ctx.onTilesWheel({ currentTarget: ul, deltaX: 0, deltaY: 40, deltaMode: 0, preventDefault: () => { prevented = true; } });
+    assert.strictEqual(prevented, !phone, phone ? "phone" : "desktop");
+    assert.strictEqual(ul.scrollLeft, phone ? 100 : 140);
+  }
+});
+
+test("membersShown keeps three rows and makes room for +N more", () => {
+  // Two chips per row, five rows.
+  const tops = [0, 0, 30, 30, 60, 60, 90, 90, 120, 120];
+  assert.strictEqual(app.membersShown(tops, () => true), 6, "rows one to three when +N fits after them");
+  const asked = [];
+  assert.strictEqual(app.membersShown(tops, (k) => { asked.push(k); return k <= 5; }), 5, "one chip gives way to +N more");
+  assert.deepStrictEqual(asked, [6, 5]);
+  assert.strictEqual(app.membersShown([0, 0, 30, 60], () => false), 4, "three rows or fewer show everyone");
+  assert.strictEqual(app.membersShown([0, 30, 60, 90], () => false), 0, "never below zero");
+});
+
+test("renderRow names its row for focus restore", () => {
+  assert.ok(app.renderRow(row({ character_id: 7 }), undefined, SETTINGS).includes('data-row="7"'));
+  assert.ok(app.renderRow(row({ character_id: 0, name: "<x>" }), undefined, SETTINGS).includes('data-row="&lt;x&gt;"'));
+});
+
+test("a rebuilt detail gets focus back on the same control of the same row", () => {
+  const ctx = loadApp();
+  const oldTr = { dataset: { row: "7" }, querySelectorAll: () => [] };
+  const focused = { id: "", classList: { contains: (c) => c === "tag-ganker" }, closest: () => oldTr };
+  const box = { contains: (n) => n === focused };
+  ctx.document = { ...ctx.document, activeElement: focused };
+  const key = ctx.detailFocusKey(box);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(key)), { row: "7", control: "tag-ganker", org: -1 });
+  let got = null;
+  const fresh = { focus: (o) => { got = o; } };
+  const newTr = { dataset: { row: "7" }, querySelector: (sel) => (sel === ".tag-ganker" ? fresh : null) };
+  const other = { dataset: { row: "8" }, querySelector: () => { throw new Error("wrong row"); } };
+  ctx.restoreDetailFocus({ querySelectorAll: () => [other, newTr] }, key);
+  assert.ok(got && got.preventScroll === true, "focused without scrolling");
+  ctx.document.activeElement = { id: "x" };
+  assert.strictEqual(ctx.detailFocusKey(box), null, "focus outside the detail is left alone");
+});
+
+test("drivers without a zKillboard link are separate chips", () => {
+  const c = withVerdict("danger", { rows: [row({ character_id: 1, name: "Alice", zkill_url: "" }), row({ character_id: 2, name: "Bob", zkill_url: "" })] });
+  c.result.verdict.driving = [1, 2];
+  const html = app.renderDetail(c, detailOpts());
+  assert.ok(html.includes('<span class="drv">Alice</span><span class="drv">Bob</span>'), html);
 });

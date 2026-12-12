@@ -317,8 +317,13 @@ function renderTiles(list) {
   updateTilesBelow();
 }
 
-/** The mouse wheel scrolls the tile row sideways while it can still move that way. @param {WheelEvent} e */
+/**
+ * The mouse wheel scrolls the tile row sideways while it can still move that
+ * way. Phones (single column, the page scrolls) keep the wheel for the page.
+ * @param {WheelEvent} e
+ */
 function onTilesWheel(e) {
+  if (window.matchMedia("(max-width: 760px)").matches) return;
   const ul = /** @type {HTMLElement} */ (e.currentTarget);
   if (!tilesScrollSideways() || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
   const max = ul.scrollWidth - ul.clientWidth;
@@ -386,7 +391,9 @@ function renderDetailArea(force) {
   }
   if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings) return;
   const oldWrap = byId("tbl-wrap");
-  const keepScroll = prev && prev.card && prev.card.system_id === card.system_id && oldWrap ? oldWrap.scrollTop : 0;
+  const same = Boolean(prev && prev.card && prev.card.system_id === card.system_id);
+  const keepScroll = same && oldWrap ? oldWrap.scrollTop : 0;
+  const keepFocus = same ? detailFocusKey(box) : null;
   hideTip();
   box.innerHTML = renderDetail(card, {
     meId: state.me ? state.me.user.id : "",
@@ -401,7 +408,46 @@ function renderDetailArea(force) {
     wrap.scrollTop = keepScroll;
     wrap.addEventListener("scroll", scheduleBelow, { passive: true });
   }
+  if (keepFocus) restoreDetailFocus(box, keepFocus);
   updateBelow();
+}
+
+/** The focusable controls of a capsuleer row, by class. */
+const ROW_CONTROLS = ["p-name", "tag-hunter", "tag-ganker", "raised-tag", "lvl"];
+
+/**
+ * Where keyboard focus sits in the detail, so a rebuild of the same system
+ * can put it back: a row (data-row) plus which control in it, or an id.
+ * @param {HTMLElement} box
+ * @returns {{row: string, control: string, org: number} | {id: string} | null}
+ */
+function detailFocusKey(box) {
+  const a = /** @type {HTMLElement | null} */ (document.activeElement);
+  if (!a || a === box || !box.contains(a)) return null;
+  const tr = /** @type {HTMLElement | null} */ (a.closest("tr[data-row]"));
+  if (tr) {
+    const control = ROW_CONTROLS.find((c) => a.classList.contains(c)) || "";
+    const org = control ? -1 : Array.from(tr.querySelectorAll(".org a")).indexOf(a);
+    return { row: tr.dataset.row || "", control, org };
+  }
+  return a.id ? { id: a.id } : null;
+}
+
+/**
+ * Focuses the element a detailFocusKey named, if the rebuilt detail still has it.
+ * @param {HTMLElement} box
+ * @param {{row: string, control: string, org: number} | {id: string}} key
+ */
+function restoreDetailFocus(box, key) {
+  /** @type {HTMLElement | null} */
+  let el = null;
+  if ("id" in key) el = byId(key.id);
+  else {
+    const rows = /** @type {HTMLElement[]} */ (Array.from(box.querySelectorAll("tr[data-row]")));
+    const tr = rows.find((r) => r.dataset.row === key.row);
+    if (tr) el = key.control ? tr.querySelector("." + key.control) : /** @type {HTMLElement | null} */ (tr.querySelectorAll(".org a")[key.org] || null);
+  }
+  if (el) el.focus({ preventScroll: true });
 }
 
 /** "▾ N more below" when table rows sit under the visible edge. */
@@ -470,6 +516,30 @@ function showTip(el) {
   positionFloating(tip, el.getBoundingClientRect());
 }
 
+/**
+ * A scroll anywhere hides the tooltip, unless its element has keyboard focus:
+ * focusing a row scrolls the table, so the tooltip follows its element and
+ * hides only once the element has left the visible box of the scroller.
+ * @param {Event} e
+ */
+function onTipScroll(e) {
+  if (!tipFor) return;
+  if (tipFor !== document.activeElement) {
+    hideTip();
+    return;
+  }
+  const r = tipFor.getBoundingClientRect();
+  const sc = /** @type {any} */ (e.target);
+  const inside = sc && sc !== tipFor && typeof sc.contains === "function" && typeof sc.getBoundingClientRect === "function" && sc.contains(tipFor);
+  const box = inside ? sc.getBoundingClientRect() : { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth };
+  if (r.bottom <= box.top || r.top >= box.bottom || r.right <= box.left || r.left >= box.right) {
+    hideTip();
+    return;
+  }
+  const tip = byId("ftip");
+  if (tip) positionFloating(tip, r);
+}
+
 function hideTip() {
   const tip = byId("ftip");
   if (tip) tip.classList.remove("on");
@@ -496,7 +566,7 @@ function wireRichTips() {
     if (el) showTip(el);
     else hideTip();
   });
-  document.addEventListener("scroll", hideTip, true);
+  document.addEventListener("scroll", onTipScroll, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") hideTip();
   });
@@ -523,10 +593,25 @@ function tickAges() {
 }
 
 /**
- * Member chips fill at most three rows. If they need more, chips past row
- * three are hidden and the last visible slot is "+N more", with N grown until
- * that chip itself stays on row three. Open: the same three-row box scrolls
- * and shows everyone plus "Show less".
+ * How many member chips to show when they are capped at three rows. Chips on
+ * rows one to three show; when there are more rows, the count shrinks until
+ * the "+N more" chip placed after them still fits on row three.
+ * @param {number[]} tops each chip's offsetTop, in order
+ * @param {(shown: number) => boolean} moreFits whether "+N more" after the first `shown` chips stays on row three
+ * @returns {number} the chips to show; all of them when they fit in three rows
+ */
+function membersShown(tops, moreFits) {
+  const rows = [...new Set(tops)].sort((a, b) => a - b);
+  if (rows.length <= 3) return tops.length;
+  let shown = tops.filter((t) => t <= rows[2]).length;
+  while (shown > 0 && !moreFits(shown)) shown--;
+  return shown;
+}
+
+/**
+ * Member chips fill at most three rows (membersShown); the last visible slot
+ * is then "+N more". Open: the same three-row box scrolls and shows everyone
+ * plus "Show less".
  * @param {HTMLElement} ul
  * @param {boolean} open
  */
@@ -535,37 +620,30 @@ function layoutMembers(ul, open) {
   const items = /** @type {HTMLElement[]} */ (Array.from(ul.children));
   for (const li of items) li.hidden = false;
   ul.classList.remove("expanded");
-  /** @type {number[]} */
-  const tops = [];
-  for (const li of items) if (!tops.includes(li.offsetTop)) tops.push(li.offsetTop);
-  if (tops.length <= 3) return;
+  const tops = items.map((li) => li.offsetTop);
+  if (new Set(tops).size <= 3) return;
   if (open) {
     ul.classList.add("expanded");
     ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="less">Show less</button></li>');
     return;
   }
   ul.scrollTop = 0;
-  const limit = tops[2];
-  let hidden = 0;
-  for (const li of items) {
-    if (li.offsetTop > limit) {
-      li.hidden = true;
-      hidden++;
-    }
-  }
+  const row3 = [...new Set(tops)].sort((a, b) => a - b)[2];
   ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="more"></button></li>');
   const more = /** @type {HTMLElement} */ (ul.lastElementChild);
   const btn = /** @type {HTMLElement} */ (more.firstElementChild);
-  const visible = items.filter((li) => !li.hidden);
-  const label = () => {
-    btn.textContent = "+" + hidden + " more";
+  /** @param {number} shown */
+  const show = (shown) => {
+    items.forEach((li, i) => {
+      li.hidden = i >= shown;
+    });
+    btn.textContent = "+" + (items.length - shown) + " more";
   };
-  label();
-  while (more.offsetTop > limit && visible.length) {
-    /** @type {HTMLElement} */ (visible.pop()).hidden = true;
-    hidden++;
-    label();
-  }
+  const shown = membersShown(tops, (k) => {
+    show(k);
+    return more.offsetTop <= row3;
+  });
+  show(shown);
 }
 
 function relayoutMembers() {
