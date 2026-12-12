@@ -4,3 +4,33 @@ Self-hosted EVE Online local threat assessment: a year of zKillboard killmails k
 
 Design: [docs/superpowers/specs/2026-12-11-eve-threat-server-design.md](docs/superpowers/specs/2026-12-11-eve-threat-server-design.md)
 Plan: [docs/superpowers/plans/2026-12-11-eve-threat-server.md](docs/superpowers/plans/2026-12-11-eve-threat-server.md)
+
+## Development
+
+Requirements: Go 1.27.4, Docker, [Task](https://taskfile.dev), Node 22.
+
+```sh
+cp .env.example .env     # fill in ETS_SESSION_SECRET (>= 32 bytes) at least
+task dev-db-up           # Postgres 17 on 127.0.0.1:55432
+task run                 # run the app
+task test                # go test ./... + node tests, against the dev DB
+```
+
+Integration tests read `ETS_TEST_DATABASE_URL` and skip when it is unset. Each
+test creates and drops its own `ets_test_<random>` schema, so any scratch
+database works, for example
+`ETS_TEST_DATABASE_URL=postgres://ets:ets@localhost:55432/ets?sslmode=disable`.
+
+Frontend checks (no build step; `static/*.js` files start with `// @ts-check`):
+
+```sh
+node --test scripts/*.test.cjs
+npx --yes -p typescript@5.9.3 tsc -p tsconfig.json
+```
+
+## Deployment
+
+`docker compose up -d` starts Postgres and the app (`ghcr.io/coop25/eve-threat-server`);
+`docker compose --profile tunnel up -d` adds Cloudflare Tunnel (set
+`CLOUDFLARE_TUNNEL_TOKEN`). See `.env.example` for every setting. Health check:
+`GET /healthz`.

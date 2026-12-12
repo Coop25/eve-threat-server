@@ -1,0 +1,56 @@
+// Package config loads the application configuration from ETS_* environment
+// variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/kelseyhightower/envconfig"
+)
+
+const minSessionSecretBytes = 32
+
+// Config holds every setting read from the environment (prefix ETS_).
+type Config struct {
+	Addr          string `envconfig:"ADDR" default:":8080"`
+	LocalAddr     string `envconfig:"LOCAL_ADDR"`
+	PublicBaseURL string `envconfig:"PUBLIC_BASE_URL"`
+	DatabaseURL   string `envconfig:"DATABASE_URL" required:"true"`
+
+	DiscordClientID     string `envconfig:"DISCORD_CLIENT_ID"`
+	DiscordClientSecret string `envconfig:"DISCORD_CLIENT_SECRET"`
+	DiscordRedirectURL  string `envconfig:"DISCORD_REDIRECT_URL"`
+
+	SessionSecret     string   `envconfig:"SESSION_SECRET" required:"true"`
+	SuperAdminUserIDs []string `envconfig:"SUPER_ADMIN_USER_IDS"`
+	CookieSecure      bool     `envconfig:"COOKIE_SECURE"`
+
+	R2Z2RPS          float64       `envconfig:"R2Z2_RPS" default:"4"`
+	ZkillAPIInterval time.Duration `envconfig:"ZKILL_API_INTERVAL" default:"2s"`
+	BackfillDays     int           `envconfig:"BACKFILL_DAYS" default:"365"`
+	RetentionDays    int           `envconfig:"RETENTION_DAYS" default:"365"`
+	CardTTL          time.Duration `envconfig:"CARD_TTL" default:"15m"`
+
+	IngestLive     bool `envconfig:"INGEST_LIVE" default:"true"`
+	IngestBackfill bool `envconfig:"INGEST_BACKFILL" default:"true"`
+	Enrichment     bool `envconfig:"ENRICHMENT" default:"true"`
+
+	StaticDataURL string `envconfig:"STATIC_DATA_URL" default:"https://data.everef.net/reference-data/reference-data-latest.tar.xz"`
+}
+
+// Load reads and validates the configuration.
+func Load() (Config, error) {
+	var c Config
+	if err := envconfig.Process("ETS", &c); err != nil {
+		return Config{}, err
+	}
+	if c.DatabaseURL == "" {
+		return Config{}, errors.New("ETS_DATABASE_URL is required")
+	}
+	if len(c.SessionSecret) < minSessionSecretBytes {
+		return Config{}, fmt.Errorf("ETS_SESSION_SECRET must be at least %d bytes", minSessionSecretBytes)
+	}
+	return c, nil
+}

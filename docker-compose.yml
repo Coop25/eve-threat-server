@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ets}
+      POSTGRES_USER: ${POSTGRES_USER:-ets}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ets}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ets} -d ${POSTGRES_DB:-ets}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  app:
+    image: ${ETS_IMAGE:-ghcr.io/coop25/eve-threat-server:latest}
+    pull_policy: always
+    restart: unless-stopped
+    # A graceful stop drains requests for up to 30s before closing the pool;
+    # Docker's default 10s would SIGKILL the app partway through that.
+    stop_grace_period: 45s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ETS_ADDR: ${ETS_ADDR:-:8080}
+      # Optional second listener for direct LAN access that bypasses
+      # Cloudflare Tunnel. Leave blank to disable; set to a port (e.g. :8081,
+      # matching the host-side mapping below) to enable. Never expose it to
+      # the internet.
+      ETS_LOCAL_ADDR: ${ETS_LOCAL_ADDR:-}
+      ETS_PUBLIC_BASE_URL: ${ETS_PUBLIC_BASE_URL:-}
+      ETS_DATABASE_URL: postgres://${POSTGRES_USER:-ets}:${POSTGRES_PASSWORD:-ets}@postgres:5432/${POSTGRES_DB:-ets}?sslmode=disable
+      ETS_DISCORD_CLIENT_ID: ${ETS_DISCORD_CLIENT_ID:-}
+      ETS_DISCORD_CLIENT_SECRET: ${ETS_DISCORD_CLIENT_SECRET:-}
+      ETS_DISCORD_REDIRECT_URL: ${ETS_DISCORD_REDIRECT_URL:-}
+      ETS_SESSION_SECRET: ${ETS_SESSION_SECRET:-}
+      ETS_SUPER_ADMIN_USER_IDS: ${ETS_SUPER_ADMIN_USER_IDS:-}
+      ETS_COOKIE_SECURE: ${ETS_COOKIE_SECURE:-false}
+      ETS_R2Z2_RPS: ${ETS_R2Z2_RPS:-4}
+      ETS_ZKILL_API_INTERVAL: ${ETS_ZKILL_API_INTERVAL:-2s}
+      ETS_BACKFILL_DAYS: ${ETS_BACKFILL_DAYS:-365}
+      ETS_RETENTION_DAYS: ${ETS_RETENTION_DAYS:-365}
+      ETS_CARD_TTL: ${ETS_CARD_TTL:-15m}
+      ETS_INGEST_LIVE: ${ETS_INGEST_LIVE:-true}
+      ETS_INGEST_BACKFILL: ${ETS_INGEST_BACKFILL:-true}
+      ETS_ENRICHMENT: ${ETS_ENRICHMENT:-true}
+    ports:
+      - "${ETS_HOST_PORT:-8080}:8080"
+      # Always published, but inert unless ETS_LOCAL_ADDR is also set to a
+      # matching port - nothing listens behind it otherwise.
+      - "${ETS_LOCAL_HOST_PORT:-8081}:8081"
+    healthcheck:
+      # Follows ETS_ADDR so a non-default port does not leave the app
+      # "unhealthy" forever (and cloudflared, which waits on it, never starting).
+      test: ["CMD-SHELL", "addr=\"$${ETS_ADDR:-:8080}\"; curl -fsS \"http://localhost:$${addr##*:}/healthz\" || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_IMAGE_TAG:-2026.10.7}
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    environment:
+      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    profiles:
+      - tunnel
+
+volumes:
+  postgres_data:

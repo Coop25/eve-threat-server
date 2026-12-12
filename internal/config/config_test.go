@@ -1,0 +1,68 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+const secret32 = "0123456789abcdef0123456789abcdef"
+
+func TestLoadDefaults(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != ":8080" {
+		t.Errorf("Addr = %q", cfg.Addr)
+	}
+	if cfg.R2Z2RPS != 4 {
+		t.Errorf("R2Z2RPS = %v", cfg.R2Z2RPS)
+	}
+	if cfg.BackfillDays != 365 || cfg.RetentionDays != 365 {
+		t.Errorf("days = %d/%d", cfg.BackfillDays, cfg.RetentionDays)
+	}
+	if cfg.CardTTL != 15*time.Minute {
+		t.Errorf("CardTTL = %v", cfg.CardTTL)
+	}
+	if cfg.ZkillAPIInterval != 2*time.Second {
+		t.Errorf("ZkillAPIInterval = %v", cfg.ZkillAPIInterval)
+	}
+	if !cfg.IngestLive || !cfg.IngestBackfill || !cfg.Enrichment {
+		t.Errorf("ingest switches should default on: %+v", cfg)
+	}
+	if !strings.Contains(cfg.StaticDataURL, "reference-data-latest.tar.xz") {
+		t.Errorf("StaticDataURL = %q", cfg.StaticDataURL)
+	}
+}
+
+func TestLoadSuperAdmins(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	t.Setenv("ETS_SUPER_ADMIN_USER_IDS", "1,2")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SuperAdminUserIDs) != 2 || cfg.SuperAdminUserIDs[1] != "2" {
+		t.Errorf("SuperAdminUserIDs = %v", cfg.SuperAdminUserIDs)
+	}
+}
+
+func TestLoadRequiresDatabaseURL(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error without ETS_DATABASE_URL")
+	}
+}
+
+func TestLoadRejectsShortSecret(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", "too-short")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for short session secret")
+	}
+}
