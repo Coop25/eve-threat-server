@@ -83,6 +83,12 @@
               <span>highsec ganks</span>
               <span class="tip"><button type="button" class="tip-btn" aria-label="What is a gank?" aria-describedby="tip-g">?</button><span class="tip-pop" role="tooltip" id="tip-g">A kill zKillboard tags as ganked. Two kills in a Catalyst, Talos, Tornado or other attack battlecruiser also count. Gankers show <b class="hi">HIGH</b> in highsec.</span></span>
             </div>
+            <div class="rule-line">
+              <span class="rule-tag tag-nearby">Nearby</span>
+              <input id="nearby" type="number" min="0" max="10" step="1" aria-label="Jumps for the nearby-kill check (0 turns it off)">
+              <span>jumps</span>
+              <span class="tip"><button type="button" class="tip-btn" aria-label="What does nearby do?" aria-describedby="tip-n">?</button><span class="tip-pop" role="tooltip" id="tip-n">Anyone with a kill in the last 48 hours within this many jumps of the scanned system shows <b>CAUTION</b>, and their nearby kills weigh more. 0 (the default) turns this off, so only hunters and gankers count. Up to 10 jumps.</span></span>
+            </div>
           </div>
           <div class="set-row">
             <span class="lbl">Alert</span>

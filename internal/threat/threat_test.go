@@ -361,7 +361,43 @@ func TestAllianceGroupNeedsThree(t *testing.T) {
 	}
 }
 
+// A legal highsec PvP kill 2 jumps away, 30 minutes ago: an anti-ganker
+// shooting a criminal, not a gank.
+func nearbyPvPer() PilotInput {
+	k := kill(30*time.Minute, 1201, 2, "#:2+", "pvp", "loc:highsec")
+	k.Space = Highsec
+	k.AttackerCount = 2
+	return pilot(3, "Evo", k)
+}
+
+func TestNearbyJumpsIsOffByDefault(t *testing.T) {
+	if DefaultSettings().NearbyJumps != 0 {
+		t.Fatalf("default NearbyJumps = %d, want 0 (off)", DefaultSettings().NearbyJumps)
+	}
+	r := Evaluate([]PilotInput{nearbyPvPer()}, ctxIn(Highsec), DefaultSettings())
+	if got := r.Pilots[0].Level; got != LevelLow {
+		t.Fatalf("off: level %s, want low", got)
+	}
+}
+
+func TestNearbyJumpsMakesRecentNearbyKillsCaution(t *testing.T) {
+	set := DefaultSettings()
+	set.NearbyJumps = 3
+	r := Evaluate([]PilotInput{nearbyPvPer()}, ctxIn(Highsec), set)
+	if got := r.Pilots[0].Level; got != LevelCaution {
+		t.Fatalf("within 3 jumps: level %s, want caution", got)
+	}
+	// The kill is 2 jumps away: a 1-jump radius does not reach it.
+	set.NearbyJumps = 1
+	r = Evaluate([]PilotInput{nearbyPvPer()}, ctxIn(Highsec), set)
+	if got := r.Pilots[0].Level; got != LevelLow {
+		t.Fatalf("within 1 jump: level %s, want low", got)
+	}
+}
+
 func TestRecentNearbyHunterScoresHigher(t *testing.T) {
+	set := DefaultSettings()
+	set.NearbyJumps = 5
 	for _, space := range []Space{Lowsec, Nullsec, Wormhole} {
 		t.Run(string(space), func(t *testing.T) {
 			near := soloBargeHunter()
@@ -371,7 +407,7 @@ func TestRecentNearbyHunterScoresHigher(t *testing.T) {
 				far.Kills[i].Time = testNow.Add(-time.Duration(30+i) * day)
 				far.Kills[i].JumpsAway = 15
 			}
-			r := Evaluate([]PilotInput{far, near}, ctxIn(space), DefaultSettings())
+			r := Evaluate([]PilotInput{far, near}, ctxIn(space), set)
 			f, n := r.Pilots[0], r.Pilots[1]
 			if f.Level != LevelHigh || n.Level != LevelHigh {
 				t.Fatalf("levels %s %s, want both high", f.Level, n.Level)

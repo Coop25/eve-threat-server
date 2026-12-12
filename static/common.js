@@ -123,6 +123,7 @@ function readSettingsForm() {
     include_padding: byId("padding").checked,
     high_threat_kills: Number(byId("kills").value),
     high_threat_ganks: Number(byId("ganks").value),
+    nearby_jumps: Number(byId("nearby").value) || 0,
     alert_sound: byId("sound").checked,
   };
 }
@@ -136,6 +137,7 @@ function fillSettingsForm(s) {
   byId("padding").checked = s.include_padding;
   byId("kills").value = s.high_threat_kills;
   byId("ganks").value = s.high_threat_ganks;
+  byId("nearby").value = s.nearby_jumps || 0;
   byId("sound").checked = s.alert_sound;
 }
 

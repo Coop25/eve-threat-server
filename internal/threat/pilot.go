@@ -26,13 +26,11 @@ const (
 	multGankHull = 2.0
 	// multRecent raises kills inside recentWindow.
 	multRecent = 2.0
-	// multNearby raises kills at most nearbyJumps away.
+	// multNearby raises kills at most Settings.NearbyJumps away.
 	multNearby = 1.5
 
 	// recentWindow is how new a kill must be to count as recent.
 	recentWindow = 48 * time.Hour
-	// nearbyJumps is how close a kill must be to count as nearby.
-	nearbyJumps = 5
 	// gankHullKillsForGanker is how many highsec gank hull kills make a Ganker.
 	// static/scan-render.js (GANK_HULL_KILLS_FOR_GANKER) quotes it in the ganker tooltip.
 	gankHullKillsForGanker = 2
@@ -175,7 +173,7 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 			ganked:   hasLabel(k.Labels, "ganked"),
 			gankHull: k.Space == Highsec && IsGankHull(k.AttackerShipType, k.AttackerShipGroup),
 			recent:   ctx.Now.Sub(k.Time) <= recentWindow,
-			nearby:   k.JumpsAway >= 0 && k.JumpsAway <= nearbyJumps,
+			nearby:   s.NearbyJumps > 0 && k.JumpsAway >= 0 && k.JumpsAway <= s.NearbyJumps,
 		})
 	}
 	return out

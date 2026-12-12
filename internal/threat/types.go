@@ -31,6 +31,10 @@ type Settings struct {
 	HighThreatKills int
 	// HighThreatGanks is how many ganks make a Ganker.
 	HighThreatGanks int
+	// NearbyJumps, when above 0, makes a recent (48 h) non-fleet kill at most
+	// this many jumps from the scanned system a caution signal and weighs
+	// nearby kills more. 0 (the default) turns the proximity check off.
+	NearbyJumps int
 }
 
 // DefaultSettings returns a 90 day window over all space with every kind of

@@ -26,6 +26,7 @@ type settingsJSON struct {
 	IncludePadding     bool   `json:"include_padding"`
 	HighThreatKills    int    `json:"high_threat_kills"`
 	HighThreatGanks    int    `json:"high_threat_ganks"`
+	NearbyJumps        int    `json:"nearby_jumps"` // 0 = proximity check off
 	AlertSound         bool   `json:"alert_sound"`
 }
 
@@ -43,7 +44,7 @@ func settingsView(u store.UserSettings) settingsJSON {
 		Window: windowName(u.Window), SpaceFilter: u.SpaceFilter,
 		IncludeStructures: u.IncludeStructures, IncludeDeployables: u.IncludeDeployables,
 		IncludePadding: u.IncludePadding, HighThreatKills: u.HighThreatKills,
-		HighThreatGanks: u.HighThreatGanks, AlertSound: u.AlertSound,
+		HighThreatGanks: u.HighThreatGanks, NearbyJumps: u.NearbyJumps, AlertSound: u.AlertSound,
 	}
 }
 
@@ -76,7 +77,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			Window: window, SpaceFilter: body.SpaceFilter,
 			IncludeStructures: body.IncludeStructures, IncludeDeployables: body.IncludeDeployables,
 			IncludePadding: body.IncludePadding, HighThreatKills: body.HighThreatKills,
-			HighThreatGanks: body.HighThreatGanks,
+			HighThreatGanks: body.HighThreatGanks, NearbyJumps: body.NearbyJumps,
 		},
 		AlertSound: body.AlertSound,
 	}

@@ -178,7 +178,7 @@ func TestKillFactsEnrichment(t *testing.T) {
 		return store.AttackerKill{CharacterID: 1001, Killmail: k, ShipTypeID: 200}
 	}
 	aks := []store.AttackerKill{mk(sysJita), mk(sysNeigh), mk(sysFar), mk(12345)}
-	got := killFacts(snap, snap.JumpsWithin(sysJita, nearbyJumps), aks)[1001]
+	got := killFacts(snap, snap.JumpsWithin(sysJita, 5), aks)[1001]
 	wantJumps := []int{0, 1, -1, -1}
 	wantSpace := []threat.Space{threat.Highsec, threat.Highsec, threat.Nullsec, threat.UnknownSpace}
 	if len(got) != 4 {

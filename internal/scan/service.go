@@ -21,8 +21,6 @@ const (
 	entityWindow = 7 * 24 * time.Hour
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
-	// nearbyJumps is how far JumpsAway is computed.
-	nearbyJumps = 5
 )
 
 // NameResolver resolves character names; *esi.Resolver satisfies it.
@@ -145,8 +143,8 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 		return Card{}, err
 	}
 	var near map[int32]int
-	if systemID != 0 {
-		near = snap.JumpsWithin(systemID, nearbyJumps)
+	if systemID != 0 && set.NearbyJumps > 0 {
+		near = snap.JumpsWithin(systemID, set.NearbyJumps)
 	}
 	facts := killFacts(snap, near, aks)
 	for i := range pilots {

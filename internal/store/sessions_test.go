@@ -205,6 +205,7 @@ func TestSettingsDefaults(t *testing.T) {
 	want.SpaceFilter = "nullsec"
 	want.IncludePadding = false
 	want.HighThreatKills = 5
+	want.NearbyJumps = 4
 	if err := s.SaveSettings(ctx, "u", want); err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +217,8 @@ func TestSettingsDefaults(t *testing.T) {
 		"space":  func(u *UserSettings) { u.SpaceFilter = "deep" },
 		"kills":  func(u *UserSettings) { u.HighThreatKills = 0 },
 		"ganks":  func(u *UserSettings) { u.HighThreatGanks = 0 },
+		"nearby": func(u *UserSettings) { u.NearbyJumps = 11 },
+		"near-":  func(u *UserSettings) { u.NearbyJumps = -1 },
 	} {
 		bad := want
 		mod(&bad)
