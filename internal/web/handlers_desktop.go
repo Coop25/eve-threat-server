@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	// maxDesktopBody is the scan text limit plus room for the JSON envelope.
-	maxDesktopBody = scan.MaxBytes + 8<<10
+	// maxDesktopBody is twice the scan text limit: room for JSON escaping.
+	maxDesktopBody = 2 * scan.MaxBytes
 	// maxCharacterLen caps the scanner character name.
 	maxCharacterLen = 64
 	// maxClientLen caps the logged client string.

@@ -55,6 +55,10 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plain, tok, err := s.deps.Tokens.CreateToken(r.Context(), sess.UserID, name)
+	if errors.Is(err, store.ErrUserNotFound) {
+		writeError(w, http.StatusForbidden, "this account no longer has access")
+		return
+	}
 	if err != nil {
 		log.Printf("create token: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to create token")

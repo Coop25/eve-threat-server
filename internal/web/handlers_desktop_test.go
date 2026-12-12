@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -87,7 +89,8 @@ func TestTokenShownOnceStoredHashed(t *testing.T) {
 	if err := e.st.Pool().QueryRow(context.Background(), `SELECT token_hash FROM api_tokens WHERE id = $1`, id).Scan(&hash); err != nil {
 		t.Fatal(err)
 	}
-	if hash == plain || strings.Contains(hash, plain) || len(hash) != 64 {
+	sum := sha256.Sum256([]byte(plain))
+	if hash != hex.EncodeToString(sum[:]) {
 		t.Fatalf("stored hash = %q", hash)
 	}
 	if got := admin.mustStatus(200, "GET", "/api/me/endpoint", ""); !strings.Contains(got, `"url":"https://ets.example/api/v1/scans"`) {
@@ -321,3 +324,46 @@ func TestTokenLimiterBounded(t *testing.T) {
 var testNow = time.Unix(1_700_000_000, 0)
 
 func sleepBriefly() { time.Sleep(20 * time.Millisecond) }
+
+func TestAdminTokenRoutes(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	user := e.signedIn(admin, otherID)
+	plain, id := mintToken(t, user, "pc")
+	e.desktopOK(plain, `{"text":"Bob"}`)
+
+	// A non-admin cannot use the admin route, even on their own token.
+	user.mustStatus(403, "DELETE", "/api/admin/tokens/"+id, "")
+	e.desktopOK(plain, `{"text":"Bob"}`)
+	// An admin revokes another user's token.
+	admin.mustStatus(204, "DELETE", "/api/admin/tokens/"+id, "")
+	e.mustDesktop(401, plain, `{"text":"Bob"}`)
+}
+
+func TestSuperAdminTokenWorksWithoutLookupRow(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plain, _ := mintToken(t, admin, "pc")
+	if _, err := e.st.Pool().Exec(context.Background(),
+		`UPDATE app_users SET can_lookup = FALSE WHERE user_id = $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	e.desktopOK(plain, `{"text":"Bob"}`)
+}
+
+func TestHeavilyEscapedScanAccepted(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plain, _ := mintToken(t, admin, "pc")
+	// 60 KiB of quotes: the JSON form (escaped quotes) is twice the text size,
+	// over the old envelope allowance but under the text limit.
+	text := "Bob" + "\n" + strings.Repeat("\"", 60*1024)
+	b, _ := json.Marshal(map[string]string{"text": text})
+	if len(b) <= 64<<10+8<<10 {
+		t.Fatalf("test body too small: %d", len(b))
+	}
+	e.desktopOK(plain, string(b))
+}

@@ -66,7 +66,9 @@ func scanToken(row pgx.Row) (Token, error) {
 	return t, err
 }
 
-// CreateToken mints a token for the user. The plain value is returned once;
+// CreateToken mints a token for an existing user (ErrUserNotFound otherwise,
+// so a concurrent RemoveUser cannot leave a live token behind: the insert
+// share-locks the user row that RemoveUser locks). The plain value is returned once;
 // only its SHA-256 is stored.
 func (s *Store) CreateToken(ctx context.Context, userID, name string) (string, Token, error) {
 	secret := make([]byte, tokenRandomBytes)
@@ -79,8 +81,12 @@ func (s *Store) CreateToken(ctx context.Context, userID, name string) (string, T
 		return "", Token{}, err
 	}
 	tok, err := scanToken(s.pool.QueryRow(ctx, `
-		INSERT INTO api_tokens (id, user_id, name, token_hash) VALUES ($1, $2, $3, $4)
+		INSERT INTO api_tokens (id, user_id, name, token_hash)
+		SELECT $1, u.user_id, $3, $4 FROM app_users u WHERE u.user_id = $2 FOR SHARE OF u
 		RETURNING `+tokenColumns, id, userID, name, hashToken(plain)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", Token{}, ErrUserNotFound
+	}
 	if err != nil {
 		return "", Token{}, fmt.Errorf("create token: %w", err)
 	}
@@ -125,8 +131,9 @@ func (s *Store) RevokeToken(ctx context.Context, tokenID, actorUserID string, ac
 }
 
 // UserForToken resolves a plain token on every call (no cache, so revocation
-// and access changes apply immediately). Unknown, revoked or malformed tokens
-// are ErrTokenInvalid; a token whose user has no can_lookup row is
+// and access changes apply immediately). Unknown, revoked or malformed tokens,
+// and tokens whose user has no app_users row,
+// are ErrTokenInvalid; a token whose user lacks can_lookup is
 // ErrNoAccess, returned together with the user ID so the caller can apply
 // configured super-admins.
 func (s *Store) UserForToken(ctx context.Context, plain string) (userID, tokenID string, err error) {
@@ -135,8 +142,8 @@ func (s *Store) UserForToken(ctx context.Context, plain string) (userID, tokenID
 	}
 	var revoked, canLookup bool
 	err = s.pool.QueryRow(ctx, `
-		SELECT t.id, t.user_id, t.revoked_at IS NOT NULL, COALESCE(u.can_lookup, FALSE)
-		FROM api_tokens t LEFT JOIN app_users u ON u.user_id = t.user_id
+		SELECT t.id, t.user_id, t.revoked_at IS NOT NULL, u.can_lookup
+		FROM api_tokens t JOIN app_users u ON u.user_id = t.user_id
 		WHERE t.token_hash = $1`, hashToken(plain)).Scan(&tokenID, &userID, &revoked, &canLookup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", ErrTokenInvalid
