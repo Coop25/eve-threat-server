@@ -63,8 +63,8 @@ What it is built with (the owner left this open; my call):
 ## The window
 
 About 400 px wide, fixed width, dark, the server's color tokens
-(`static/styles.css` `:root`) and bundled Barlow fonts (OFL, copied from
-`static/`, with the license). Custom title bar with minimize and close. Mockup:
+(`static/styles.css` `:root`) and bundled Barlow fonts (the TTF versions, since WPF
+cannot load `.woff2`; with the license from `third_party/fonts/OFL.txt`). Custom title bar with minimize and close. Mockup:
 `2026-12-12-ui-mockups/desktop-app.html` (option B in it was not picked).
 Say "capsuleer", never "pilot".
 
@@ -129,8 +129,14 @@ Checked against the owner's real files on 2026-12-12:
   file; strip it.
 - Files are opened with read/write/delete sharing so EVE is never blocked, and
   re-read at send time, not taken from a cache.
-- EVE may write the line slightly after a jump. Measure this on a live client;
-  if it lags noticeably, auto send waits briefly (at most 1.5 s) for the log.
+- EVE may write the line slightly after a jump, and a late log looks the same as
+  a correct one. So every send goes out at once, and the app watches that log
+  for 5 more seconds: if a new system line appears whose timestamp is at or
+  before the copy, it sends the same list again with the right system. The
+  first scan stays on the old system's card until it expires (my call: speed
+  first, then correct). Measure the real delay on a live client.
+- Known limit: if "Log chat to file" is turned off mid-session, the app cannot
+  tell and keeps using the last system it saw.
 - A log older than the client's process start does not count: the system is
   then unknown and the field is left out.
 
@@ -152,8 +158,11 @@ copied fleet or corp list containing you looks the same and is sent too.
 
 ### Hotkey send
 
-`RegisterHotKey`. Sends the clipboard text without the name check, within the
-size limit and not de-duplicated. `character`: a logged-in capsuleer in the
+`RegisterHotKey`. Sends the clipboard without needing a logged-in capsuleer in
+it, even for a single name, and not de-duplicated. The size limit and the rule
+that every line must look like a name still apply (my call: corp mates in a
+channel see what is sent); otherwise a notification says it is not a list of
+names. Known limit: a one-word password looks like a name. `character`: a logged-in capsuleer in the
 text, else the one last in front; `system` from their log. An empty clipboard
 shows a notification.
 
@@ -168,7 +177,7 @@ name.
 | Response | App does |
 |---|---|
 | 200, `delivered: true` | recent list; a notification only if that setting is on |
-| 200, `delivered: false` | opens `url` if the setting is on, and only when it is on the connected server's origin |
+| 200, `delivered: false` | opens `url` if the setting is on and it is on the connected server's origin. Opens once, then not again until a `delivered: true` was seen or 10 minutes passed, so a loading or signed-out page never causes a tab per copy |
 | 401 / 403 | notification, pause until reconnected (survives a restart) |
 | 413 / 422 | notification with the server's message |
 | 429 | waits `Retry-After` (2 s if missing), retries once, then drops it with a notification |
@@ -213,6 +222,9 @@ a test for the string, and a README link. No API change.
   character), Local detection (real list, single name, password, URL, one bad
   line), choice of capsuleer, connection strings, and the response table
   against a fake HTTP handler.
+- **First, before the app is built on them**, with the owner's EVE client
+  running: window titles, process name and log delay after a jump. If no client
+  is available, build on the assumptions above and check before v0.1.0.
 - By hand with the owner, EVE running: window titles, copy Local on two
   clients, copy right after a jump, hotkey while EVE has focus, revoked token,
   server down.
