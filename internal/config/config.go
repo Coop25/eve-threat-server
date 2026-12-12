@@ -46,6 +46,11 @@ type Config struct {
 	RetentionDays    int           `envconfig:"RETENTION_DAYS" default:"365"`
 	CardTTL          time.Duration `envconfig:"CARD_TTL" default:"15m"`
 
+	// ScanMaxLines and ScanMaxBytes cap one scan (Local member lines, bytes
+	// of text). The defaults fit any local in the game.
+	ScanMaxLines int `envconfig:"SCAN_MAX_LINES" default:"5000"`
+	ScanMaxBytes int `envconfig:"SCAN_MAX_BYTES" default:"262144"`
+
 	IngestLive     bool `envconfig:"INGEST_LIVE" default:"true"`
 	IngestBackfill bool `envconfig:"INGEST_BACKFILL" default:"true"`
 	Enrichment     bool `envconfig:"ENRICHMENT" default:"true"`
@@ -77,6 +82,8 @@ func Load() (Config, error) {
 		{"ETS_BACKFILL_DAYS", c.BackfillDays > 0},
 		{"ETS_RETENTION_DAYS", c.RetentionDays > 0},
 		{"ETS_CARD_TTL", c.CardTTL > 0},
+		{"ETS_SCAN_MAX_LINES", c.ScanMaxLines > 0},
+		{"ETS_SCAN_MAX_BYTES", c.ScanMaxBytes > 0},
 	} {
 		if !p.ok {
 			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)

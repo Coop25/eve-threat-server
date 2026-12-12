@@ -205,6 +205,7 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 		Health:        st,
 		PublicBaseURL: cfg.PublicBaseURL,
 		CardTTL:       cfg.CardTTL,
+		ScanLimits:    scan.Limits{MaxLines: cfg.ScanMaxLines, MaxBytes: cfg.ScanMaxBytes},
 		Auth: web.AuthConfig{
 			ClientID:          cfg.DiscordClientID,
 			ClientSecret:      cfg.DiscordClientSecret,

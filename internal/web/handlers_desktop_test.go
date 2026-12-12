@@ -282,8 +282,8 @@ func TestNoNames422(t *testing.T) {
 	e.mustDesktop(422, plain, `{"text":""}`)
 	e.mustDesktop(422, plain, `{not json`)
 	plain, _ = mintToken(t, admin, "big") // the first token spent its burst
-	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("Bob\\n", 1001)+`"}`)
-	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("x", 70*1024)+`"}`)
+	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("Bob\\n", 5001)+`"}`)
+	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("x", 256*1024+1)+`"}`)
 	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("x", 1<<20)+`"}`)
 }
 

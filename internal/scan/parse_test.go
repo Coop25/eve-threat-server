@@ -19,14 +19,38 @@ func TestParseNamesMessyClipboard(t *testing.T) {
 }
 
 func TestParseTooLarge(t *testing.T) {
-	if _, err := ParseNames(strings.Repeat("Bob\n", 1001)); !errors.Is(err, ErrTooLarge) {
+	// The defaults fit any local in the game (trade hubs run past 3,000).
+	if DefaultLimits != (Limits{MaxLines: 5000, MaxBytes: 256 << 10}) {
+		t.Fatalf("DefaultLimits = %+v", DefaultLimits)
+	}
+	if _, err := ParseNames(strings.Repeat("Bob\n", 5001)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("lines: %v", err)
 	}
-	if _, err := ParseNames(strings.Repeat("a", 64*1024+1)); !errors.Is(err, ErrTooLarge) {
+	if _, err := ParseNames(strings.Repeat("a", 256*1024+1)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("bytes: %v", err)
 	}
-	if _, err := ParseNames(strings.Repeat("Bob\n", 1000)); err != nil {
-		t.Fatalf("1000 lines should pass: %v", err)
+	if _, err := ParseNames(strings.Repeat("Bob\n", 5000)); err != nil {
+		t.Fatalf("5000 lines should pass: %v", err)
+	}
+	// Custom limits.
+	small := Limits{MaxLines: 3, MaxBytes: 1024}
+	if _, err := ParseNamesWithin(strings.Repeat("Bob\n", 4), small); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("custom lines: %v", err)
+	}
+	if _, err := ParseNamesWithin(strings.Repeat("a", 1025), small); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("custom bytes: %v", err)
+	}
+	if _, err := ParseNamesWithin("Bob\nAlice\nCarol", small); err != nil {
+		t.Fatalf("3 lines within custom limits: %v", err)
+	}
+}
+
+func TestLimitsMessage(t *testing.T) {
+	if got := DefaultLimits.TooLargeMessage(); got != "scan too large: at most 5000 lines and 256 KiB" {
+		t.Fatalf("got %q", got)
+	}
+	if got := (Limits{MaxLines: 1200, MaxBytes: 1536}).TooLargeMessage(); got != "scan too large: at most 1200 lines and 1.5 KiB" {
+		t.Fatalf("got %q", got)
 	}
 }
 

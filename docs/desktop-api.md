@@ -48,8 +48,9 @@ How `text` is read:
 - A line counts as a name when it matches EVE's name rules:
   `^[A-Za-z0-9][A-Za-z0-9 '\-.]{1,35}$`. Other lines are skipped silently.
 - Duplicates are dropped (ignoring case, first spelling kept).
-- Limits: at most **1,000 lines** and **64 KiB**. The request body itself may
-  be up to 128 KiB to leave room for JSON escaping.
+- Limits: by default at most **5,000 lines** and **256 KiB** (the server owner
+  can change them with `ETS_SCAN_MAX_LINES` / `ETS_SCAN_MAX_BYTES`). The request
+  body itself may be up to twice the byte limit to leave room for JSON escaping.
 
 Tip: EVE writes your character's current system to its chat logs
 (`Documents\EVE\logs\Chatlogs\Local_*.txt`, UTF-16, when "Log chat to file" is
@@ -68,7 +69,7 @@ Every response is JSON. Errors are `{"error": "<message>"}`.
 | `200` | `... "system_resolved": false` | The scan was kept, but the `system` you sent was not recognised; the page shows it as an unknown system. |
 | `401` | `missing or invalid token` (with `WWW-Authenticate: Bearer`) | Token missing, wrong or revoked. Stop sending and ask the user for a new token. |
 | `403` | `this account no longer has access` | The user's access was removed. Stop sending. |
-| `413` | `scan too large: at most 1000 lines and 64 KiB` | Don't resend the same text. |
+| `413` | `scan too large: at most 5000 lines and 256 KiB` (the server's limits) | Don't resend the same text. |
 | `422` | `no character names found`, `invalid JSON body` or `unreadable request body` | Nothing that looks like a Local list (or bad JSON). Don't resend the same text. |
 | `429` | `too many scans; slow down` (with `Retry-After: <seconds>`) | Wait `Retry-After` seconds before the next request. |
 | `503` | `token check unavailable` | The server could not check the token right now. Try again later. |

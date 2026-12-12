@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
@@ -48,6 +49,9 @@ type Deps struct {
 	Health   HealthSource
 	Enricher QueueLener
 	ZKill    BanReporter
+	// ScanLimits caps one scan (lines and bytes); zero fields take
+	// scan.DefaultLimits.
+	ScanLimits scan.Limits
 	// Now defaults to time.Now.
 	Now func() time.Time
 }
@@ -96,6 +100,12 @@ func NewServer(deps Deps) *Server {
 	}
 	if deps.CardTTL <= 0 {
 		deps.CardTTL = defaultCardTTL
+	}
+	if deps.ScanLimits.MaxLines <= 0 {
+		deps.ScanLimits.MaxLines = scan.DefaultLimits.MaxLines
+	}
+	if deps.ScanLimits.MaxBytes <= 0 {
+		deps.ScanLimits.MaxBytes = scan.DefaultLimits.MaxBytes
 	}
 	s := &Server{deps: deps, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)

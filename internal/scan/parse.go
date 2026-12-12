@@ -3,18 +3,31 @@ package scan
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
-// Input limits.
-const (
-	MaxLines = 1000
-	MaxBytes = 64 << 10
-)
+// Limits caps one scan's input: non-empty lines and bytes of text. They bound
+// the work a scan creates (name lookups, the kill query, and the card pushed
+// to every page watching the session on each re-score).
+type Limits struct {
+	MaxLines int
+	MaxBytes int
+}
+
+// DefaultLimits fit any local in the game; trade hubs run past 3,000.
+var DefaultLimits = Limits{MaxLines: 5000, MaxBytes: 256 << 10}
+
+// TooLargeMessage is the error shown when a scan is over these limits.
+func (l Limits) TooLargeMessage() string {
+	kib := strconv.FormatFloat(float64(l.MaxBytes)/1024, 'f', -1, 64)
+	return fmt.Sprintf("scan too large: at most %d lines and %s KiB", l.MaxLines, kib)
+}
 
 var (
-	// ErrTooLarge means the input has more than MaxLines lines or MaxBytes bytes.
+	// ErrTooLarge means the input is over the scan's Limits.
 	ErrTooLarge = errors.New("scan input too large")
 	// ErrNoNames means no valid character names were found.
 	ErrNoNames = errors.New("no character names found")
@@ -27,9 +40,15 @@ var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 '\-.]{1,35}$`)
 
 // ParseNames extracts character names from a pasted local list. It splits on
 // line breaks, trims spaces, tabs and non-breaking spaces, drops empty and invalid lines, and
-// de-duplicates case-insensitively keeping the first spelling.
+// de-duplicates case-insensitively keeping the first spelling. It uses
+// DefaultLimits; see ParseNamesWithin.
 func ParseNames(text string) ([]string, error) {
-	if len(text) > MaxBytes {
+	return ParseNamesWithin(text, DefaultLimits)
+}
+
+// ParseNamesWithin is ParseNames with the given limits.
+func ParseNamesWithin(text string, lim Limits) ([]string, error) {
+	if len(text) > lim.MaxBytes {
 		return nil, ErrTooLarge
 	}
 	lines := lineBreak.Split(text, -1)
@@ -42,7 +61,7 @@ func ParseNames(text string) ([]string, error) {
 			continue
 		}
 		count++
-		if count > MaxLines {
+		if count > lim.MaxLines {
 			return nil, ErrTooLarge
 		}
 		if !nameRE.MatchString(l) {

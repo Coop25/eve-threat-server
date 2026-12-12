@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	// maxScanBody leaves room for JSON escaping of scan.MaxBytes of text.
-	maxScanBody = 512 << 10
+	// minScanBody is the smallest paste-box body cap; it grows with the scan
+	// limit to leave room for JSON escaping (see Server.scanBodyLimit).
+	minScanBody = 512 << 10
 	// publishTimeout bounds scoring a new scan for the session's pages.
 	publishTimeout = 30 * time.Second
 	// maxSystemMatches caps /api/systems.
@@ -62,7 +63,7 @@ func (s *Server) resolveSystem(raw json.RawMessage) (int32, error) {
 // submitScan parses text, stores the scan in the user's current session and
 // publishes it to the session's open pages.
 func (s *Server) submitScan(ctx context.Context, userID, text string, systemID int32, character, source string) (store.Session, error) {
-	names, err := scan.ParseNames(text)
+	names, err := scan.ParseNamesWithin(text, s.deps.ScanLimits)
 	if err != nil {
 		return store.Session{}, err
 	}
@@ -85,10 +86,10 @@ func (s *Server) submitScan(ctx context.Context, userID, text string, systemID i
 }
 
 // writeScanError maps submitScan errors to responses.
-func writeScanError(w http.ResponseWriter, err error) {
+func (s *Server) writeScanError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, scan.ErrTooLarge):
-		writeError(w, http.StatusRequestEntityTooLarge, "scan too large: at most 1000 lines and 64 KiB")
+		writeError(w, http.StatusRequestEntityTooLarge, s.deps.ScanLimits.TooLargeMessage())
 	case errors.Is(err, scan.ErrNoNames):
 		writeError(w, http.StatusUnprocessableEntity, "no character names found")
 	default:
@@ -104,7 +105,7 @@ func (s *Server) handlePostScan(w http.ResponseWriter, r *http.Request) {
 		Text   string          `json:"text"`
 		System json.RawMessage `json:"system"`
 	}
-	if !decodeJSONBodyLimit(w, r, &body, maxScanBody) {
+	if !decodeJSONBodyLimit(w, r, &body, s.scanBodyLimit()) {
 		return
 	}
 	systemID, err := s.resolveSystem(body.System)
@@ -114,7 +115,7 @@ func (s *Server) handlePostScan(w http.ResponseWriter, r *http.Request) {
 	}
 	cur, err := s.submitScan(r.Context(), sess.UserID, body.Text, systemID, "", "paste")
 	if err != nil {
-		writeScanError(w, err)
+		s.writeScanError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"session": cur.ID})
@@ -134,4 +135,10 @@ func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request) {
 		out = append(out, systemJSON{ID: m.ID, Name: m.Name, Security: m.Security})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// scanBodyLimit caps a paste-box request: twice the scan's byte limit for
+// JSON escaping, and never under minScanBody.
+func (s *Server) scanBodyLimit() int64 {
+	return max(minScanBody, 2*int64(s.deps.ScanLimits.MaxBytes))
 }
