@@ -1,5 +1,6 @@
 // @ts-check
-// Profile page: desktop endpoint, desktop tokens and personal filter defaults.
+// Profile page: account, desktop endpoint and desktop tokens. Scoring
+// settings live in the scan screen sidebar.
 //
 // A newly created token's secret is shown once, held only in the page's
 // memory (never localStorage or the DOM after dismissal) and cleared on any
@@ -21,28 +22,63 @@ function tokenNameError(name) {
   return "";
 }
 
+const PC_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 14h6M8 11v3" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+/** A token used within this long ago shows as live. */
+const TOKEN_LIVE_MS = 5 * 60 * 1000;
+
 /**
  * Rows of the token table. Never contains a token secret.
  * @param {any[]} tokens
  * @param {number} [now]
+ * @param {string} [freshId] id of the token just created, tagged "New"
  * @returns {string}
  */
-function renderTokenRows(tokens, now) {
+function renderTokenRows(tokens, now, freshId) {
+  const at = now == null ? Date.now() : now;
   return (tokens || [])
-    .map(
-      (t) =>
-        "<tr><td>" + escapeHtml(t.name) + "</td>" +
-        "<td>" + escapeHtml(formatAge(t.created_at, now)) + "</td>" +
-        "<td>" + escapeHtml(t.last_used_at ? formatAge(t.last_used_at, now) : "never") + "</td>" +
-        '<td><button type="button" class="danger" data-revoke="' + escapeHtml(t.id) + '">Revoke</button></td></tr>',
-    )
+    .map((t) => {
+      const used = t.last_used_at
+        ? at - new Date(t.last_used_at).getTime() < TOKEN_LIVE_MS
+          ? '<span class="used-live">' + escapeHtml(formatAge(t.last_used_at, at)) + "</span>"
+          : escapeHtml(formatAge(t.last_used_at, at))
+        : '<span class="never">never</span>';
+      const fresh = freshId && t.id === freshId;
+      return (
+        '<tr class="' + (fresh ? "fresh" : "") + '"><td><span class="t-name">' + PC_ICON + escapeHtml(t.name) + "</span>" +
+        '<span class="t-id">…' + escapeHtml(String(t.id).slice(-4)) + "</span>" +
+        (fresh ? '<span class="new-tag">New</span>' : "") + "</td>" +
+        "<td>" + escapeHtml(formatAge(t.created_at, at)) + "</td>" +
+        "<td>" + used + "</td>" +
+        '<td class="act"><button type="button" class="btn btn-danger btn-sm" data-revoke="' + escapeHtml(t.id) + '">Revoke</button></td></tr>'
+      );
+    })
     .join("");
 }
 
-/** @param {string} token */
-function showPlainToken(token) {
+/**
+ * Permission chips for the account block.
+ * @param {any} perms
+ * @returns {string}
+ */
+function renderPermissions(perms) {
+  const p = perms || {};
+  const chips = [];
+  if (p.is_super_admin) chips.push("Super admin");
+  if (p.can_lookup) chips.push("Can look up");
+  if (p.can_manage_users) chips.push("Can manage users");
+  if (!chips.length) return '<li class="perm perm-none">No permissions yet</li>';
+  return chips.map((c) => '<li class="perm">' + escapeHtml(c) + "</li>").join("");
+}
+
+/**
+ * @param {string} token
+ * @param {string} name the name the token was created with
+ */
+function showPlainToken(token, name) {
   profileIssuedToken = token;
   byId("new-token").textContent = token;
+  byId("secret-for").textContent = name;
   byId("new-token-panel").hidden = false;
 }
 
@@ -52,11 +88,26 @@ function hidePlainToken() {
   byId("new-token-panel").hidden = true;
 }
 
-async function loadTokens() {
+/**
+ * Makes each Revoke button in the table a two-click confirm.
+ * @param {{querySelectorAll: (sel: string) => ArrayLike<any>}} root
+ */
+function bindRevokeButtons(root) {
+  for (const btn of Array.from(root.querySelectorAll("[data-revoke]"))) {
+    const id = btn.getAttribute("data-revoke") || "";
+    confirmButton(btn, "Click again to revoke", () => void revokeToken(id));
+  }
+}
+
+/** @param {string} [freshId] */
+async function loadTokens(freshId) {
   const data = await api("/api/tokens");
   const tokens = (data && data.tokens) || [];
-  byId("token-rows").innerHTML = renderTokenRows(tokens);
+  byId("token-rows").innerHTML = renderTokenRows(tokens, undefined, freshId);
+  bindRevokeButtons(byId("token-rows"));
+  byId("token-table").hidden = tokens.length === 0;
   byId("token-empty").hidden = tokens.length > 0;
+  byId("token-count").textContent = String(tokens.length);
 }
 
 async function createToken() {
@@ -68,8 +119,8 @@ async function createToken() {
   try {
     const out = await api("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
     byId("token-name").value = "";
-    showPlainToken(out.token);
-    await loadTokens();
+    showPlainToken(out.token, name);
+    await loadTokens(out.id);
   } catch (e) {
     byId("token-error").textContent = "Could not create the token: " + /** @type {Error} */ (e).message;
   } finally {
@@ -79,22 +130,12 @@ async function createToken() {
 
 /** @param {string} id */
 async function revokeToken(id) {
-  if (!window.confirm("Revoke this token? The desktop app using it stops working.")) return;
   try {
     await api("/api/tokens/" + encodeURIComponent(id), { method: "DELETE" });
     notify("Token revoked.");
     await loadTokens();
   } catch (e) {
     notify("Could not revoke the token: " + /** @type {Error} */ (e).message, true);
-  }
-}
-
-async function saveProfileSettings() {
-  try {
-    fillSettingsForm(await api("/api/me/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) }));
-    notify("Settings saved.");
-  } catch (e) {
-    notify("Settings not saved: " + /** @type {Error} */ (e).message, true);
   }
 }
 
@@ -107,24 +148,28 @@ async function startProfile() {
     e.preventDefault();
     void createToken();
   });
-  byId("dismiss-token").addEventListener("click", hidePlainToken);
+  byId("dismiss-token").addEventListener("click", () => {
+    hidePlainToken();
+    void loadTokens();
+    byId("token-name").focus();
+  });
   byId("copy-token").addEventListener("click", async () => {
     notify((await copyText(profileIssuedToken)) ? "Token copied." : "Select the token and press Ctrl+C to copy it.");
   });
   byId("copy-endpoint").addEventListener("click", async () => {
     notify((await copyText(byId("endpoint").value)) ? "Endpoint copied." : "Press Ctrl+C to copy the selected address.");
   });
-  byId("token-rows").addEventListener("click", (/** @type {MouseEvent} */ e) => {
-    const btn = /** @type {HTMLElement} */ (e.target).closest("[data-revoke]");
-    if (btn) void revokeToken(btn.getAttribute("data-revoke") || "");
-  });
-  byId("settings").addEventListener("change", () => void saveProfileSettings());
 
   try {
     const me = await api("/api/me");
-    byId("who").textContent = me.user.username;
+    const name = String(me.user.username || "");
+    byId("who").textContent = name;
+    byId("acct-name").textContent = name;
+    byId("acct-av").textContent = name.slice(0, 1).toUpperCase();
+    byId("top-av").textContent = name.slice(0, 1).toUpperCase();
+    byId("perms").innerHTML = renderPermissions(me.permissions);
+    byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
     byId("endpoint").value = (await api("/api/me/endpoint")).url;
-    fillSettingsForm(await api("/api/me/settings"));
     await loadTokens();
   } catch (e) {
     notify("Could not load your profile: " + /** @type {Error} */ (e).message, true);

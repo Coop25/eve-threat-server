@@ -58,8 +58,8 @@ test("admin add-user form rejects non-numeric id", async () => {
 test("profile shows plain token once then hides it", async () => {
   const elements = {
     "token-name": el({ value: "Main PC" }), "token-error": el(), "token-create": el(),
-    "new-token": el(), "new-token-panel": el({ hidden: true }),
-    "token-rows": el(), "token-empty": el({ hidden: true }), notice: el(),
+    "new-token": el(), "new-token-panel": el({ hidden: true }), "secret-for": el(),
+    "token-rows": el({ querySelectorAll: () => [] }), "token-empty": el({ hidden: true }), "token-table": el(), "token-count": el(), notice: el(),
   };
   const listed = [{ id: "t1", name: "Main PC", created_at: "2026-12-11T11:00:00Z", last_used_at: null }];
   const { ctx, writes } = page(["common.js", "profile.js"], elements, (url, init) => {

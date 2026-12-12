@@ -102,30 +102,19 @@ function radioGroup(name) {
 }
 
 /**
- * A setting that is a radio group on the scan page, or a <select> with that
- * id on the old profile page (until Task 8 removes it there).
+ * The checked value of the radio group `name` (the scan sidebar's segmented
+ * controls), or "" when none is checked.
  * @param {string} name
  * @returns {string}
  */
 function choiceValue(name) {
-  const radios = radioGroup(name);
-  if (radios.length) {
-    const on = radios.find((r) => r.checked);
-    return on ? on.value : "";
-  }
-  const el = byId(name);
-  return el ? el.value : "";
+  const on = radioGroup(name).find((r) => r.checked);
+  return on ? on.value : "";
 }
 
 /** @param {string} name @param {string} value */
 function setChoice(name, value) {
-  const radios = radioGroup(name);
-  if (radios.length) {
-    for (const r of radios) r.checked = r.value === value;
-    return;
-  }
-  const el = byId(name);
-  if (el) el.value = value;
+  for (const r of radioGroup(name)) r.checked = r.value === value;
 }
 
 /** @returns {any} */
