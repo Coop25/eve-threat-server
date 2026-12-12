@@ -157,10 +157,13 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid JSON body")
 		return
 	}
+	// An unrecognised system must not drop the scan (a 422 here means "no
+	// names found" to the desktop app): score it as an unknown system and
+	// say so in the response.
 	systemID, err := s.resolveSystem(body.System)
+	systemResolved := err == nil
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
+		systemID = 0
 	}
 	character := truncateRunes(strings.TrimSpace(body.Character), maxCharacterLen)
 	cur, err := s.submitScan(ctx, userID, body.Text, systemID, character, "desktop")
@@ -175,5 +178,7 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		"delivered": s.deps.Hub.HasUserPage(cur.ID, userID),
 		"url":       strings.TrimRight(s.deps.PublicBaseURL, "/") + "/",
 		"session":   cur.ID,
+		// false when a system was sent but not recognised.
+		"system_resolved": systemResolved,
 	})
 }

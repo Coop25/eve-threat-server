@@ -119,9 +119,15 @@ Each user sets up their own desktop app:
 3. Paste both into eve-maj-preview's threat server settings.
 
 The endpoint takes `POST /api/v1/scans` with `Authorization: Bearer <token>`
-and `{"text": "...", "system": "Tama"}`; the card appears on that user's open
-page. Tokens are limited to 1 scan per second (burst 5) and can be revoked on
-the profile page or by an admin.
+and `{"text": "...", "system": "Tama"}` (`system` is optional: a name or a
+solar system ID); the card appears on that user's open page. A `200` answers
+`{"delivered": bool, "url": "...", "session": "...", "system_resolved": bool}`:
+`delivered` says whether one of the user's pages was open, and
+`system_resolved` is `false` when a `system` was sent but not recognised. The
+scan is still accepted then, scored as an unknown system (both ways, the worse
+verdict wins). A `422` means no pilot names were found (or the body is not
+valid JSON). Tokens are limited to 1 scan per second (burst 5) and can be
+revoked on the profile page or by an admin.
 
 ### Data health
 

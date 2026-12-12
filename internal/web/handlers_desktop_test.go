@@ -61,9 +61,10 @@ func (e *env) mustDesktop(want int, token, body string) string {
 }
 
 type desktopResp struct {
-	Delivered bool   `json:"delivered"`
-	URL       string `json:"url"`
-	Session   string `json:"session"`
+	Delivered      bool   `json:"delivered"`
+	URL            string `json:"url"`
+	Session        string `json:"session"`
+	SystemResolved *bool  `json:"system_resolved"`
 }
 
 func (e *env) desktopOK(token, body string) desktopResp {
@@ -123,7 +124,7 @@ func TestDesktopScanDeliveredWhenPageOpen(t *testing.T) {
 	}
 
 	v := e.desktopOK(plain, `{"text":"Bob\nAlice","system":"Tama","character":"  Scout One ","client":"eve-maj-preview/1.2.0"}`)
-	if !v.Delivered || v.URL != "https://ets.example/" || v.Session != cur.Session {
+	if !v.Delivered || v.URL != "https://ets.example/" || v.Session != cur.Session || v.SystemResolved == nil || !*v.SystemResolved {
 		t.Fatalf("response = %+v", v)
 	}
 	d := st.next().card(t)
@@ -278,13 +279,40 @@ func TestNoNames422(t *testing.T) {
 	e.mustDesktop(422, plain, `{"text":"###\n!!"}`)
 	e.mustDesktop(422, plain, `{"text":""}`)
 	e.mustDesktop(422, plain, `{not json`)
-	if out := e.mustDesktop(422, plain, `{"text":"Bob","system":"Nowhere"}`); !strings.Contains(out, `"unknown system"`) {
-		t.Fatalf("body = %s", out)
-	}
 	plain, _ = mintToken(t, admin, "big") // the first token spent its burst
 	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("Bob\\n", 1001)+`"}`)
 	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("x", 70*1024)+`"}`)
 	e.mustDesktop(413, plain, `{"text":"`+strings.Repeat("x", 1<<20)+`"}`)
+}
+
+// An unrecognised system must not drop the scan: the card is built for an
+// unknown system and the response says the system was not recognised.
+func TestDesktopUnknownSystemFallsBack(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plain, _ := mintToken(t, admin, "pc")
+	st := admin.openStream()
+	cur := admin.current()
+	for range 100 {
+		if e.hub.HasUserPage(cur.Session, adminID) {
+			break
+		}
+		sleepBriefly()
+	}
+	for _, sys := range []string{`"Nowhere"`, `99999999`, `{"x":1}`} {
+		v := e.desktopOK(plain, `{"text":"Bob","system":`+sys+`}`)
+		if v.SystemResolved == nil || *v.SystemResolved || !v.Delivered {
+			t.Fatalf("system %s: response = %+v", sys, v)
+		}
+		if d := st.next().card(t); d.SystemID != 0 || d.Card.Hash != "Bob" {
+			t.Fatalf("system %s: card = %+v", sys, d)
+		}
+	}
+	// No system sent: nothing to resolve, so the field is true.
+	if v := e.desktopOK(plain, `{"text":"Bob"}`); v.SystemResolved == nil || !*v.SystemResolved {
+		t.Fatalf("no system: response = %+v", v)
+	}
 }
 
 func TestDesktopIgnoresCrossOriginCheck(t *testing.T) {
