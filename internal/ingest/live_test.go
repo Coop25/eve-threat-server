@@ -1,0 +1,400 @@
+package ingest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/Coop25/eve-threat-server/internal/zkill"
+)
+
+var t0 = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+
+type fakeClock struct {
+	mu     sync.Mutex
+	t      time.Time
+	sleeps []time.Duration
+	// onSleep runs after each recorded sleep (used to stop a run).
+	onSleep func(n int)
+}
+
+func (f *fakeClock) clock() Clock { return Clock{Now: f.now, Sleep: f.sleep} }
+func (f *fakeClock) now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.t
+}
+func (f *fakeClock) sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.t = f.t.Add(d)
+	f.sleeps = append(f.sleeps, d)
+	n := len(f.sleeps)
+	cb := f.onSleep
+	f.mu.Unlock()
+	if cb != nil {
+		cb(n)
+	}
+	return nil
+}
+
+type result struct {
+	env zkill.Envelope
+	err error
+}
+
+// fakeSource serves scripted results per sequence; the last result repeats.
+// When a sequence has no script, onMissing runs (typically cancelling the run).
+type fakeSource struct {
+	mu        sync.Mutex
+	script    map[int64][]result
+	requested []int64
+	pointers  []result
+	pointerN  int
+	onMissing func()
+}
+
+func newSource() *fakeSource { return &fakeSource{script: map[int64][]result{}} }
+
+func (f *fakeSource) on(seq int64, rs ...result) { f.script[seq] = rs }
+
+func (f *fakeSource) SequencePointer(ctx context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.pointers[min(f.pointerN, len(f.pointers)-1)]
+	f.pointerN++
+	return r.env.SequenceID, r.err
+}
+
+func (f *fakeSource) Sequence(ctx context.Context, seq int64) (zkill.Envelope, error) {
+	f.mu.Lock()
+	f.requested = append(f.requested, seq)
+	rs := f.script[seq]
+	if len(rs) == 0 {
+		cb := f.onMissing
+		f.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
+		return zkill.Envelope{}, ctx.Err()
+	}
+	r := rs[0]
+	if len(rs) > 1 {
+		f.script[seq] = rs[1:]
+	}
+	f.mu.Unlock()
+	return r.env, r.err
+}
+
+func ok(id int64, hash string, updated *int64) result {
+	esi := fmt.Sprintf(`{"killmail_id":%d,"killmail_time":"2026-03-10T11:00:00Z","solar_system_id":30000142,
+		"victim":{"character_id":9,"corporation_id":90,"ship_type_id":587},"attackers":[{"character_id":11,"final_blow":true,"ship_type_id":622}]}`, id)
+	zkb := fmt.Sprintf(`{"hash":%q,"labels":["pvp"],"totalValue":1.5}`, hash)
+	return result{env: zkill.Envelope{KillmailID: id, Hash: hash, ESI: json.RawMessage(esi), ZKB: json.RawMessage(zkb), SequenceUpdated: updated}}
+}
+
+func notFound() result   { return result{err: zkill.ErrNotFound} }
+func ptr(n int64) result { return result{env: zkill.Envelope{SequenceID: n}} }
+func i64(n int64) *int64 { return &n }
+
+type harness struct {
+	st     *store.Store
+	src    *fakeSource
+	clk    *fakeClock
+	cancel context.CancelFunc
+	ctx    context.Context
+	kills  []killmail.Killmail
+	live   *Live
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{st: store.NewTestStore(t), src: newSource(), clk: &fakeClock{t: t0}}
+	h.ctx, h.cancel = context.WithCancel(context.Background())
+	t.Cleanup(h.cancel)
+	h.src.onMissing = h.cancel
+	h.live = NewLive(h.src, h.st, func(k killmail.Killmail) { h.kills = append(h.kills, k) }, h.clk.clock())
+	return h
+}
+
+func (h *harness) run(t *testing.T) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- h.live.Run(h.ctx) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return")
+		return nil
+	}
+}
+
+func (h *harness) seed(t *testing.T, seq int64, at time.Time) {
+	t.Helper()
+	if err := h.st.SaveCheckpoint(context.Background(), seq, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *harness) checkpoint(t *testing.T) int64 {
+	t.Helper()
+	seq, _, okc, err := h.st.GetCheckpoint(context.Background())
+	if err != nil || !okc {
+		t.Fatalf("checkpoint: %v %v", okc, err)
+	}
+	return seq
+}
+
+func TestStartsFromPointerWithoutCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.src.pointers = []result{ptr(500)}
+	h.src.on(500, ok(1, "a", nil))
+	if err := h.run(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(h.src.requested, []int64{500, 501}) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+	if got := h.checkpoint(t); got != 501 {
+		t.Fatalf("checkpoint %d", got)
+	}
+}
+
+func TestResumesFromCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 77, t0.Add(-time.Minute))
+	h.src.pointers = []result{ptr(9999)}
+	h.src.on(77, ok(1, "a", nil))
+	_ = h.run(t)
+	if h.src.requested[0] != 77 || h.src.pointerN != 0 {
+		t.Fatalf("requested %v pointer reads %d", h.src.requested, h.src.pointerN)
+	}
+}
+
+func TestAdvancesExactlyOnce(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, ok(1, "a", nil))
+	h.src.on(11, ok(2, "b", nil))
+	h.src.on(12, ok(3, "c", nil))
+	_ = h.run(t)
+	if !slices.Equal(h.src.requested, []int64{10, 11, 12, 13}) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+	if got := h.checkpoint(t); got != 13 {
+		t.Fatalf("checkpoint %d", got)
+	}
+	if len(h.kills) != 3 {
+		t.Fatalf("kills %d", len(h.kills))
+	}
+}
+
+func Test404WaitsAtLeast6sSameSeq(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, notFound(), ok(1, "a", nil))
+	_ = h.run(t)
+	if !slices.Equal(h.src.requested[:2], []int64{10, 10}) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+	if len(h.clk.sleeps) == 0 || h.clk.sleeps[0] != 6*time.Second {
+		t.Fatalf("sleeps %v", h.clk.sleeps)
+	}
+}
+
+func TestRepeated404Backoff(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	var rs []result
+	for i := 0; i < 8; i++ {
+		rs = append(rs, notFound())
+	}
+	h.src.on(10, append(rs, ok(1, "a", nil))...)
+	_ = h.run(t)
+	want := []time.Duration{6, 6, 12, 24, 48, 60, 60, 60}
+	for i := range want {
+		want[i] *= time.Second
+	}
+	if !slices.Equal(h.clk.sleeps[:8], want) {
+		t.Fatalf("sleeps %v", h.clk.sleeps)
+	}
+	for _, d := range h.clk.sleeps {
+		if d < 6*time.Second {
+			t.Fatalf("sleep below 6s: %v", d)
+		}
+	}
+}
+
+func TestGapRecordedAfter24h(t *testing.T) {
+	h := newHarness(t)
+	last := t0.Add(-30 * time.Hour) // 2026-03-09 06:00 UTC; now is 03-10 12:00
+	h.seed(t, 10, last)
+	h.src.pointers = []result{ptr(900)}
+	var rs []result
+	for i := 0; i < 5; i++ {
+		rs = append(rs, notFound())
+	}
+	h.src.on(10, rs...)
+	h.src.on(900, ok(1, "a", nil))
+	_ = h.run(t)
+
+	gaps, err := h.st.OpenGaps(context.Background())
+	if err != nil || len(gaps) != 1 {
+		t.Fatalf("gaps %v %v", gaps, err)
+	}
+	if !gaps[0].Start.Equal(last) || gaps[0].End.Before(t0) {
+		t.Fatalf("gap %+v", gaps[0])
+	}
+	var days []string
+	rows, err := h.st.Pool().Query(context.Background(), `SELECT to_char(day,'YYYY-MM-DD') FROM backfill_days WHERE status='pending' ORDER BY day`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		_ = rows.Scan(&d)
+		days = append(days, d)
+	}
+	if !slices.Equal(days, []string{"2026-03-09", "2026-03-10"}) {
+		t.Fatalf("days %v", days)
+	}
+	if !slices.Contains(h.src.requested, 900) {
+		t.Fatalf("did not continue from fresh pointer: %v", h.src.requested)
+	}
+}
+
+func TestNoGapWhenRecent(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0.Add(-time.Hour))
+	var rs []result
+	for i := 0; i < 6; i++ {
+		rs = append(rs, notFound())
+	}
+	h.src.on(10, append(rs, ok(1, "a", nil))...)
+	_ = h.run(t)
+	if gaps, _ := h.st.OpenGaps(context.Background()); len(gaps) != 0 {
+		t.Fatalf("unexpected gaps %v", gaps)
+	}
+}
+
+func TestSequenceUpdatedRefreshes(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 20, t0)
+	h.src.on(21, ok(2, "b", i64(20)))
+	for s := int64(22); s <= 24; s++ {
+		h.src.on(s, ok(s, "x", nil))
+	}
+	// the refresh (second request of seq 20) returns a changed hash
+	h.src.on(20, ok(1, "a", nil), ok(1, "a2", nil))
+	_ = h.run(t)
+	var refreshed bool
+	for _, k := range h.kills {
+		if k.ID == 1 && k.Hash == "a2" {
+			refreshed = true
+		}
+	}
+	if !refreshed {
+		t.Fatalf("refresh not applied; requested %v", h.src.requested)
+	}
+	if h.checkpoint(t) != 25 {
+		t.Fatalf("refresh moved checkpoint: %d", h.checkpoint(t))
+	}
+	// refresh happens after 5 forward items, not before
+	if !slices.Equal(h.src.requested[:6], []int64{20, 21, 22, 23, 24, 20}) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+}
+
+func TestRefresh404Dropped(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 20, t0)
+	h.src.on(20, ok(1, "a", i64(5)))
+	for s := int64(21); s <= 24; s++ {
+		h.src.on(s, ok(s, "x", nil))
+	}
+	h.src.on(5, notFound())
+	_ = h.run(t)
+	if h.checkpoint(t) != 25 || !slices.Contains(h.src.requested, 5) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+	if len(h.live.refreshQ) != 0 {
+		t.Fatal("refresh queue not drained")
+	}
+}
+
+func TestBannedStops(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, result{err: zkill.ErrBanned})
+	err := h.run(t)
+	if !errors.Is(err, zkill.ErrBanned) {
+		t.Fatalf("err = %v", err)
+	}
+	st, err := h.st.IngestStatus(context.Background())
+	if err != nil || !st.Banned || st.BanReason == "" {
+		t.Fatalf("status %+v %v", st, err)
+	}
+}
+
+func TestOnKillOnlyWhenChanged(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 30, t0)
+	h.src.on(30, ok(1, "a", nil))
+	h.src.on(31, ok(1, "a", nil)) // identical re-delivery
+	h.src.on(32, ok(1, "b", nil)) // changed
+	_ = h.run(t)
+	if len(h.kills) != 2 || h.kills[1].Hash != "b" {
+		t.Fatalf("kills %+v", h.kills)
+	}
+	if h.checkpoint(t) != 33 {
+		t.Fatalf("checkpoint %d", h.checkpoint(t))
+	}
+}
+
+func TestBadItemNeverAdvances(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, result{env: zkill.Envelope{}}, result{err: errors.New("boom")}, ok(1, "a", nil))
+	_ = h.run(t)
+	if !slices.Equal(h.src.requested[:3], []int64{10, 10, 10}) {
+		t.Fatalf("requested %v", h.src.requested)
+	}
+	if !slices.Equal(h.clk.sleeps[:2], []time.Duration{6 * time.Second, 12 * time.Second}) {
+		t.Fatalf("sleeps %v", h.clk.sleeps)
+	}
+	st, _ := h.st.IngestStatus(context.Background())
+	if st.LastError != "" {
+		t.Fatalf("error not cleared on success: %q", st.LastError)
+	}
+}
+
+func TestRetryAfterSleepsThenRetries(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, result{err: &zkill.RetryAfterError{Wait: 37 * time.Second}}, ok(1, "a", nil))
+	_ = h.run(t)
+	if h.clk.sleeps[0] != 37*time.Second || !slices.Equal(h.src.requested[:2], []int64{10, 10}) {
+		t.Fatalf("sleeps %v requested %v", h.clk.sleeps, h.src.requested)
+	}
+}
+
+func TestPointerTooSoonWaits(t *testing.T) {
+	h := newHarness(t)
+	h.src.pointers = []result{{err: zkill.ErrPointerTooSoon}, ptr(40)}
+	h.src.on(40, ok(1, "a", nil))
+	_ = h.run(t)
+	if h.clk.sleeps[0] != pointerRetry || h.src.requested[0] != 40 {
+		t.Fatalf("sleeps %v requested %v", h.clk.sleeps, h.src.requested)
+	}
+}

@@ -1,0 +1,202 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/killmail"
+)
+
+// Gap is a period the live feed may have missed.
+type Gap struct {
+	ID         int64
+	Start, End time.Time
+	DetectedAt time.Time
+	ResolvedAt *time.Time // nil while open
+}
+
+// IngestStatus is the stored state of the live ingester.
+type IngestStatus struct {
+	HasCheckpoint bool
+	Seq           int64
+	LastSuccess   *time.Time
+	LastError     string
+	Banned        bool
+	BanReason     string
+	UpdatedAt     time.Time
+}
+
+// Saving a checkpoint is a success: it clears any stored error and ban flag.
+const saveCheckpointSQL = `
+INSERT INTO ingest_state (id, seq, last_success_at, last_error, banned, ban_reason, updated_at)
+VALUES (1, $1, $2, NULL, false, NULL, now())
+ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, last_success_at = EXCLUDED.last_success_at,
+    last_error = NULL, banned = false, ban_reason = NULL, updated_at = now()`
+
+// GetCheckpoint returns the next sequence to fetch and the last success time.
+// ok is false until a checkpoint has been saved.
+func (s *Store) GetCheckpoint(ctx context.Context) (seq int64, lastSuccess time.Time, ok bool, err error) {
+	var sq *int64
+	var at *time.Time
+	rows, err := s.pool.Query(ctx, `SELECT seq, last_success_at FROM ingest_state WHERE id = 1`)
+	if err != nil {
+		return 0, time.Time{}, false, fmt.Errorf("get checkpoint: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, time.Time{}, false, rows.Err()
+	}
+	if err := rows.Scan(&sq, &at); err != nil {
+		return 0, time.Time{}, false, fmt.Errorf("scan checkpoint: %w", err)
+	}
+	if sq == nil {
+		return 0, time.Time{}, false, nil
+	}
+	if at != nil {
+		lastSuccess = *at
+	}
+	return *sq, lastSuccess, true, nil
+}
+
+// SaveCheckpoint stores the next sequence to fetch and when the feed last succeeded.
+func (s *Store) SaveCheckpoint(ctx context.Context, seq int64, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, saveCheckpointSQL, seq, at); err != nil {
+		return fmt.Errorf("save checkpoint: %w", err)
+	}
+	return nil
+}
+
+// CommitLive upserts one live killmail and saves the checkpoint nextSeq in a
+// single transaction, so the checkpoint never moves past an unstored kill.
+// changed reports whether the upsert inserted or updated the row.
+func (s *Store) CommitLive(ctx context.Context, km killmail.Killmail, nextSeq int64) (changed bool, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ids, err := UpsertKillmailsTx(ctx, tx, []killmail.Killmail{km})
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, saveCheckpointSQL, nextSeq, time.Now().UTC()); err != nil {
+		return false, fmt.Errorf("save checkpoint: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit: %w", err)
+	}
+	for _, id := range ids {
+		if id == km.ID {
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+// RecordGap records an open gap. A gap that is still open and starts at the
+// same instant is extended instead of duplicated, so re-detecting the same
+// outage after a restart is idempotent.
+func (s *Store) RecordGap(ctx context.Context, from, to time.Time) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE ingest_gaps SET gap_end = GREATEST(gap_end, $2) WHERE gap_start = $1 AND resolved_at IS NULL`, from, to)
+	if err != nil {
+		return fmt.Errorf("extend gap: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO ingest_gaps (gap_start, gap_end) VALUES ($1, $2)`, from, to); err != nil {
+		return fmt.Errorf("record gap: %w", err)
+	}
+	return nil
+}
+
+// OpenGaps returns unresolved gaps, oldest first.
+func (s *Store) OpenGaps(ctx context.Context) ([]Gap, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, gap_start, gap_end, detected_at, resolved_at FROM ingest_gaps WHERE resolved_at IS NULL ORDER BY gap_start, id`)
+	if err != nil {
+		return nil, fmt.Errorf("open gaps: %w", err)
+	}
+	defer rows.Close()
+	var out []Gap
+	for rows.Next() {
+		var g Gap
+		if err := rows.Scan(&g.ID, &g.Start, &g.End, &g.DetectedAt, &g.ResolvedAt); err != nil {
+			return nil, fmt.Errorf("scan gap: %w", err)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// QueueBackfillDays marks each UTC calendar day of days as pending, creating
+// the row if needed. Idempotent; a finished day is queued again.
+func (s *Store) QueueBackfillDays(ctx context.Context, days []time.Time) error {
+	if len(days) == 0 {
+		return nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, d := range days {
+		u := d.UTC()
+		day := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		if _, err := tx.Exec(ctx, `INSERT INTO backfill_days (day, status) VALUES ($1, 'pending')
+            ON CONFLICT (day) DO UPDATE SET status = 'pending'`, day); err != nil {
+			return fmt.Errorf("queue backfill day %s: %w", day.Format("2006-01-02"), err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// SetIngestError records the latest ingest error. banned also stores msg as
+// the ban reason; a non-banned call clears a previous ban flag.
+func (s *Store) SetIngestError(ctx context.Context, msg string, banned bool) error {
+	var reason *string
+	if banned {
+		reason = &msg
+	}
+	_, err := s.pool.Exec(ctx, `
+INSERT INTO ingest_state (id, last_error, banned, ban_reason, updated_at) VALUES (1, $1, $2, $3, now())
+ON CONFLICT (id) DO UPDATE SET last_error = EXCLUDED.last_error, banned = EXCLUDED.banned,
+    ban_reason = EXCLUDED.ban_reason, updated_at = now()`, msg, banned, reason)
+	if err != nil {
+		return fmt.Errorf("set ingest error: %w", err)
+	}
+	return nil
+}
+
+// IngestStatus returns the stored ingester state (zero value before any write).
+func (s *Store) IngestStatus(ctx context.Context) (IngestStatus, error) {
+	var st IngestStatus
+	var seq *int64
+	var lastErr, reason *string
+	rows, err := s.pool.Query(ctx, `SELECT seq, last_success_at, last_error, banned, ban_reason, updated_at FROM ingest_state WHERE id = 1`)
+	if err != nil {
+		return st, fmt.Errorf("ingest status: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return st, rows.Err()
+	}
+	if err := rows.Scan(&seq, &st.LastSuccess, &lastErr, &st.Banned, &reason, &st.UpdatedAt); err != nil {
+		return st, fmt.Errorf("scan ingest status: %w", err)
+	}
+	if seq != nil {
+		st.HasCheckpoint, st.Seq = true, *seq
+	}
+	if lastErr != nil {
+		st.LastError = *lastErr
+	}
+	if reason != nil {
+		st.BanReason = *reason
+	}
+	return st, nil
+}
