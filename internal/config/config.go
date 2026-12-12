@@ -10,7 +10,11 @@ import (
 	"github.com/kelseyhightower/envconfig"
 )
 
-const minSessionSecretBytes = 32
+const (
+	minSessionSecretBytes = 32
+	// maxR2Z2RPS is zKillboard's per-IP R2Z2 limit; ETS_R2Z2_RPS must stay under it.
+	maxR2Z2RPS = 15
+)
 
 // Config holds every setting read from the environment (prefix ETS_).
 type Config struct {
@@ -51,6 +55,9 @@ func Load() (Config, error) {
 	if err := envconfig.Process("ETS", &c); err != nil {
 		return Config{}, err
 	}
+	if c.Addr == "" {
+		return Config{}, errors.New("ETS_ADDR must not be empty")
+	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("ETS_DATABASE_URL is required")
 	}
@@ -70,6 +77,9 @@ func Load() (Config, error) {
 		if !p.ok {
 			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)
 		}
+	}
+	if c.R2Z2RPS >= maxR2Z2RPS {
+		return Config{}, fmt.Errorf("ETS_R2Z2_RPS must be below %d (zKillboard's per-IP limit)", maxR2Z2RPS)
 	}
 	return c, nil
 }

@@ -30,6 +30,8 @@ const (
 	shutdownTimeout = 30 * time.Second
 	// rescoreDebounce is the live re-score window per card.
 	rescoreDebounce = 2 * time.Second
+	// esiTimeout bounds one ESI request.
+	esiTimeout = 30 * time.Second
 )
 
 // Options override where the app listens and which external services it
@@ -70,12 +72,14 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err != nil {
 		return err
 	}
-	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, nil), st, nil), st, static.Load(), nil)
+	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout)), st, nil), st, static.Load(), nil)
 	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
 	zc := zkill.NewClient(zkill.Options{
 		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
 		R2Z2RPS: cfg.R2Z2RPS, APIInterval: cfg.ZkillAPIInterval,
+		// No overall timeout: R2Z2 day files are long streamed downloads.
+		HTTP: externalClient(0),
 	})
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -127,10 +131,12 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err != nil {
 		return stopAll(w, err)
 	}
-	local, err := listener(opts.LocalListener, cfg.LocalAddr)
-	if err != nil {
-		_ = pub.Close()
-		return stopAll(w, err)
+	var local net.Listener
+	if opts.LocalListener != nil || cfg.LocalAddr != "" {
+		if local, err = listener(opts.LocalListener, cfg.LocalAddr); err != nil {
+			_ = pub.Close()
+			return stopAll(w, err)
+		}
 	}
 	serve("public", pub, handler)
 	if local != nil {
@@ -157,10 +163,14 @@ func stopAll(w workers, err error) error {
 	return err
 }
 
-// listener returns l, or listens on addr; neither gives nil.
+// listener returns l when set, otherwise listens on addr. It never returns
+// a nil listener without an error.
 func listener(l net.Listener, addr string) (net.Listener, error) {
-	if l != nil || addr == "" {
+	if l != nil {
 		return l, nil
+	}
+	if addr == "" {
+		return nil, errors.New("no listen address (set ETS_ADDR)")
 	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {

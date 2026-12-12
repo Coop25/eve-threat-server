@@ -208,11 +208,35 @@ func (a *authService) verifySignedValue(signed string) (string, bool) {
 }
 
 func (a *authService) setCookie(w http.ResponseWriter, r *http.Request, name, value string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, newCookie(name, value, a.cookieSecure(r), expires))
+}
+
+// newCookie is the app's cookie shape; the value is stored base64url-encoded.
+func newCookie(name, value string, secure bool, expires time.Time) *http.Cookie {
+	return &http.Cookie{
 		Name: name, Value: base64.RawURLEncoding.EncodeToString([]byte(value)),
-		Path: "/", HttpOnly: true, Secure: a.cookieSecure(r),
+		Path: "/", HttpOnly: true, Secure: secure,
 		SameSite: http.SameSiteLaxMode, Expires: expires,
+	}
+}
+
+// SessionCookie signs a session for userID with the session secret, exactly
+// as a completed Discord login would. sessionVersion must be the user's
+// current version (store.User.SessionVersion) or the session is rejected.
+// It exists for tools and end-to-end tests that hold the secret.
+func SessionCookie(secret, userID string, sessionVersion int64, expires time.Time) (*http.Cookie, error) {
+	if len(secret) == 0 || strings.TrimSpace(userID) == "" {
+		return nil, errors.New("secret and user id are required")
+	}
+	a := &authService{secret: []byte(secret)}
+	tok, err := a.issueToken(sessionClaims{
+		Subject: userID, SessionVersion: sessionVersion,
+		IssuedAt: time.Now().Unix(), ExpiresAt: expires.Unix(),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return newCookie(sessionCookieName, tok, false, expires), nil
 }
 
 func (a *authService) clearCookie(w http.ResponseWriter, r *http.Request, name string) {

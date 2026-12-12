@@ -2,11 +2,7 @@ package web
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
 	"net/http"
-	"strings"
-	"time"
 )
 
 type localCtxKey struct{}
@@ -25,26 +21,4 @@ func MarkLocal(next http.Handler) http.Handler {
 func isLocal(r *http.Request) bool {
 	v, _ := r.Context().Value(localCtxKey{}).(bool)
 	return v
-}
-
-// SessionCookie signs a session for userID with the session secret, exactly
-// as a completed Discord login would. sessionVersion must be the user's
-// current version (store.User.SessionVersion) or the session is rejected.
-// It exists for tools and end-to-end tests that hold the secret.
-func SessionCookie(secret, userID string, sessionVersion int64, expires time.Time) (*http.Cookie, error) {
-	if len(secret) == 0 || strings.TrimSpace(userID) == "" {
-		return nil, errors.New("secret and user id are required")
-	}
-	a := &authService{secret: []byte(secret)}
-	tok, err := a.issueToken(sessionClaims{
-		Subject: userID, SessionVersion: sessionVersion,
-		IssuedAt: time.Now().Unix(), ExpiresAt: expires.Unix(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &http.Cookie{
-		Name: sessionCookieName, Value: base64.RawURLEncoding.EncodeToString([]byte(tok)),
-		Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: expires,
-	}, nil
 }

@@ -55,15 +55,21 @@ func smokeEnvelope(t *testing.T) []byte {
 	return out
 }
 
-// fakes serves R2Z2, the zKill API, ESI and EVE Ref from one test server.
-func fakes(t *testing.T) (*httptest.Server, *atomic.Int32) {
+// fakeServices serves R2Z2, the zKill API, ESI and EVE Ref from one server.
+type fakeServices struct {
+	*httptest.Server
+	served atomic.Int32 // times the live envelope was served
+	zkb    atomic.Int32 // every R2Z2 and zKill API request
+}
+
+func fakes(t *testing.T) *fakeServices {
 	t.Helper()
 	envelope := smokeEnvelope(t)
 	static, err := os.ReadFile("../staticdata/testdata/reference-mini.tar.xz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var served atomic.Int32
+	f := &fakeServices{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /r2z2/ephemeral/sequence.json", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"sequence":1000}`)
@@ -73,7 +79,7 @@ func fakes(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			http.NotFound(w, r)
 			return
 		}
-		served.Add(1)
+		f.served.Add(1)
 		_, _ = w.Write(envelope)
 	})
 	mux.HandleFunc("GET /r2z2/history/totals.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -94,9 +100,66 @@ func fakes(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	mux.HandleFunc("GET /everef/reference-data-latest.tar.xz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(static)
 	})
-	ts := httptest.NewServer(mux)
-	t.Cleanup(ts.Close)
-	return ts, &served
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/r2z2/") || strings.HasPrefix(r.URL.Path, "/zkill/") {
+			f.zkb.Add(1)
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeServices) options(pub, lan net.Listener) Options {
+	return Options{
+		Listener: pub, LocalListener: lan,
+		R2Z2BaseURL: f.URL + "/r2z2", ZkillAPIBaseURL: f.URL + "/zkill", ESIBaseURL: f.URL + "/esi",
+	}
+}
+
+// smokeConfig turns every worker on, against the fakes.
+func smokeConfig(dbURL string, f *fakeServices) config.Config {
+	return config.Config{
+		DatabaseURL:      dbURL,
+		SessionSecret:    smokeSecret,
+		PublicBaseURL:    "http://ets.test",
+		R2Z2RPS:          10,
+		ZkillAPIInterval: 10 * time.Millisecond,
+		BackfillDays:     2,
+		RetentionDays:    365,
+		CardTTL:          15 * time.Minute,
+		IngestLive:       true,
+		IngestBackfill:   true,
+		Enrichment:       true,
+		StaticDataURL:    f.URL + "/everef/reference-data-latest.tar.xz",
+	}
+}
+
+// startApp runs the app until the returned stop (also run on cleanup), which
+// fails the test if Run errors or does not stop within 20s.
+func startApp(t *testing.T, cfg config.Config, opts Options) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg, "test", opts) }()
+	stopped := false
+	stop = func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Run returned %v", err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Error("Run did not stop within 20s")
+		}
+	}
+	t.Cleanup(stop)
+	return stop
 }
 
 // testDatabase creates a scratch schema and returns a URL bound to it.
@@ -170,47 +233,9 @@ func get(c *http.Client, u string) (int, string) {
 // stream (/api/stream), which is where the hub delivers it.
 func TestAppStartsAndServes(t *testing.T) {
 	dbURL := testDatabase(t)
-	fk, served := fakes(t)
-	cfg := config.Config{
-		DatabaseURL:      dbURL,
-		SessionSecret:    smokeSecret,
-		PublicBaseURL:    "http://ets.test",
-		R2Z2RPS:          50,
-		ZkillAPIInterval: 10 * time.Millisecond,
-		BackfillDays:     2,
-		RetentionDays:    365,
-		CardTTL:          15 * time.Minute,
-		IngestLive:       true,
-		IngestBackfill:   true,
-		Enrichment:       true,
-		StaticDataURL:    fk.URL + "/everef/reference-data-latest.tar.xz",
-	}
+	fk := fakes(t)
 	pub, lan := listen(t), listen(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, cfg, "test", Options{
-			Listener: pub, LocalListener: lan,
-			R2Z2BaseURL: fk.URL + "/r2z2", ZkillAPIBaseURL: fk.URL + "/zkill", ESIBaseURL: fk.URL + "/esi",
-		})
-	}()
-	stopped := false
-	stop := func() {
-		if stopped {
-			return
-		}
-		stopped = true
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("Run returned %v", err)
-			}
-		case <-time.After(20 * time.Second):
-			t.Error("Run did not stop within 20s")
-		}
-	}
-	t.Cleanup(stop)
+	stop := startApp(t, smokeConfig(dbURL, fk), fk.options(pub, lan))
 	base := "http://" + pub.Addr().String()
 
 	eventually(t, "/healthz", 10*time.Second, func() bool {
@@ -232,7 +257,7 @@ func TestAppStartsAndServes(t *testing.T) {
 			`SELECT count(*) FROM killmails WHERE killmail_id = $1 AND labels_source = 'live'`, smokeKillID).Scan(&n)
 		return err == nil && n == 1
 	})
-	if served.Load() == 0 {
+	if fk.served.Load() == 0 {
 		t.Fatal("fake R2Z2 never served the envelope")
 	}
 
@@ -320,4 +345,54 @@ func TestAppStartsAndServes(t *testing.T) {
 	}
 	closeStream()
 	stop()
+}
+
+// TestBannedIngestStartsNothing: with a zKillboard ban recorded, live ingest,
+// backfill and enrichment stay off and nothing is sent to R2Z2 or zKill.
+func TestBannedIngestStartsNothing(t *testing.T) {
+	dbURL := testDatabase(t)
+	ctx := context.Background()
+	st, err := store.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetIngestError(ctx, "zkill: banned (HTTP 403)", true); err != nil {
+		t.Fatal(err)
+	}
+	fk := fakes(t)
+	pub := listen(t)
+	stop := startApp(t, smokeConfig(dbURL, fk), fk.options(pub, nil))
+	base := "http://" + pub.Addr().String()
+	eventually(t, "/healthz", 10*time.Second, func() bool {
+		code, _ := get(quick, base+"/healthz")
+		return code == http.StatusOK
+	})
+	// Backfill only waits for static data; give every worker time to start.
+	eventually(t, "static data to load", 10*time.Second, func() bool {
+		b, err := st.StaticBuild(ctx)
+		return err == nil && b != ""
+	})
+	time.Sleep(time.Second)
+	if n := fk.zkb.Load(); n != 0 {
+		t.Fatalf("%d R2Z2/zKill requests while banned, want 0", n)
+	}
+	stop()
+}
+
+// TestRunWithoutAddrFails: no listener and no address is an error, not a panic.
+func TestRunWithoutAddrFails(t *testing.T) {
+	dbURL := testDatabase(t)
+	fk := fakes(t)
+	cfg := smokeConfig(dbURL, fk)
+	cfg.Addr = ""
+	cfg.IngestLive, cfg.IngestBackfill, cfg.Enrichment = false, false, false
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := Run(ctx, cfg, "test", fk.options(nil, nil)); err == nil || !strings.Contains(err.Error(), "address") {
+		t.Fatalf("Run = %v, want an error about the missing address", err)
+	}
 }

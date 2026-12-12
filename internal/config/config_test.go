@@ -86,3 +86,27 @@ func TestLoadRejectsNonPositiveNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRejectsR2Z2RateAtOrAboveLimit(t *testing.T) {
+	for _, v := range []string{"15", "20"} {
+		t.Setenv("ETS_DATABASE_URL", "postgres://x")
+		t.Setenv("ETS_SESSION_SECRET", secret32)
+		t.Setenv("ETS_R2Z2_RPS", v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ETS_R2Z2_RPS") {
+			t.Fatalf("ETS_R2Z2_RPS=%s: err = %v, want rejection", v, err)
+		}
+	}
+	t.Setenv("ETS_R2Z2_RPS", "14.5")
+	if _, err := Load(); err != nil {
+		t.Fatalf("ETS_R2Z2_RPS=14.5: %v", err)
+	}
+}
+
+func TestLoadRejectsEmptyAddr(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	t.Setenv("ETS_ADDR", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ETS_ADDR") {
+		t.Fatalf("empty ETS_ADDR: err = %v, want rejection", err)
+	}
+}

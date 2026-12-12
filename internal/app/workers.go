@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -137,7 +136,7 @@ func (h *staticHolder) ShipCategory(typeID int32) (int32, bool) { return h.Load(
 // new snapshot into the holder and setSnap after each successful load. While
 // the database has no static data at all it retries every few minutes.
 func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHolder, setSnap func(*staticdata.Snapshot)) error {
-	httpc := &http.Client{Timeout: staticHTTPTimeout}
+	httpc := externalClient(staticHTTPTimeout)
 	for {
 		err := staticdata.Load(ctx, httpc, url, st)
 		if err == nil {
