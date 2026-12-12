@@ -29,24 +29,33 @@ func (s *Server) handleCurrentSession(w http.ResponseWriter, r *http.Request) {
 	}
 	isOwner := cur.OwnerUserID == sess.UserID
 	members := []memberJSON{}
-	if cur.Shared && isOwner {
+	out := map[string]any{"session": cur.ID, "shared": cur.Shared, "is_owner": isOwner}
+	if cur.Shared {
 		ids, err := s.deps.Sessions.ChannelMembers(r.Context(), cur.ID)
 		if err != nil {
 			log.Printf("channel members: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to load members")
 			return
 		}
-		for _, id := range ids {
-			m := memberJSON{UserID: id}
-			if u, ok, err := s.auth.users.GetUser(r.Context(), id); err == nil && ok {
-				m.Username, m.AvatarURL = u.Username, u.AvatarURL
+		// Every member sees whose channel this is and how big it is; only
+		// the owner sees who is in it.
+		ownerName := ""
+		if u, ok, err := s.auth.users.GetUser(r.Context(), cur.OwnerUserID); err == nil && ok {
+			ownerName = u.Username
+		}
+		out["owner_name"], out["member_count"] = ownerName, len(ids)
+		if isOwner {
+			for _, id := range ids {
+				m := memberJSON{UserID: id}
+				if u, ok, err := s.auth.users.GetUser(r.Context(), id); err == nil && ok {
+					m.Username, m.AvatarURL = u.Username, u.AvatarURL
+				}
+				members = append(members, m)
 			}
-			members = append(members, m)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"session": cur.ID, "shared": cur.Shared, "is_owner": isOwner, "members": members,
-	})
+	out["members"] = members
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleShare turns the caller's personal session into a new channel seeded

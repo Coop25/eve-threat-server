@@ -60,6 +60,7 @@ type SessionStore interface {
 	AddScan(ctx context.Context, sc store.Scan) (store.Scan, error)
 	LatestScansBySystem(ctx context.Context, sessionID string, since time.Time) ([]store.Scan, error)
 	GetSettings(ctx context.Context, userID string) (store.UserSettings, error)
+	SaveSettings(ctx context.Context, userID string, u store.UserSettings) error
 }
 
 // SystemIndex looks systems up; *staticdata.Snapshot satisfies it.
@@ -129,11 +130,15 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /api/stream", s.withHubEpoch(lookup(s.handleStream)))
 	s.mux.Handle("POST /api/scans", lookup(s.handlePostScan))
 	s.mux.Handle("GET /api/systems", lookup(s.handleSystems))
+	s.mux.Handle("GET /api/me/settings", lookup(s.handleGetSettings))
+	s.mux.Handle("PUT /api/me/settings", lookup(s.handlePutSettings))
 	s.mux.Handle("GET /api/sessions/current", lookup(s.handleCurrentSession))
 	s.mux.Handle("POST /api/sessions/share", lookup(s.handleShare))
 	s.mux.Handle("POST /api/sessions/leave", lookup(s.handleLeave))
 	// Owner (with lookup) or a user manager; checked in the handler.
 	s.mux.Handle("POST /api/sessions/{id}/end", s.requireSession(http.HandlerFunc(s.handleEndChannel)))
+	s.mux.Handle("GET /{$}", s.requirePage(http.HandlerFunc(s.handleIndex)))
+	s.mux.HandleFunc("GET /static/{name}", s.handleStaticAsset)
 	s.mux.Handle("GET /s/{token}", s.requirePage(http.HandlerFunc(s.handleJoinLink)))
 	if s.deps.Tokens != nil {
 		s.routeTokens(lookup)

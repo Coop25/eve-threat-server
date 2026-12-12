@@ -5,5 +5,5 @@ import "embed"
 
 // FS holds the page templates and scripts.
 //
-//go:embed *.html *.js
+//go:embed *.html *.js *.css
 var FS embed.FS

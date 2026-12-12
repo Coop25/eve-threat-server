@@ -99,7 +99,12 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(e.hub.Close)
 	e.deps = Deps{
 		DB: e.st, Users: e.st,
-		Static: fstest.MapFS{"access-needed.html": {Data: []byte(pageHTML)}},
+		Static: fstest.MapFS{
+			"access-needed.html": {Data: []byte(pageHTML)},
+			"index.html":         {Data: []byte("<title>index</title>")},
+			"app.js":             {Data: []byte("// app")},
+			"styles.css":         {Data: []byte("/* css */")},
+		},
 		Auth: AuthConfig{
 			ClientID: "cid", ClientSecret: "secret", RedirectURL: "http://app.test/auth/callback",
 			SessionSecret:     strings.Repeat("s", 32),
