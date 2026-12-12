@@ -66,10 +66,11 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 	if ctx.CoverageHoles {
 		v.CoverageWarning = CoverageWarning
 	}
-	resolved := false
+	resolved, unresolved := false, 0
 	top := LevelLow
 	for _, s := range scores {
 		if !s.Resolved {
+			unresolved++
 			continue
 		}
 		resolved = true
@@ -85,6 +86,12 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 		v.Level = VerdictDanger
 	case top == LevelCaution:
 		v.Level = VerdictCaution
+	case unresolved > 0:
+		// Unresolved pilots have no data, so they are never shown as safe.
+		v.Level = VerdictCaution
+		v.Headline = fmt.Sprintf("Caution: %d %s not resolved", unresolved, plural(unresolved, "pilot", "pilots"))
+		v.Reasons = []string{unresolvedReason(unresolved)}
+		return v
 	case ctx.CoverageHoles:
 		// Never call a system quiet when kills may be missing.
 		v.Level, v.Headline = VerdictCaution, "Caution: kill history incomplete"
@@ -125,7 +132,14 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 			}
 		}
 	}
+	if unresolved > 0 && len(v.Reasons) < maxReasons {
+		v.Reasons = append(v.Reasons, unresolvedReason(unresolved))
+	}
 	return v
+}
+
+func unresolvedReason(n int) string {
+	return fmt.Sprintf("%d %s not resolved, no kill data for them", n, plural(n, "pilot", "pilots"))
 }
 
 func appendOnce(ids []int64, id int64) []int64 {

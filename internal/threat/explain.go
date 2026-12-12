@@ -46,8 +46,19 @@ func plural(n int, one, many string) string {
 	return many
 }
 
+// unnamedShip is used for a group without an entry in groupNames.
+var unnamedShip = shipName{"ship", "ships"}
+
+// groupName names a ship group, falling back to "ship(s)".
+func groupName(id int32) shipName {
+	if n, ok := groupNames[id]; ok {
+		return n
+	}
+	return unnamedShip
+}
+
 func article(word string) string {
-	if strings.ContainsRune("AEIOU", rune(word[0])) {
+	if word != "" && strings.ContainsRune("AEIOU", rune(word[0])) {
 		return "an " + word
 	}
 	return "a " + word
@@ -191,14 +202,14 @@ func explain(kills []killInfo, ctx Context, p profile, groupReason string) []str
 	pve := groupBy(filter(kills, func(k killInfo) bool { return k.pve && k.gang <= gangSmall }),
 		func(k killInfo) (int32, bool) { return k.VictimShipGroup, true })
 	for _, b := range pve {
-		n, name := len(b.kills), groupNames[b.key]
+		n, name := len(b.kills), groupName(b.key)
 		add(tierPvE, b.kills, fmt.Sprintf("%s %s on %d %s",
 			gangPhrase(b.kills), plural(n, "kill", "kills"), n, plural(n, name.one, name.many)))
 	}
 	hulls := groupBy(filter(kills, func(k killInfo) bool { return k.hull && k.gang != gangFleet }),
 		func(k killInfo) (int32, bool) { return k.AttackerShipGroup, true })
 	for _, b := range hulls {
-		n, name := len(b.kills), groupNames[b.key]
+		n, name := len(b.kills), groupName(b.key)
 		ship := name.many
 		if n == 1 {
 			ship = article(name.one)
@@ -218,7 +229,7 @@ func explain(kills []killInfo, ctx Context, p profile, groupReason string) []str
 	for _, b := range gankHulls {
 		name, ok := gankTypeNames[b.key]
 		if !ok {
-			name = groupNames[-b.key]
+			name = groupName(-b.key)
 		}
 		n := len(b.kills)
 		ship := name.many

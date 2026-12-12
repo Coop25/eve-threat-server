@@ -15,7 +15,9 @@ const (
 	UnknownSpace Space = "unknown"
 )
 
-// Settings are the user's scoring settings.
+// Settings are the user's scoring settings. Callers must start from
+// DefaultSettings() and change fields from there: the zero value excludes
+// structures, deployables and padding and has thresholds of 0.
 type Settings struct {
 	// Window is how far back kills count. Zero or less means no limit.
 	Window time.Duration

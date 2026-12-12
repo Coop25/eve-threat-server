@@ -45,7 +45,7 @@ func highsecGanker() PilotInput {
 	k.Space = Highsec
 	k.AttackerCount = 6
 	k.AttackerShipType = 16240
-	k.AttackerShipGroup = 419
+	k.AttackerShipGroup = 420
 	return pilot(2, "Ganker", k)
 }
 
@@ -418,5 +418,91 @@ func TestCautionVerdict(t *testing.T) {
 	}
 	if len(r.Verdict.Driving) != 1 || r.Verdict.Driving[0] != 3 {
 		t.Fatalf("Driving = %v", r.Verdict.Driving)
+	}
+}
+
+func TestUnresolvedPilotsBlockQuiet(t *testing.T) {
+	cases := []struct {
+		name       string
+		unresolved int
+		headline   string
+		reason     string
+	}{
+		{"one", 1, "Caution: 1 pilot not resolved", "1 pilot not resolved, no kill data for them"},
+		{"nine", 9, "Caution: 9 pilots not resolved", "9 pilots not resolved, no kill data for them"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := []PilotInput{pilot(1, "Clean")}
+			for i := 0; i < c.unresolved; i++ {
+				in = append(in, PilotInput{Name: "Ghost"})
+			}
+			r := Evaluate(in, ctxIn(Nullsec), DefaultSettings())
+			v := r.Verdict
+			if v.Level != VerdictCaution || v.Headline != c.headline {
+				t.Fatalf("verdict %s %q, want caution %q", v.Level, v.Headline, c.headline)
+			}
+			if len(v.Reasons) != 1 || v.Reasons[0] != c.reason {
+				t.Fatalf("Reasons = %q, want [%q]", v.Reasons, c.reason)
+			}
+		})
+	}
+	r := Evaluate([]PilotInput{{Name: "Ghost"}, {Name: "Ghost2"}}, ctxIn(Nullsec), DefaultSettings())
+	if r.Verdict.Level != VerdictUnknown {
+		t.Fatalf("all unresolved verdict = %s, want unknown", r.Verdict.Level)
+	}
+}
+
+func TestUnresolvedReasonAddedWhenRoom(t *testing.T) {
+	// Danger with one reason: the unresolved count fits.
+	r := Evaluate([]PilotInput{soloBargeHunter(), {Name: "Ghost"}}, ctxIn(Nullsec), DefaultSettings())
+	v := r.Verdict
+	if v.Level != VerdictDanger || v.Headline != "Danger: 1 likely hunter" {
+		t.Fatalf("verdict %s %q", v.Level, v.Headline)
+	}
+	if n := len(v.Reasons); n != 2 || v.Reasons[1] != "1 pilot not resolved, no kill data for them" {
+		t.Fatalf("Reasons = %q", v.Reasons)
+	}
+	// Danger with three reasons already: no room.
+	busy := pilot(3, "Busy", kill(day, 463, 1), kill(day, 543, 1), kill(day, 28, 1), kill(day, 513, 1))
+	r = Evaluate([]PilotInput{busy, {Name: "Ghost"}}, ctxIn(Nullsec), DefaultSettings())
+	if n := len(r.Verdict.Reasons); n != 3 {
+		t.Fatalf("len(Reasons) = %d, want 3: %q", n, r.Verdict.Reasons)
+	}
+	for _, s := range r.Verdict.Reasons {
+		if strings.Contains(s, "not resolved") {
+			t.Fatalf("unresolved reason pushed past the cap: %q", r.Verdict.Reasons)
+		}
+	}
+}
+
+func TestEveryClassIDHasAName(t *testing.T) {
+	ids := map[int32]bool{GankHullGroup: true}
+	for _, set := range []map[int32]bool{PvETargetGroups, HunterHullGroups} {
+		for id := range set {
+			ids[id] = true
+		}
+	}
+	for id := range ids {
+		if n, ok := groupNames[id]; !ok || n.one == "" || n.many == "" {
+			t.Errorf("group %d has no name", id)
+		}
+	}
+	for id := range GankHullTypes {
+		if n, ok := gankTypeNames[id]; !ok || n.one == "" || n.many == "" {
+			t.Errorf("type %d has no name", id)
+		}
+	}
+}
+
+func TestUnnamedHullDoesNotPanic(t *testing.T) {
+	saved := groupNames[834]
+	delete(groupNames, 834)
+	defer func() { groupNames[834] = saved }()
+	k := kill(day, 26, -1)
+	k.AttackerShipGroup = 834
+	r := Evaluate([]PilotInput{pilot(1, "P", k)}, ctxIn(Nullsec), DefaultSettings())
+	if got := r.Pilots[0].Reasons; len(got) == 0 || !strings.HasPrefix(got[0], "1 kill in a ship") {
+		t.Fatalf("Reasons = %q", got)
 	}
 }
