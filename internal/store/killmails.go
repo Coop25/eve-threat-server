@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -47,13 +48,24 @@ ON CONFLICT (killmail_id) DO UPDATE SET
     labels_source = EXCLUDED.labels_source,
     updated_at = now()
 WHERE NOT (EXCLUDED.labels_source = 'archive' AND killmails.labels_source IN ('live','enriched'))
+  AND (killmails.hash, killmails.killmail_time, killmails.solar_system_id,
+       killmails.victim_character_id, killmails.victim_corporation_id, killmails.victim_alliance_id,
+       killmails.victim_ship_type_id, killmails.attacker_count, killmails.labels, killmails.npc,
+       killmails.solo, killmails.awox, killmails.total_value, killmails.labels_source)
+      IS DISTINCT FROM
+      (EXCLUDED.hash, EXCLUDED.killmail_time, EXCLUDED.solar_system_id,
+       EXCLUDED.victim_character_id, EXCLUDED.victim_corporation_id, EXCLUDED.victim_alliance_id,
+       EXCLUDED.victim_ship_type_id, EXCLUDED.attacker_count, EXCLUDED.labels, EXCLUDED.npc,
+       EXCLUDED.solo, EXCLUDED.awox, EXCLUDED.total_value, EXCLUDED.labels_source)
 RETURNING killmail_id`
 
 // UpsertKillmails inserts or updates killmails (at most MaxUpsertBatch) in one
 // transaction and returns the IDs whose stored row was inserted or updated.
-// An archive write over a live or enriched row is skipped in SQL and is not
-// reported as changed. A re-upsert that passes the no-downgrade check always
-// rewrites the row, so it counts as changed even if the data is identical.
+// An archive write over a live or enriched row is skipped in SQL, and so is a
+// re-upsert whose stored columns are identical; neither is reported as changed
+// and neither touches updated_at or the attacker rows. Duplicate IDs in one
+// call are collapsed, the last one winning. Attackers are only rewritten when
+// the killmail columns changed.
 func (s *Store) UpsertKillmails(ctx context.Context, kms []killmail.Killmail) ([]int64, error) {
 	if len(kms) == 0 {
 		return nil, nil
@@ -79,6 +91,7 @@ func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) 
 	if len(kms) > MaxUpsertBatch {
 		return nil, fmt.Errorf("upsert killmails: %d exceeds batch limit %d", len(kms), MaxUpsertBatch)
 	}
+	kms = dedupeLast(kms)
 	batch := &pgx.Batch{}
 	for _, k := range kms {
 		labels := k.Labels
@@ -95,7 +108,7 @@ func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) 
 	for _, k := range kms {
 		var id int64
 		err := br.QueryRow().Scan(&id)
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			continue // skipped by the no-downgrade rule
 		}
 		if err != nil {
@@ -129,6 +142,21 @@ func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) 
 		}
 	}
 	return changed, nil
+}
+
+// dedupeLast keeps the last killmail for each ID, in first-seen order.
+func dedupeLast(kms []killmail.Killmail) []killmail.Killmail {
+	idx := make(map[int64]int, len(kms))
+	out := make([]killmail.Killmail, 0, len(kms))
+	for _, k := range kms {
+		if i, ok := idx[k.ID]; ok {
+			out[i] = k
+			continue
+		}
+		idx[k.ID] = len(out)
+		out = append(out, k)
+	}
+	return out
 }
 
 const killmailCols = `k.killmail_id, k.hash, k.killmail_time, k.solar_system_id,

@@ -61,11 +61,14 @@ func TestUpsertArchiveDoesNotDowngradeLive(t *testing.T) {
 	if err != nil || len(changed) != 0 {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	got, _ := s.AttackerKillsSince(ctx, []int64{11}, now.Add(-time.Hour))
+	got, err := s.AttackerKillsSince(ctx, []int64{11}, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 1 || !slices.Equal(got[0].Killmail.Labels, []string{"ganked"}) {
 		t.Fatalf("got %+v", got)
 	}
-	if other, _ := s.AttackerKillsSince(ctx, []int64{12}, now.Add(-time.Hour)); len(other) != 0 {
+	if other, err := s.AttackerKillsSince(ctx, []int64{12}, now.Add(-time.Hour)); err != nil || len(other) != 0 {
 		t.Fatal("skipped upsert replaced attackers")
 	}
 }
@@ -82,7 +85,10 @@ func TestUpsertEnrichedUpgradesArchive(t *testing.T) {
 	if err != nil || !slices.Equal(changed, []int64{1}) {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	got, _ := s.AttackerKillsSince(ctx, []int64{11}, now.Add(-time.Hour))
+	got, err := s.AttackerKillsSince(ctx, []int64{11}, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 1 || !slices.Equal(got[0].Killmail.Labels, []string{"camp"}) || got[0].Killmail.LabelSource != killmail.SourceEnriched {
 		t.Fatalf("got %+v", got)
 	}
@@ -103,7 +109,7 @@ func TestUpsertReplacesAttackers(t *testing.T) {
 	if n := countAttackers(t, s, 1); n != 1 {
 		t.Fatalf("attackers=%d", n)
 	}
-	if got, _ := s.AttackerKillsSince(ctx, []int64{11, 12}, now.Add(-time.Hour)); len(got) != 0 {
+	if got, err := s.AttackerKillsSince(ctx, []int64{11, 12}, now.Add(-time.Hour)); err != nil || len(got) != 0 {
 		t.Fatalf("old attackers remain: %+v", got)
 	}
 }
@@ -143,5 +149,162 @@ func TestEntityKillsSince(t *testing.T) {
 	got, err = s.EntityKillsSince(ctx, nil, []int64{1100}, now.Add(-time.Hour))
 	if err != nil || len(got) != 1 || got[0].AllianceID != 1100 {
 		t.Fatalf("alliance got=%+v err=%v", got, err)
+	}
+}
+
+func TestUpsertDuplicateIDsInBatch(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := killmail.Attacker{CharacterID: 11}
+	b := killmail.Attacker{CharacterID: 12}
+	changed, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(1, now, killmail.SourceLive, []string{"first"}, a),
+		testKM(1, now, killmail.SourceLive, []string{"last"}, b)})
+	if err != nil || !slices.Equal(changed, []int64{1}) {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if n := countAttackers(t, s, 1); n != 1 {
+		t.Fatalf("attackers=%d", n)
+	}
+	got, err := s.AttackerKillsSince(ctx, []int64{12}, now.Add(-time.Hour))
+	if err != nil || len(got) != 1 || !slices.Equal(got[0].Killmail.Labels, []string{"last"}) {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+func TestUpsertIdenticalNotChanged(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	km := testKM(1, now, killmail.SourceLive, []string{"x"}, killmail.Attacker{CharacterID: 11})
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{km}); err != nil {
+		t.Fatal(err)
+	}
+	var before time.Time
+	if err := s.Pool().QueryRow(ctx, `SELECT updated_at FROM killmails WHERE killmail_id=1`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.UpsertKillmails(ctx, []killmail.Killmail{km})
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	var after time.Time
+	if err := s.Pool().QueryRow(ctx, `SELECT updated_at FROM killmails WHERE killmail_id=1`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if !after.Equal(before) {
+		t.Fatal("updated_at bumped by identical upsert")
+	}
+	if countAttackers(t, s, 1) != 1 {
+		t.Fatal("attackers lost")
+	}
+}
+
+func TestUpsertMixedBatch(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := killmail.Attacker{CharacterID: 11}
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{testKM(1, now, killmail.SourceLive, []string{"l"}, a)}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(1, now, killmail.SourceArchive, nil, a),
+		testKM(2, now, killmail.SourceArchive, nil, a),
+		testKM(3, now, killmail.SourceLive, nil, a)})
+	if err != nil || !slices.Equal(changed, []int64{2, 3}) {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+}
+
+func storedLabels(t *testing.T, s *Store, id int64) ([]string, string) {
+	t.Helper()
+	var l []string
+	var src string
+	if err := s.Pool().QueryRow(context.Background(), `SELECT labels, labels_source FROM killmails WHERE killmail_id=$1`, id).Scan(&l, &src); err != nil {
+		t.Fatal(err)
+	}
+	return l, src
+}
+
+func TestUpsertSourceRanking(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := killmail.Attacker{CharacterID: 11}
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{testKM(1, now, killmail.SourceEnriched, []string{"e"}, a)}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.UpsertKillmails(ctx, []killmail.Killmail{testKM(1, now, killmail.SourceArchive, nil, a)})
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("archive over enriched: changed=%v err=%v", changed, err)
+	}
+	if l, src := storedLabels(t, s, 1); src != "enriched" || !slices.Equal(l, []string{"e"}) {
+		t.Fatalf("downgraded: %v %s", l, src)
+	}
+	changed, err = s.UpsertKillmails(ctx, []killmail.Killmail{testKM(1, now, killmail.SourceLive, []string{"l"}, a)})
+	if err != nil || !slices.Equal(changed, []int64{1}) {
+		t.Fatalf("live over enriched: changed=%v err=%v", changed, err)
+	}
+	if l, src := storedLabels(t, s, 1); src != "live" || !slices.Equal(l, []string{"l"}) {
+		t.Fatalf("not upgraded: %v %s", l, src)
+	}
+}
+
+func TestUpsertBatchLimit(t *testing.T) {
+	s := NewTestStore(t)
+	kms := make([]killmail.Killmail, MaxUpsertBatch+1)
+	for i := range kms {
+		kms[i] = testKM(int64(i+1), time.Now().UTC(), killmail.SourceLive, nil)
+	}
+	if _, err := s.UpsertKillmails(context.Background(), kms); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestUpsertTxRollback(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	tx, err := s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := UpsertKillmailsTx(ctx, tx, []killmail.Killmail{
+		testKM(1, time.Now().UTC(), killmail.SourceLive, nil, killmail.Attacker{CharacterID: 11})})
+	if err != nil || len(changed) != 1 {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.Pool().QueryRow(ctx, `SELECT (SELECT count(*) FROM killmails)+(SELECT count(*) FROM killmail_attackers)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+}
+
+func TestSinceCutoffExcludesOlder(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	att := killmail.Attacker{CharacterID: 11, CorporationID: 110, AllianceID: 1100}
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(1, now.Add(-48*time.Hour), killmail.SourceLive, nil, att),
+		testKM(2, now, killmail.SourceLive, nil, att)}); err != nil {
+		t.Fatal(err)
+	}
+	ak, err := s.AttackerKillsSince(ctx, []int64{11}, now.Add(-time.Hour))
+	if err != nil || len(ak) != 1 || ak[0].Killmail.ID != 2 {
+		t.Fatalf("ak=%+v err=%v", ak, err)
+	}
+	ek, err := s.EntityKillsSince(ctx, []int64{110}, []int64{1100}, now.Add(-time.Hour))
+	if err != nil || len(ek) != 2 {
+		t.Fatalf("ek=%+v err=%v", ek, err)
+	}
+	for _, e := range ek {
+		if e.Killmail.ID != 2 {
+			t.Fatalf("old row returned: %+v", e)
+		}
 	}
 }
