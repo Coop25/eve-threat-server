@@ -140,7 +140,8 @@ Local when you copy it in EVE, with the right capsuleer and system:
 1. Download it from its [releases](https://github.com/Coop25/eve-threat-tray/releases) and run it.
 2. Open **Profile** here, create a token (one per PC) and press **Copy for
    desktop app**. The token is shown only once.
-3. In the app, press **Connect from clipboard**.
+3. In the app, press **Connect from clipboard**, or type in this server's
+   address and the token.
 
 The app only connects to an `https://` address (or `localhost`), so
 `ETS_PUBLIC_BASE_URL` must be the public https one.

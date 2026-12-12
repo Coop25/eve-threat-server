@@ -32,7 +32,7 @@ What it is built with (the owner left this open; my call):
 - **C# / .NET 10 with WPF (chosen).** Clipboard, hotkey, tray, encryption and
   styling are all built in or one Win32 call away, WPF can match the site's
   look, and no browser engine runs next to EVE. Cost: a self-contained .exe of
-  very roughly 70 MB.
+  about 155 MB (compressing it to 70 MB doubled its memory use).
 - Go + WebView2: smaller .exe and the site's own CSS, but Edge processes
   running beside EVE and hand-written Win32 glue.
 - Tauri (Rust): small .exe, also a WebView2 window, and a second toolchain.
@@ -68,10 +68,11 @@ cannot load `.woff2`; with the license from `third_party/fonts/OFL.txt`). Custom
 `2026-12-12-ui-mockups/desktop-app.html` (option B in it was not picked).
 Say "capsuleer", never "pilot".
 
-**First start / not connected:** three steps (open Profile on your threat
-server; create a token and press Copy for desktop app; come back and press
-Connect) and one button, **Connect from clipboard**. A clipboard without a valid
-connection string shows an inline error saying what to copy.
+**First start / not connected:** two fields, **Server address** and **Token**, and
+**Connect** (changed at the owner's request: the app ships with no server in
+it). The address can be a bare host, any page on the server or the endpoint.
+**Connect from clipboard** stays as a shortcut for Copy for desktop app. What is
+wrong with the input shows inline.
 
 **Home:**
 
@@ -86,7 +87,8 @@ connection string shows an inline error saying what to copy.
 
 **Settings:**
 
-- Server: host, **Disconnect** (deletes the stored token from this PC; the
+- Server: host, **Change…** (the same form; the current server stays until
+  Connect), **Disconnect** (deletes the stored token from this PC; the
   Profile page is where it is revoked).
 - Hotkey: **Press new keys…** captures a combination. It needs Ctrl, Alt or
   Shift plus another key, or a function key alone; Esc cancels. If Windows
