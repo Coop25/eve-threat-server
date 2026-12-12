@@ -1,0 +1,215 @@
+// Package esi is the client for the EVE ESI bulk endpoints (ids, affiliation, names)
+// and a store-backed character resolver.
+package esi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// DefaultBase is the ESI base URL including the path prefix.
+	DefaultBase = "https://esi.evetech.net/latest"
+
+	namesChunk        = 500
+	idsChunk          = 1000
+	errorLimitFloor   = 10
+	maxResponseBytes  = 8 << 20
+	defaultHTTPTimout = 30 * time.Second
+)
+
+// Affiliation is a character's corporation and alliance (AllianceID 0 = none).
+type Affiliation struct {
+	CorporationID, AllianceID int64
+}
+
+// StatusError is a non-2xx ESI response.
+type StatusError struct {
+	Status int
+	Body   string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("esi: HTTP %d: %s", e.Status, e.Body) }
+
+// Client talks to ESI. Safe for concurrent use.
+type Client struct {
+	base      string
+	userAgent string
+	http      *http.Client
+
+	// Now and Sleep default to real time; tests replace them.
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
+
+	mu         sync.Mutex
+	pauseUntil time.Time
+}
+
+// NewClient builds a client. A nil httpClient gets a default with a timeout.
+func NewClient(base, userAgent string, httpClient *http.Client) *Client {
+	if base == "" {
+		base = DefaultBase
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: defaultHTTPTimout}
+	}
+	return &Client{
+		base:      strings.TrimRight(base, "/"),
+		userAgent: userAgent,
+		http:      httpClient,
+		Now:       time.Now,
+		Sleep:     sleepCtx,
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// post sends body as JSON and decodes a 2xx response into out.
+func (c *Client) post(ctx context.Context, path string, body, out any) error {
+	c.mu.Lock()
+	wait := c.pauseUntil.Sub(c.Now())
+	c.mu.Unlock()
+	if wait > 0 {
+		if err := c.Sleep(ctx, wait); err != nil {
+			return err
+		}
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("esi %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	c.noteErrorLimit(resp.Header)
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("esi %s: read body: %w", path, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		snippet := string(data)
+		if len(snippet) > 200 {
+			snippet = snippet[:200]
+		}
+		return &StatusError{Status: resp.StatusCode, Body: snippet}
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("esi %s: decode: %w", path, err)
+	}
+	return nil
+}
+
+// noteErrorLimit schedules a pause until the error window resets when the
+// remaining budget is below the floor.
+func (c *Client) noteErrorLimit(h http.Header) {
+	remain, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Remain"))
+	if err != nil || remain >= errorLimitFloor {
+		return
+	}
+	reset, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Reset"))
+	if err != nil || reset <= 0 {
+		return
+	}
+	until := c.Now().Add(time.Duration(reset) * time.Second)
+	c.mu.Lock()
+	if until.After(c.pauseUntil) {
+		c.pauseUntil = until
+	}
+	c.mu.Unlock()
+}
+
+// ResolveNames maps character names to IDs via POST /universe/ids/. The result
+// is keyed by lowercased name; names ESI does not know are absent.
+func (c *Client) ResolveNames(ctx context.Context, names []string) (map[string]int64, error) {
+	out := make(map[string]int64)
+	for start := 0; start < len(names); start += namesChunk {
+		chunk := names[start:min(start+namesChunk, len(names))]
+		var res struct {
+			Characters []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			} `json:"characters"`
+		}
+		err := c.post(ctx, "/universe/ids/", chunk, &res)
+		if se, ok := err.(*StatusError); ok && se.Status == http.StatusNotFound {
+			continue // nothing resolved
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, ch := range res.Characters {
+			out[strings.ToLower(ch.Name)] = ch.ID
+		}
+	}
+	return out, nil
+}
+
+// Affiliations returns corporation/alliance for character IDs via POST /characters/affiliation/.
+func (c *Client) Affiliations(ctx context.Context, ids []int64) (map[int64]Affiliation, error) {
+	out := make(map[int64]Affiliation)
+	for start := 0; start < len(ids); start += idsChunk {
+		chunk := ids[start:min(start+idsChunk, len(ids))]
+		var res []struct {
+			CharacterID   int64 `json:"character_id"`
+			CorporationID int64 `json:"corporation_id"`
+			AllianceID    int64 `json:"alliance_id"`
+		}
+		if err := c.post(ctx, "/characters/affiliation/", chunk, &res); err != nil {
+			return nil, err
+		}
+		for _, r := range res {
+			out[r.CharacterID] = Affiliation{CorporationID: r.CorporationID, AllianceID: r.AllianceID}
+		}
+	}
+	return out, nil
+}
+
+// Names returns names for IDs of any category via POST /universe/names/.
+func (c *Client) Names(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string)
+	for start := 0; start < len(ids); start += idsChunk {
+		chunk := ids[start:min(start+idsChunk, len(ids))]
+		var res []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		}
+		if err := c.post(ctx, "/universe/names/", chunk, &res); err != nil {
+			return nil, err
+		}
+		for _, r := range res {
+			out[r.ID] = r.Name
+		}
+	}
+	return out, nil
+}
