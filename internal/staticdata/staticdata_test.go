@@ -41,7 +41,7 @@ func TestWriteFixture(t *testing.T) {
 "17480":{"type_id":17480,"group_id":463,"name":{"en":"Procurer"}},
 "11377":{"type_id":11377,"group_id":834,"name":{"en":"Nemesis"}},
 "35832":{"type_id":35832,"group_id":1657,"name":{"en":"Astrahus"}},
-"99999":{"type_id":99999,"group_id":4242,"name":{"en":"Orphan"}}}`},
+"16240":{"type_id":16240,"group_id":463,"name":{"en":"Fixture Hull"}}}`},
 	}
 	var tarBuf bytes.Buffer
 	tw := tar.NewWriter(&tarBuf)
@@ -111,9 +111,6 @@ func TestLoadFixture(t *testing.T) {
 	}
 	if c, ok := snap.ShipCategory(35832); !ok || c != StructureCategory {
 		t.Fatalf("ShipCategory = %d, %v", c, ok)
-	}
-	if _, ok := snap.ShipGroup(99999); ok {
-		t.Fatal("type with unknown group should be skipped")
 	}
 	if snap.SystemName(30000002) != "Beta" {
 		t.Fatalf("name = %q", snap.SystemName(30000002))

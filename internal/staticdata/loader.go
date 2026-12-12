@@ -20,7 +20,7 @@ import (
 type refSystem struct {
 	ID              int32             `json:"solar_system_id"`
 	Name            map[string]string `json:"name"`
-	Security        float64           `json:"security_status"`
+	Security        *float64          `json:"security_status"`
 	ConstellationID int32             `json:"constellation_id"`
 	RegionID        int32             `json:"region_id"`
 	Stargates       []int32           `json:"stargates_to_system_ids"`
@@ -80,14 +80,12 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 	}
 
 	var (
-		meta      *refMeta
-		systems   []store.StaticSystem
-		nbs       []store.StaticNeighbour
-		types     []refType
-		catByGrp  = map[int32]int32{}
-		sawSystem bool
-		sawType   bool
-		sawGroup  bool
+		meta     *refMeta
+		systems  []store.StaticSystem
+		nbs      []store.StaticNeighbour
+		types    []refType
+		catByGrp = map[int32]int32{}
+		seen     = map[string]bool{}
 	)
 	tr := tar.NewReader(xr)
 	for {
@@ -100,6 +98,13 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
+		}
+		switch path.Base(hdr.Name) {
+		case "meta.json", "solar_systems.json", "types.json", "groups.json":
+			if seen[path.Base(hdr.Name)] {
+				return fmt.Errorf("static data archive has more than one %s", path.Base(hdr.Name))
+			}
+			seen[path.Base(hdr.Name)] = true
 		}
 		switch path.Base(hdr.Name) {
 		case "meta.json":
@@ -115,7 +120,6 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 			}
 			meta = &m
 		case "solar_systems.json":
-			sawSystem = true
 			err = streamEntries(tr, func(key string, raw json.RawMessage) error {
 				var s refSystem
 				if err := json.Unmarshal(raw, &s); err != nil {
@@ -128,15 +132,20 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 					}
 					s.ID = id
 				}
+				if s.Security == nil {
+					return fmt.Errorf("system %d has no security_status", s.ID)
+				}
+				if s.Name["en"] == "" {
+					return fmt.Errorf("system %d has no name.en", s.ID)
+				}
 				systems = append(systems, store.StaticSystem{ID: s.ID, Name: s.Name["en"],
-					Security: s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID})
+					Security: *s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID})
 				for _, to := range s.Stargates {
 					nbs = append(nbs, store.StaticNeighbour{From: s.ID, To: to})
 				}
 				return nil
 			})
 		case "types.json":
-			sawType = true
 			err = streamEntries(tr, func(key string, raw json.RawMessage) error {
 				var t refType
 				if err := json.Unmarshal(raw, &t); err != nil {
@@ -153,7 +162,6 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 				return nil
 			})
 		case "groups.json":
-			sawGroup = true
 			err = streamEntries(tr, func(key string, raw json.RawMessage) error {
 				var g refGroup
 				if err := json.Unmarshal(raw, &g); err != nil {
@@ -174,19 +182,25 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 			return fmt.Errorf("read %s: %w", hdr.Name, err)
 		}
 	}
-	if meta == nil || !sawSystem || !sawType || !sawGroup {
+	if meta == nil || !seen["solar_systems.json"] || !seen["types.json"] || !seen["groups.json"] {
 		return errors.New("static data archive is missing meta.json, solar_systems.json, types.json or groups.json")
 	}
-	if len(systems) == 0 || len(types) == 0 {
-		return errors.New("static data archive has no systems or types")
+	if len(systems) == 0 || len(types) == 0 || len(catByGrp) == 0 {
+		return errors.New("static data archive has no systems, types or groups")
+	}
+	if len(nbs) == 0 {
+		return errors.New("static data archive has no stargate links")
 	}
 	out := make([]store.StaticType, 0, len(types))
 	for _, t := range types {
 		cat, ok := catByGrp[t.GroupID]
-		if !ok {
+		if !ok || t.Name["en"] == "" {
 			continue
 		}
 		out = append(out, store.StaticType{ID: t.ID, Name: t.Name["en"], GroupID: t.GroupID, CategoryID: cat})
+	}
+	if dropped := len(types) - len(out); len(out) == 0 || dropped*10 > len(types) {
+		return fmt.Errorf("static data archive: %d of %d types have no group or name", dropped, len(types))
 	}
 	return st.ReplaceStatic(ctx, meta.build(), systems, nbs, out)
 }
