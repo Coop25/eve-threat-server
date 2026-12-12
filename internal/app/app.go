@@ -12,12 +12,20 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/config"
+	"github.com/Coop25/eve-threat-server/internal/esi"
+	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/web"
 	"github.com/Coop25/eve-threat-server/static"
 )
 
-const shutdownTimeout = 30 * time.Second
+const (
+	shutdownTimeout = 30 * time.Second
+	// rescoreDebounce is the live re-score window per card.
+	rescoreDebounce = 2 * time.Second
+)
 
 // Run connects to the database, migrates it and serves HTTP until ctx is
 // cancelled, then shuts down gracefully.
@@ -31,11 +39,26 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 
+	snap, err := staticdata.NewSnapshot(ctx, st)
+	if err != nil {
+		return err
+	}
+	ua := "eve-threat-server/" + version + " (+https://github.com/Coop25/eve-threat-server)"
+	cards := scan.NewService(esi.NewResolver(esi.NewClient("", ua, nil), st, nil), st, snap, nil)
+	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
+	defer hub.Close()
+
+	deps := webDeps(cfg, st)
+	deps.Hub = hub
+	deps.Systems = func() web.SystemIndex { return snap }
+	deps.OnUserRemoved = hub.CloseUser
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewServer(webDeps(cfg, st)),
+		Handler:           web.NewServer(deps),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	// Open streams never go idle; closing them lets Shutdown finish.
+	srv.RegisterOnShutdown(hub.Close)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Printf("eve-threat-server %s listening on %s", version, cfg.Addr)
@@ -63,9 +86,12 @@ func webDeps(cfg config.Config, st *store.Store) web.Deps {
 		redirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/callback"
 	}
 	return web.Deps{
-		DB:     st,
-		Users:  st,
-		Static: static.FS,
+		DB:            st,
+		Users:         st,
+		Static:        static.FS,
+		Sessions:      st,
+		PublicBaseURL: cfg.PublicBaseURL,
+		CardTTL:       cfg.CardTTL,
 		Auth: web.AuthConfig{
 			ClientID:          cfg.DiscordClientID,
 			ClientSecret:      cfg.DiscordClientSecret,

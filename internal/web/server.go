@@ -6,6 +6,10 @@ import (
 	"io/fs"
 	"net/http"
 	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 // Pinger reports database health.
@@ -24,7 +28,43 @@ type Deps struct {
 	// OnUserRemoved runs after RemoveUser commits, for non-database cleanup
 	// such as closing the user's live streams.
 	OnUserRemoved func(userID string)
+
+	// Sessions and Hub enable the scan, session and stream routes (with Users).
+	Sessions SessionStore
+	Hub      *live.Hub
+	// Systems returns the current static data snapshot.
+	Systems func() SystemIndex
+	// PublicBaseURL prefixes share links, e.g. https://threat.example.
+	PublicBaseURL string
+	// CardTTL is how long a channel card lives after its scan (default 15m).
+	CardTTL time.Duration
+	// Now defaults to time.Now.
+	Now func() time.Time
 }
+
+// SessionStore is the slice of the store the session, scan and stream
+// routes need.
+type SessionStore interface {
+	CurrentSession(ctx context.Context, userID string) (store.Session, error)
+	ShareFromPersonal(ctx context.Context, userID string, since time.Time) (store.Session, error)
+	JoinByToken(ctx context.Context, userID, token string) (store.Session, error)
+	Leave(ctx context.Context, userID string) error
+	EndChannel(ctx context.Context, sessionID string) ([]string, error)
+	ChannelMembers(ctx context.Context, sessionID string) ([]string, error)
+	ChannelsOwnedBy(ctx context.Context, userID string) ([]store.Session, error)
+	AddScan(ctx context.Context, sc store.Scan) (store.Scan, error)
+	LatestScansBySystem(ctx context.Context, sessionID string, since time.Time) ([]store.Scan, error)
+	GetSettings(ctx context.Context, userID string) (store.UserSettings, error)
+}
+
+// SystemIndex looks systems up; *staticdata.Snapshot satisfies it.
+type SystemIndex interface {
+	SystemByName(name string) (int32, bool)
+	SystemName(id int32) string
+	SearchSystems(q string, limit int) []staticdata.SystemMatch
+}
+
+const defaultCardTTL = 15 * time.Minute
 
 // Server is the HTTP handler.
 type Server struct {
@@ -37,12 +77,21 @@ type Server struct {
 
 // NewServer builds the router.
 func NewServer(deps Deps) *Server {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.CardTTL <= 0 {
+		deps.CardTTL = defaultCardTTL
+	}
 	s := &Server{deps: deps, mux: http.NewServeMux()}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)
 		s.limiter = newRateLimiter()
 		s.routeAuth()
+		if deps.Sessions != nil && deps.Hub != nil && deps.Systems != nil {
+			s.routeLive()
+		}
 	}
 	// Refuses cross-site state-changing requests (Origin / Sec-Fetch-Site).
 	s.handler = http.NewCrossOriginProtection().Handler(s.mux)
@@ -63,6 +112,19 @@ func (s *Server) routeAuth() {
 	s.mux.Handle("POST /api/admin/users", admin(s.handleAddUser))
 	s.mux.Handle("PATCH /api/admin/users/{id}", admin(s.handleUpdateUser))
 	s.mux.Handle("DELETE /api/admin/users/{id}", admin(s.handleRemoveUser))
+}
+
+func (s *Server) routeLive() {
+	lookup := func(h http.HandlerFunc) http.Handler { return s.requireAPI(PermLookup, h) }
+	s.mux.Handle("GET /api/stream", lookup(s.handleStream))
+	s.mux.Handle("POST /api/scans", lookup(s.handlePostScan))
+	s.mux.Handle("GET /api/systems", lookup(s.handleSystems))
+	s.mux.Handle("GET /api/sessions/current", lookup(s.handleCurrentSession))
+	s.mux.Handle("POST /api/sessions/share", lookup(s.handleShare))
+	s.mux.Handle("POST /api/sessions/leave", lookup(s.handleLeave))
+	// Owner (with lookup) or a user manager; checked in the handler.
+	s.mux.Handle("POST /api/sessions/{id}/end", s.requireSession(http.HandlerFunc(s.handleEndChannel)))
+	s.mux.Handle("GET /s/{token}", s.requirePage(http.HandlerFunc(s.handleJoinLink)))
 }
 
 // ServeHTTP implements http.Handler.

@@ -14,7 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -34,6 +37,7 @@ type env struct {
 	removed []string
 	mu      sync.Mutex
 	deps    Deps
+	hub     *live.Hub
 }
 
 func (e *env) removedIDs() []string {
@@ -70,6 +74,9 @@ func newEnv(t *testing.T) *env {
 		}
 	}))
 	t.Cleanup(discord.Close)
+	snap := testSnapshot(t, e.st)
+	e.hub = live.NewHub(fakeCards{}, 2*time.Second, 15*time.Minute, live.Clock{})
+	t.Cleanup(e.hub.Close)
 	e.deps = Deps{
 		DB: e.st, Users: e.st,
 		Static: fstest.MapFS{"access-needed.html": {Data: []byte(pageHTML)}},
@@ -86,13 +93,37 @@ func newEnv(t *testing.T) *env {
 			e.mu.Lock()
 			e.removed = append(e.removed, id)
 			e.mu.Unlock()
+			e.hub.CloseUser(id)
 		},
+		Sessions:      e.st,
+		Hub:           e.hub,
+		Systems:       func() SystemIndex { return snap },
+		PublicBaseURL: "https://ets.example",
+		CardTTL:       15 * time.Minute,
 	}
 	srv := NewServer(e.deps)
 	e.srv = srv
 	e.app = httptest.NewServer(srv)
 	t.Cleanup(e.app.Close)
 	return e
+}
+
+// testSnapshot loads a few systems into the store and snapshots them.
+func testSnapshot(t *testing.T, st *store.Store) *staticdata.Snapshot {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.ReplaceStatic(ctx, "test", []store.StaticSystem{
+		{ID: sysTama, Name: "Tama", Security: 0.3},
+		{ID: sysJita, Name: "Jita", Security: 0.9},
+		{ID: 30000001, Name: "Tanoo", Security: 0.8},
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := staticdata.NewSnapshot(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
 }
 
 type client struct {

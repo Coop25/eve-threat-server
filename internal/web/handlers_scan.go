@@ -1,0 +1,137 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/store"
+)
+
+const (
+	// maxScanBody leaves room for JSON escaping of scan.MaxBytes of text.
+	maxScanBody = 512 << 10
+	// publishTimeout bounds scoring a new scan for the session's pages.
+	publishTimeout = 30 * time.Second
+	// maxSystemMatches caps /api/systems.
+	maxSystemMatches = 10
+)
+
+var errUnknownSystem = errors.New("unknown system")
+
+// resolveSystem reads a JSON system field: absent, null or "" is 0 (unknown
+// system); otherwise a name or a numeric ID (number or string) of a known
+// system.
+func (s *Server) resolveSystem(raw json.RawMessage) (int32, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return 0, nil
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err != nil {
+		var n json.Number
+		if json.Unmarshal(raw, &n) != nil {
+			return 0, errUnknownSystem
+		}
+		str = n.String()
+	}
+	str = strings.TrimSpace(str)
+	if str == "" {
+		return 0, nil
+	}
+	idx := s.deps.Systems()
+	if id, err := strconv.ParseInt(str, 10, 32); err == nil {
+		if id > 0 && idx.SystemName(int32(id)) != "" {
+			return int32(id), nil
+		}
+		return 0, errUnknownSystem
+	}
+	if id, ok := idx.SystemByName(str); ok {
+		return id, nil
+	}
+	return 0, errUnknownSystem
+}
+
+// submitScan parses text, stores the scan in the user's current session and
+// publishes it to the session's open pages.
+func (s *Server) submitScan(ctx context.Context, userID, text string, systemID int32, character, source string) (store.Session, error) {
+	names, err := scan.ParseNames(text)
+	if err != nil {
+		return store.Session{}, err
+	}
+	cur, err := s.deps.Sessions.CurrentSession(ctx, userID)
+	if err != nil {
+		return store.Session{}, err
+	}
+	sc, err := s.deps.Sessions.AddScan(ctx, store.Scan{
+		SessionID: cur.ID, SubmittedBy: userID, ScannerCharacter: character,
+		SystemID: systemID, PilotNames: names, Source: source,
+	})
+	if err != nil {
+		return store.Session{}, err
+	}
+	// Other pages must get the card even if this request goes away.
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTimeout)
+	defer cancel()
+	s.deps.Hub.PublishScan(pctx, sc)
+	return cur, nil
+}
+
+// writeScanError maps submitScan errors to responses.
+func writeScanError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, scan.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "scan too large: at most 1000 lines and 64 KiB")
+	case errors.Is(err, scan.ErrNoNames):
+		writeError(w, http.StatusUnprocessableEntity, "no character names found")
+	default:
+		log.Printf("submit scan: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to submit scan")
+	}
+}
+
+// handlePostScan is the paste box: {text, system} -> {session}.
+func (s *Server) handlePostScan(w http.ResponseWriter, r *http.Request) {
+	sess, _ := SessionFrom(r.Context())
+	var body struct {
+		Text   string          `json:"text"`
+		System json.RawMessage `json:"system"`
+	}
+	if !decodeJSONBodyLimit(w, r, &body, maxScanBody) {
+		return
+	}
+	systemID, err := s.resolveSystem(body.System)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	cur, err := s.submitScan(r.Context(), sess.UserID, body.Text, systemID, "", "paste")
+	if err != nil {
+		writeScanError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"session": cur.ID})
+}
+
+type systemJSON struct {
+	ID       int32   `json:"id"`
+	Name     string  `json:"name"`
+	Security float64 `json:"security"`
+}
+
+// handleSystems autocompletes system names: prefix matches, then contains.
+func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request) {
+	matches := s.deps.Systems().SearchSystems(r.URL.Query().Get("q"), maxSystemMatches)
+	out := make([]systemJSON, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, systemJSON{ID: m.ID, Name: m.Name, Security: m.Security})
+	}
+	writeJSON(w, http.StatusOK, out)
+}

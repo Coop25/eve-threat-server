@@ -68,15 +68,25 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 // decodeJSONBody requires a JSON content type (a cross-site form post cannot
 // send one) and rejects unknown fields and oversized bodies.
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeJSONBodyLimit(w, r, dst, 4096)
+}
+
+// decodeJSONBodyLimit is decodeJSONBody with a body size limit; a larger body
+// is 413.
+func decodeJSONBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return false
 	}
@@ -154,6 +164,16 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, errSuperAdmin)
 		return
 	}
+	// Collect who must be told before RemoveUser ends the user's channels.
+	var moved []string
+	if s.deps.Sessions != nil {
+		var err error
+		if moved, err = s.channelMembersOf(r.Context(), id); err != nil {
+			log.Printf("remove user: list channel members: %v", err)
+			writeError(w, http.StatusInternalServerError, "failed to remove user")
+			return
+		}
+	}
 	if err := s.auth.users.RemoveUser(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			writeError(w, http.StatusNotFound, "user not found")
@@ -164,6 +184,9 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Non-DB cleanup (closing live streams) only after the commit.
+	if s.deps.Hub != nil && len(moved) > 0 {
+		s.deps.Hub.SessionChanged(moved)
+	}
 	if s.deps.OnUserRemoved != nil {
 		s.deps.OnUserRemoved(id)
 	}
