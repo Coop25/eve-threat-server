@@ -28,7 +28,7 @@ type HealthSource interface {
 	NewestKillTime(ctx context.Context) (time.Time, bool, error)
 	BackfillProgress(ctx context.Context) (done, total int, err error)
 	BackfillStatusCounts(ctx context.Context) (map[string]int, error)
-	OpenGaps(ctx context.Context) ([]store.Gap, error)
+	CoverageHolesAt(ctx context.Context, since, now time.Time) ([]store.Hole, error)
 	LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error)
 }
 
@@ -115,6 +115,7 @@ type backfillHealth struct {
 }
 
 type gapJSON struct {
+	Kind string    `json:"kind"` // "gap", "day" or "live"
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 }
@@ -182,14 +183,16 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Backfill.Partial, out.Backfill.Unavailable, out.Backfill.Failed = counts["partial"], counts["unavailable"], counts["failed"]
 
-	gaps, err := src.OpenGaps(ctx)
+	// The same holes the scans check (open gaps, days with no data, a stalled
+	// live feed), over the longest scan window, so admin and verdicts agree.
+	holes, err := src.CoverageHolesAt(ctx, now.AddDate(0, 0, -365), now)
 	if err != nil {
-		fail("open gaps", err)
+		fail("coverage holes", err)
 		return
 	}
-	out.Gaps = make([]gapJSON, 0, len(gaps))
-	for _, g := range gaps {
-		out.Gaps = append(out.Gaps, gapJSON{From: g.Start, To: g.End})
+	out.Gaps = make([]gapJSON, 0, len(holes))
+	for _, h := range holes {
+		out.Gaps = append(out.Gaps, gapJSON{Kind: h.Kind, From: h.Start, To: h.End})
 	}
 
 	out.Labels, out.LabelsComputing = s.labels.get(src, now)

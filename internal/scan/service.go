@@ -164,7 +164,7 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 		return Card{}, err
 	}
 
-	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, EntityRecent: recent}
+	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now), EntityRecent: recent}
 	card.Result = threat.Evaluate(pilots, tctx, set)
 
 	// Names and links.

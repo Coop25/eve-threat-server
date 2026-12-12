@@ -407,6 +407,9 @@ ORDER BY x`, from, today)
 		if firstCP != nil && !d.Before(*firstCP) && !overlapsGap(gaps, d, end) {
 			continue // covered by the live feed
 		}
+		if firstCP != nil && firstCP.After(d) && firstCP.Before(end) && !overlapsGap(gaps, d, end) {
+			end = firstCP.UTC() // the live feed covers the rest of the day
+		}
 		out = append(out, Hole{Kind: "day", Start: d, End: end, Status: status})
 	}
 	return out, rows.Err()
