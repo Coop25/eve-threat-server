@@ -81,3 +81,29 @@ test("expiresIn", () => {
   assert.strictEqual(app.expiresIn("2026-12-11T10:00:45Z", now), "45s");
   assert.strictEqual(app.expiresIn("2026-12-11T09:59:59Z", now), "expired");
 });
+
+test("trackRaised compares a new scan against earlier scans' levels", () => {
+  const mem = new Map();
+  app.trackRaised(mem, card(1, "caution", "2026-12-11T10:00:00Z", [r(7, "caution")]));
+  const t2 = "2026-12-11T10:30:00Z";
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t2, [r(7, "high")]))), { 7: "caution" });
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t2, [r(7, "high")]))), { 7: "caution" });
+});
+
+test("trackRaised remembers levels of capsuleers missing from a card", () => {
+  const mem = new Map();
+  const t = "2026-12-11T10:00:00Z";
+  app.trackRaised(mem, card(1, "caution", t, [r(7, "low"), r(8, "low")]));
+  app.trackRaised(mem, card(1, "caution", t, [r(8, "low")]));
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "low")]))), { 7: "low" });
+});
+
+test("trackRaised returns a copy", () => {
+  const mem = new Map();
+  const t = "2026-12-11T10:00:00Z";
+  app.trackRaised(mem, card(1, "caution", t, [r(7, "low")]));
+  const got = app.trackRaised(mem, card(1, "danger", t, [r(7, "high")]));
+  app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "low")]));
+  app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "high")]));
+  assert.deepStrictEqual(obj(got), { 7: "low" });
+});

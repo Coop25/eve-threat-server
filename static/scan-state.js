@@ -40,10 +40,18 @@ function pickSelected(cards, currentId) {
 }
 
 /**
- * Compare a card's rows with what was last seen for its system and return
- * character_id -> previous level for capsuleers whose level rose. Raised
- * entries persist while the scan (created_at) is unchanged. Updates memory in
- * place; rows first seen are never raised.
+ * Work out which capsuleers rose in level, from what was last seen of the
+ * card's system. Returns character_id -> the level they rose from.
+ *
+ * - A capsuleer is raised when their level ranks higher than the last level
+ *   remembered for them in this system, including from an earlier scan.
+ * - Capsuleers never seen before in this system are never raised.
+ * - Raised entries persist (keeping their original "from" level) while
+ *   scan.created_at equals the remembered scanAt. A card with a different
+ *   scan.created_at drops them, then compares against the remembered levels.
+ * - Remembered levels keep each capsuleer's last-seen level even when a card
+ *   omits their row.
+ * Updates memory in place; the returned map is a copy.
  * @param {Map<number, {scanAt: string, levels: Map<number, string>, raised: Map<number, string>}>} memory
  * @param {any} card
  * @returns {Map<number, string>}
@@ -51,20 +59,19 @@ function pickSelected(cards, currentId) {
 function trackRaised(memory, card) {
   const scanAt = (card.scan && card.scan.created_at) || "";
   const prev = memory.get(card.system_id);
-  const sameScan = prev !== undefined && prev.scanAt === scanAt;
   /** @type {Map<number, string>} */
-  const raised = sameScan && prev ? prev.raised : new Map();
+  const raised = prev && prev.scanAt === scanAt ? new Map(prev.raised) : new Map();
   /** @type {Map<number, string>} */
-  const levels = new Map();
+  const levels = new Map(prev ? prev.levels : []);
   for (const r of card.rows || []) {
+    const before = levels.get(r.character_id);
+    if (before !== undefined && !raised.has(r.character_id) && (LEVEL_RANK[r.level] ?? 1) > (LEVEL_RANK[before] ?? 1)) {
+      raised.set(r.character_id, before);
+    }
     levels.set(r.character_id, r.level);
-    if (!sameScan || !prev) continue;
-    const before = prev.levels.get(r.character_id);
-    if (before === undefined || raised.has(r.character_id)) continue;
-    if ((LEVEL_RANK[r.level] ?? 1) > (LEVEL_RANK[before] ?? 1)) raised.set(r.character_id, before);
   }
   memory.set(card.system_id, { scanAt, levels, raised });
-  return raised;
+  return new Map(raised);
 }
 
 /**
