@@ -136,7 +136,7 @@ func TestCurrentSessionNamesChannelOwner(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
 	admin.login(adminID)
-	if out := admin.mustStatus(200, "GET", "/api/sessions/current", ""); strings.Contains(out, "owner_name") {
+	if out := admin.mustStatus(200, "GET", "/api/sessions/current", ""); strings.Contains(out, "owner_name") || strings.Contains(out, "share_url") {
 		t.Fatalf("personal session has owner_name: %s", out)
 	}
 	_, token := admin.share()
@@ -150,11 +150,24 @@ func TestCurrentSessionNamesChannelOwner(t *testing.T) {
 		OwnerName   string `json:"owner_name"`
 		MemberCount int    `json:"member_count"`
 		Members     []any  `json:"members"`
+		ShareURL    string `json:"share_url"`
 	}
 	if err := json.Unmarshal([]byte(guest.mustStatus(200, "GET", "/api/sessions/current", "")), &v); err != nil {
 		t.Fatal(err)
 	}
 	if !v.Shared || v.IsOwner || v.OwnerName == "" || v.MemberCount != 2 || len(v.Members) != 0 {
 		t.Fatalf("guest view = %+v", v)
+	}
+	if !strings.HasSuffix(v.ShareURL, "/s/"+token) {
+		t.Fatalf("guest share_url = %q, want suffix /s/%s", v.ShareURL, token)
+	}
+	var ov struct {
+		ShareURL string `json:"share_url"`
+	}
+	if err := json.Unmarshal([]byte(admin.mustStatus(200, "GET", "/api/sessions/current", "")), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(ov.ShareURL, "/s/"+token) {
+		t.Fatalf("owner share_url = %q, want suffix /s/%s", ov.ShareURL, token)
 	}
 }
