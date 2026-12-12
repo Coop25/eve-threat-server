@@ -693,11 +693,11 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
   overflow-x: auto; white-space: nowrap; user-select: all;
 }
 .secret .copy-row .btn { height: 36px; }
-.tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 16px 0 8px; }
-.tbl-bar h3 { margin: 0; font: 700 13px/1 var(--ui); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.tbl-bar h3 span { color: var(--faint); letter-spacing: .04em; text-transform: none; font-weight: 500; margin-left: 6px; }
-.tbl-bar small { color: var(--faint); font-size: 12px; }
-.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--panel); }
+.pf-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 16px 0 8px; }
+.pf-tbl-bar h3 { margin: 0; font: 700 13px/1 var(--ui); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.pf-tbl-bar h3 span { color: var(--faint); letter-spacing: .04em; text-transform: none; font-weight: 500; margin-left: 6px; }
+.pf-tbl-bar small { color: var(--faint); font-size: 12px; }
+.pf-tbl-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--panel); }
 .pf-table { width: 100%; border-collapse: collapse; min-width: 480px; }
 .pf-table th { background: var(--panel-2); text-align: left; padding: 7px 12px; font: 600 11px/1 var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--line-2); white-space: nowrap; }
 .pf-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: 14px; }

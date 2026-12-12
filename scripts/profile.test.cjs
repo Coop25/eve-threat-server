@@ -71,6 +71,10 @@ test("bindRevokeButtons wires each Revoke button to a two-click confirm", async 
   buttons[0].listeners[0]();
   assert.strictEqual(buttons[0].textContent, "Click again to revoke");
   assert.strictEqual(calls.length, 0, "the first click only asks");
+  buttons[0].listeners[0]();
+  await new Promise((r) => setImmediate(r));
+  const del = calls.find((c) => c.url === "/api/tokens/t1" && c.init && c.init.method === "DELETE");
+  assert.ok(del, "the second click revokes t1");
 });
 
 test("readSettingsForm no longer falls back to select fields", () => {

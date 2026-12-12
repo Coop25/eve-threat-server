@@ -150,7 +150,7 @@ async function startProfile() {
   });
   byId("dismiss-token").addEventListener("click", () => {
     hidePlainToken();
-    void loadTokens();
+    loadTokens().catch((e) => notify("Could not refresh the tokens: " + /** @type {Error} */ (e).message, true));
     byId("token-name").focus();
   });
   byId("copy-token").addEventListener("click", async () => {
