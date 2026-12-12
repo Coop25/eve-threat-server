@@ -21,7 +21,12 @@ const (
 	StructureCategory = 65
 	// DeployableCategory is the Deployable category.
 	DeployableCategory = 22
+	// CapsuleGroup is Capsule: a pod, every variant included.
+	CapsuleGroup = 29
 )
+
+// IsCapsule reports whether the victim group is a pod.
+func IsCapsule(groupID int32) bool { return groupID == CapsuleGroup }
 
 func setOf(ids ...int32) map[int32]bool {
 	m := make(map[int32]bool, len(ids))

@@ -93,11 +93,45 @@ type killInfo struct {
 	gankHull bool // attacker flew a gank hull in highsec
 	recent   bool
 	nearby   bool
+	// soloPod is a pod kill outside highsec, solo or small gang, that is not
+	// the follow-up of this pilot's own kill on the victim's ship: it
+	// finishes a player on its own.
+	soloPod bool
 }
 
 // hunting reports whether the kill counts toward Hunter.
 func (k killInfo) hunting() bool {
-	return (k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet)
+	return (k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet) || k.soloPod
+}
+
+// podFollowUp is how soon after a ship kill the same pilot's kill on that
+// victim's pod counts as part of the same kill.
+const podFollowUp = 5 * time.Minute
+
+// markSoloPods sets soloPod on pod kills that count as hunting kills of their
+// own: outside highsec, at most a small gang, and not within podFollowUp
+// after this pilot killed the same victim's ship.
+func markSoloPods(out []killInfo) {
+	ships := map[int64][]time.Time{} // victim character -> this pilot's kills on their ships
+	for _, k := range out {
+		if k.VictimCharacterID != 0 && !IsCapsule(k.VictimShipGroup) {
+			ships[k.VictimCharacterID] = append(ships[k.VictimCharacterID], k.Time)
+		}
+	}
+	for i := range out {
+		k := &out[i]
+		if !IsCapsule(k.VictimShipGroup) || k.Space == Highsec || k.gang > gangSmall {
+			continue
+		}
+		followUp := false
+		for _, t := range ships[k.VictimCharacterID] {
+			if !t.After(k.Time) && k.Time.Sub(t) <= podFollowUp {
+				followUp = true
+				break
+			}
+		}
+		k.soloPod = !followUp
+	}
 }
 
 func hasLabel(labels []string, l string) bool {
@@ -176,6 +210,7 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 			nearby:   s.NearbyJumps > 0 && k.JumpsAway >= 0 && k.JumpsAway <= s.NearbyJumps,
 		})
 	}
+	markSoloPods(out)
 	return out
 }
 
@@ -232,6 +267,9 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 		}
 		if k.hunting() {
 			hunts++
+		}
+		if k.soloPod {
+			ps.PodKills++
 		}
 		if k.ganked {
 			ps.Ganks++

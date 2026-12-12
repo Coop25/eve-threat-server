@@ -63,6 +63,9 @@ type KillFact struct {
 	AttackerShipGroup int32
 	VictimShipGroup   int32
 	VictimCategory    int32
+	// VictimCharacterID ties a pod kill to the ship kill before it; 0 when
+	// the victim was not a player.
+	VictimCharacterID int64
 }
 
 // PilotInput is one pilot in local with their kills.
@@ -118,6 +121,9 @@ type PilotScore struct {
 	Kills        int    `json:"kills"`
 	Ganks        int    `json:"ganks"`
 	HuntingKills int    `json:"hunting_kills"`
+	// PodKills is how many of the HuntingKills are pod kills that stand on
+	// their own (not the pod of a ship this pilot had just killed).
+	PodKills int `json:"pod_kills"`
 	// GankHullKills counts highsec kills in an attack battlecruiser
 	// (Catalyst, Talos, Tornado, ...); two make a Ganker on their own.
 	GankHullKills int        `json:"gank_hull_kills"`

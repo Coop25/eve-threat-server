@@ -225,6 +225,7 @@ func killFacts(snap *staticdata.Snapshot, near map[int32]int, aks []store.Attack
 			Time: k.Time, JumpsAway: jumps, Space: sp, Labels: k.Labels,
 			AttackerCount: k.AttackerCount, AttackerShipType: ak.ShipTypeID,
 			AttackerShipGroup: g, VictimShipGroup: vg, VictimCategory: vc,
+			VictimCharacterID: k.Victim.CharacterID,
 		})
 	}
 	return facts

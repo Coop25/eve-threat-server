@@ -224,6 +224,14 @@ test("tagTip hunter uses hunting_kills and the user's threshold", () => {
   assert.ok(g.includes("2 highsec ganks") && g.includes("30d") && !g.includes("<i>"), g);
 });
 
+test("tagTip hunter names the pod kills among the hunting kills", () => {
+  const tip = app.tagTip("hunter", row({ hunting_kills: 6, pod_kills: 2 }), { window: "90d", high_threat_kills: 3 });
+  assert.ok(tip.includes("6 hunting kills (incl. 2 pods)"), tip);
+  assert.ok(tip.includes("a pod killed outside highsec"), tip);
+  const none = app.tagTip("hunter", row({ hunting_kills: 4, pod_kills: 0 }), { window: "90d", high_threat_kills: 3 });
+  assert.ok(none.includes("4 hunting kills") && !none.includes("incl."), none);
+});
+
 test("tagTip ganker names the attack battlecruiser kills when they flagged the capsuleer", () => {
   const settings = { window: "30d", high_threat_ganks: 1 };
   const hull = app.tagTip("ganker", row({ ganks: 0, gank_hull_kills: 2 }), settings);

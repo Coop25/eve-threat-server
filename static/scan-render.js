@@ -220,9 +220,11 @@ function tagTip(kind, row, settings) {
     : "");
   if (kind === "hunter") {
     const n = Number(row.hunting_kills) || 0;
+    const pods = Number(row.pod_kills) || 0;
+    const incl = pods > 0 ? " (incl. " + plural(pods, "pod") + ")" : "";
     return '<div class="ft-h"><span class="tag tag-hunter">hunter</span></div>' +
-      "<p>" + name + " has " + plural(n, "hunting kill") + clause(s.high_threat_kills) + ".</p>" +
-      '<p class="ft-dim">Hunting kill: a PvE ship killed by a solo or small gang, or a non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor. Hunters show HIGH in lowsec, nullsec and wormholes.</p>';
+      "<p>" + name + " has " + plural(n, "hunting kill") + incl + clause(s.high_threat_kills) + ".</p>" +
+      '<p class="ft-dim">Hunting kill: a PvE ship killed by a solo or small gang, a non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor, or a pod killed outside highsec on its own (not right after its ship). Hunters show HIGH in lowsec, nullsec and wormholes.</p>';
   }
   const g = Number(row.ganks) || 0;
   const hulls = Number(row.gank_hull_kills) || 0;

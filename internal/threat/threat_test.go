@@ -436,6 +436,8 @@ func TestReasonWording(t *testing.T) {
 			"small-gang kill on 1 Freighter in the last 5 days"},
 		{"mixed gang", []KillFact{kill(time.Hour, 28, 1), kill(time.Hour, 28, 4, "#:5+")},
 			"solo and small-gang kills on 2 Haulers in the last 24 hours, closest 1 jump away"},
+		{"pods", []KillFact{kill(3*time.Hour, CapsuleGroup, -1), kill(20*time.Hour, CapsuleGroup, -1)},
+			"solo kills on 2 pods in the last 24 hours"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -580,5 +582,70 @@ func TestRankOrder(t *testing.T) {
 		if Rank(order[i]) <= Rank(order[i-1]) {
 			t.Fatalf("Rank(%s)=%d not above Rank(%s)=%d", order[i], Rank(order[i]), order[i-1], Rank(order[i-1]))
 		}
+	}
+}
+
+// pod builds a solo kill on a capsule (group 29) of victim, age ago, in space.
+func pod(age time.Duration, victim int64, space Space) KillFact {
+	k := kill(age, CapsuleGroup, 1)
+	k.Space = space
+	k.VictimCharacterID = victim
+	return k
+}
+
+// shipOf builds a solo kill on victim's ship of group, age ago, in space.
+func shipOf(age time.Duration, group int32, victim int64, space Space) KillFact {
+	k := kill(age, group, 1)
+	k.Space = space
+	k.VictimCharacterID = victim
+	return k
+}
+
+func TestPodKillsCountAsHunting(t *testing.T) {
+	// Three pods with no ship kill before them: a smartbomb camp or pods that
+	// warped off. Each finishes a player, so each is a hunting kill.
+	p := pilot(1, "Podder", pod(2*time.Hour, 11, Lowsec), pod(20*time.Hour, 12, Lowsec), pod(30*time.Hour, 13, Lowsec))
+	r := Evaluate([]PilotInput{p}, ctxIn(Lowsec), DefaultSettings())
+	got := r.Pilots[0]
+	if got.HuntingKills != 3 || got.PodKills != 3 || !got.Hunter || got.Level != LevelHigh {
+		t.Fatalf("pods: hunting %d pods %d hunter %v level %s, want 3/3/true/high", got.HuntingKills, got.PodKills, got.Hunter, got.Level)
+	}
+}
+
+func TestPodAfterOwnShipKillIsOneKill(t *testing.T) {
+	// Barge then its pilot's pod two minutes later: one hunting kill, not two.
+	barge := shipOf(10*time.Hour+2*time.Minute, 463, 21, Nullsec)
+	p := pilot(1, "Hunter", barge, pod(10*time.Hour, 21, Nullsec))
+	got := Evaluate([]PilotInput{p}, ctxIn(Nullsec), DefaultSettings()).Pilots[0]
+	if got.HuntingKills != 1 || got.PodKills != 0 {
+		t.Fatalf("barge+pod: hunting %d pods %d, want 1/0", got.HuntingKills, got.PodKills)
+	}
+	// A PvP frigate (group 25) then its pod: the frigate is not a hunting kill
+	// and the pod finishes the same kill, so neither counts.
+	frig := shipOf(5*time.Hour+time.Minute, 25, 22, Nullsec)
+	p = pilot(1, "Brawler", frig, pod(5*time.Hour, 22, Nullsec))
+	got = Evaluate([]PilotInput{p}, ctxIn(Nullsec), DefaultSettings()).Pilots[0]
+	if got.HuntingKills != 0 || got.PodKills != 0 {
+		t.Fatalf("frigate+pod: hunting %d pods %d, want 0/0", got.HuntingKills, got.PodKills)
+	}
+	// The same victim's ship over 5 minutes earlier: the pod stands alone.
+	frig = shipOf(5*time.Hour+6*time.Minute, 25, 22, Nullsec)
+	p = pilot(1, "Brawler", frig, pod(5*time.Hour, 22, Nullsec))
+	if got = Evaluate([]PilotInput{p}, ctxIn(Nullsec), DefaultSettings()).Pilots[0]; got.PodKills != 1 {
+		t.Fatalf("pod 6 minutes after the ship: pods %d, want 1", got.PodKills)
+	}
+}
+
+func TestPodKillsInHighsecOrFleetsDoNotCount(t *testing.T) {
+	// Highsec: podding is a gank (already counted) or shooting a criminal.
+	p := pilot(1, "AntiGanker", pod(time.Hour, 31, Highsec), pod(2*time.Hour, 32, Highsec), pod(3*time.Hour, 33, Highsec))
+	if got := Evaluate([]PilotInput{p}, ctxIn(Highsec), DefaultSettings()).Pilots[0]; got.PodKills != 0 || got.HuntingKills != 0 {
+		t.Fatalf("highsec pods: hunting %d pods %d, want 0/0", got.HuntingKills, got.PodKills)
+	}
+	// Fleet pods (50+) barely count, like every fleet kill.
+	f := pod(time.Hour, 41, Nullsec)
+	f.Labels, f.AttackerCount = []string{"#:100+"}, 120
+	if got := Evaluate([]PilotInput{pilot(1, "Blob", f)}, ctxIn(Nullsec), DefaultSettings()).Pilots[0]; got.PodKills != 0 {
+		t.Fatalf("fleet pod: pods %d, want 0", got.PodKills)
 	}
 }
