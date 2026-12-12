@@ -75,16 +75,16 @@ func TestCoverageHolesIncludesPendingAndGaps(t *testing.T) {
 	if err := s.EnsureBackfillRange(ctx, d(5), d(9)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkBackfillDay(ctx, d(9), "done", 4); err != nil {
+	if err := s.MarkBackfillDay(ctx, d(9), "done", 4, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkBackfillDay(ctx, d(8), "unavailable", 0); err != nil {
+	if err := s.MarkBackfillDay(ctx, d(8), "unavailable", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordGap(ctx, d(6).Add(23*time.Hour), d(7).Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	holes, err := s.CoverageHoles(ctx, d(7))
+	holes, err := s.CoverageHolesAt(ctx, d(7), d(9).Add(12*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +130,38 @@ func TestMarkDoneResolvesGapsWhoseDaysAreAllDone(t *testing.T) {
 		day  int
 		open int
 	}{{6, 2}, {9, 1}, {7, 0}} {
-		if err := s.MarkBackfillDay(ctx, d(step.day), "done", 1); err != nil {
+		if err := s.MarkBackfillDay(ctx, d(step.day), "done", 1, 0); err != nil {
 			t.Fatal(err)
 		}
 		if got := open(); got != step.open {
 			t.Fatalf("after day %d: %d open gaps, want %d", step.day, got, step.open)
 		}
+	}
+}
+
+func TestCoverageHolesReportsDaysWithoutRows(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	holes, err := s.CoverageHolesAt(ctx, now.AddDate(0, 0, -3), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 03-07, 03-08, 03-09 are unseen; today (03-10) is live's job.
+	if len(holes) != 3 || holes[0].Kind != "day" || holes[0].Status != "missing" ||
+		!holes[0].Start.Equal(time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC)) ||
+		!holes[2].End.Equal(time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("holes %+v", holes)
+	}
+	if err := s.MarkBackfillDay(ctx, time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC), "done", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	holes, _ = s.CoverageHolesAt(ctx, now.AddDate(0, 0, -3), now)
+	if len(holes) != 2 {
+		t.Fatalf("holes after done %+v", holes)
+	}
+	// The public form uses the current time.
+	if h, err := s.CoverageHoles(ctx, time.Now().AddDate(0, 0, -3)); err != nil || len(h) != 3 {
+		t.Fatalf("CoverageHoles %v %v", h, err)
 	}
 }

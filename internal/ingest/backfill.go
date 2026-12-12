@@ -27,7 +27,7 @@ type DaySource interface {
 type BackfillStore interface {
 	EnsureBackfillRange(ctx context.Context, from, to time.Time) error
 	NextBackfillDay(ctx context.Context) (time.Time, bool, error)
-	MarkBackfillDay(ctx context.Context, day time.Time, status string, count int) error
+	MarkBackfillDay(ctx context.Context, day time.Time, status string, count, skipped int) error
 	UpsertKillmails(ctx context.Context, kms []killmail.Killmail) ([]int64, error)
 	SetIngestError(ctx context.Context, msg string, banned bool) error
 }
@@ -137,20 +137,20 @@ func (b *Backfill) sourceErr(ctx context.Context, what string, err error) error 
 // a day that merely failed is marked failed and the pass moves on.
 func (b *Backfill) doDay(ctx context.Context, day time.Time, totals map[string]int) error {
 	if _, ok := totals[day.Format("20060102")]; !ok {
-		return b.st.MarkBackfillDay(ctx, day, "unavailable", 0)
+		return b.st.MarkBackfillDay(ctx, day, "unavailable", 0, 0)
 	}
-	kms, err := b.fetchDay(ctx, day)
+	kms, skipped, err := b.fetchDay(ctx, day)
 	switch {
 	case err == nil:
 	case errors.Is(err, zkill.ErrNotFound):
-		return b.st.MarkBackfillDay(ctx, day, "unavailable", 0)
+		return b.st.MarkBackfillDay(ctx, day, "unavailable", 0, 0)
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, zkill.ErrBanned):
 		return b.sourceErr(ctx, "raw day", err)
 	default:
 		slog.Warn("backfill: day failed", "day", day.Format("2006-01-02"), "err", err)
-		return b.st.MarkBackfillDay(ctx, day, "failed", 0)
+		return b.st.MarkBackfillDay(ctx, day, "failed", 0, 0)
 	}
 	for i := 0; i < len(kms); i += upsertBatch {
 		if err := ctx.Err(); err != nil {
@@ -158,24 +158,29 @@ func (b *Backfill) doDay(ctx context.Context, day time.Time, totals map[string]i
 		}
 		if _, err := b.st.UpsertKillmails(ctx, kms[i:min(i+upsertBatch, len(kms))]); err != nil {
 			slog.Warn("backfill: store failed", "day", day.Format("2006-01-02"), "err", err)
-			return b.st.MarkBackfillDay(ctx, day, "failed", 0)
+			return b.st.MarkBackfillDay(ctx, day, "failed", 0, 0)
 		}
 	}
-	return b.st.MarkBackfillDay(ctx, day, "done", len(kms))
+	if skipped > 0 {
+		slog.Warn("backfill: day is partial", "day", day.Format("2006-01-02"), "stored", len(kms), "skipped", skipped)
+		return b.st.MarkBackfillDay(ctx, day, "partial", len(kms), skipped)
+	}
+	return b.st.MarkBackfillDay(ctx, day, "done", len(kms), 0)
 }
 
 // fetchDay streams a day into normalized killmails (one day in memory), then
 // adds "ganked" using the CONCORD kills seen in the same day. A killmail that
-// does not parse is skipped and logged so one bad record cannot wedge a day.
-func (b *Backfill) fetchDay(ctx context.Context, day time.Time) ([]killmail.Killmail, error) {
-	var kms []killmail.Killmail
+// does not parse is skipped, logged and counted; the day is then recorded as
+// partial rather than done.
+func (b *Backfill) fetchDay(ctx context.Context, day time.Time) (kms []killmail.Killmail, skipped int, err error) {
 	concord := map[int64][]time.Time{}
-	err := b.waitRetryAfter(ctx, func() error {
-		kms, concord = nil, map[int64][]time.Time{} // a retry restarts the file
+	err = b.waitRetryAfter(ctx, func() error {
+		kms, skipped, concord = nil, 0, map[int64][]time.Time{} // a retry restarts the file
 		return b.c.RawDay(ctx, day, func(id int64, esi json.RawMessage) error {
 			km, err := killmail.FromArchive(esi, b.s)
 			if err != nil {
 				slog.Warn("backfill: skipping killmail", "id", id, "err", err)
+				skipped++
 				return nil
 			}
 			kms = append(kms, km)
@@ -186,8 +191,8 @@ func (b *Backfill) fetchDay(ctx context.Context, day time.Time) ([]killmail.Kill
 		})
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	killmail.MarkArchiveGanks(kms, concord)
-	return kms, nil
+	return kms, skipped, nil
 }

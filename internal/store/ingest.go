@@ -234,14 +234,14 @@ func (s *Store) EnsureBackfillRange(ctx context.Context, from, to time.Time) err
 }
 
 // NextBackfillDay returns the next day to fetch: pending days newest first,
-// then unavailable days last tried over 6h ago and failed days whose backoff
+// then unavailable and partial days last tried over 6h ago and failed days whose backoff
 // (1m doubling per attempt, capped at 30m) has passed. ok is false when no
 // day is due.
 func (s *Store) NextBackfillDay(ctx context.Context) (day time.Time, ok bool, err error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT day FROM backfill_days
 WHERE status = 'pending'
-   OR (status = 'unavailable' AND (last_attempt_at IS NULL OR last_attempt_at < now() - $1::interval))
+   OR (status IN ('unavailable', 'partial') AND (last_attempt_at IS NULL OR last_attempt_at < now() - $1::interval))
    OR (status = 'failed' AND (last_attempt_at IS NULL
         OR last_attempt_at < now() - LEAST($2::interval, interval '1 minute' * power(2, LEAST(attempts, 10) - 1))))
 ORDER BY (status = 'pending') DESC, day DESC
@@ -259,10 +259,11 @@ LIMIT 1`, unavailableRetry, failedRetryCap)
 	return day.UTC(), true, nil
 }
 
-// MarkBackfillDay records the outcome of an attempt on day. A failed attempt
+// MarkBackfillDay records the outcome of an attempt on day (skipped counts killmails
+// that could not be stored, for a partial day). A failed attempt
 // counts toward the backoff; done resets the counter and stores count. Marking
 // a day done also resolves every open gap whose UTC days are all done.
-func (s *Store) MarkBackfillDay(ctx context.Context, day time.Time, status string, count int) error {
+func (s *Store) MarkBackfillDay(ctx context.Context, day time.Time, status string, count, skipped int) error {
 	u := day.UTC()
 	d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	tx, err := s.pool.Begin(ctx)
@@ -271,13 +272,13 @@ func (s *Store) MarkBackfillDay(ctx context.Context, day time.Time, status strin
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `
-INSERT INTO backfill_days (day, status, attempts, killmail_count, last_attempt_at)
-VALUES ($1, $2, CASE WHEN $2 = 'failed' THEN 1 ELSE 0 END, $3, now())
-ON CONFLICT (day) DO UPDATE SET status = EXCLUDED.status, killmail_count = EXCLUDED.killmail_count,
+INSERT INTO backfill_days (day, status, attempts, killmail_count, skipped_count, last_attempt_at)
+VALUES ($1, $2, CASE WHEN $2 = 'failed' THEN 1 ELSE 0 END, $3, $4, now())
+ON CONFLICT (day) DO UPDATE SET status = EXCLUDED.status, killmail_count = EXCLUDED.killmail_count, skipped_count = EXCLUDED.skipped_count,
     last_attempt_at = now(),
     attempts = CASE WHEN EXCLUDED.status = 'failed' THEN backfill_days.attempts + 1
                     WHEN EXCLUDED.status = 'done' THEN 0 ELSE backfill_days.attempts END`,
-		d, status, count); err != nil {
+		d, status, count, skipped); err != nil {
 		return fmt.Errorf("mark backfill day %s: %w", d.Format("2006-01-02"), err)
 	}
 	if status == "done" {
@@ -306,9 +307,17 @@ func (s *Store) BackfillProgress(ctx context.Context) (done, total int, err erro
 	return done, total, nil
 }
 
-// CoverageHoles returns every open gap plus every backfill day on or after
-// since that is not done, oldest first.
+// CoverageHoles returns every open gap plus every UTC day from since through
+// yesterday that is not done, oldest gaps first. See CoverageHolesAt.
 func (s *Store) CoverageHoles(ctx context.Context, since time.Time) ([]Hole, error) {
+	return s.CoverageHolesAt(ctx, since, time.Now())
+}
+
+// CoverageHolesAt is CoverageHoles with an explicit current time. Days with no
+// backfill row are holes (status "missing") so unseen data never reads as
+// covered. Today (UTC) is the live feed's job and is a hole only when an open
+// gap covers it.
+func (s *Store) CoverageHolesAt(ctx context.Context, since, now time.Time) ([]Hole, error) {
 	gaps, err := s.OpenGaps(ctx)
 	if err != nil {
 		return nil, err
@@ -317,10 +326,20 @@ func (s *Store) CoverageHoles(ctx context.Context, since time.Time) ([]Hole, err
 	for _, g := range gaps {
 		out = append(out, Hole{Kind: "gap", Start: g.Start, End: g.End})
 	}
-	u := since.UTC()
-	rows, err := s.pool.Query(ctx, `SELECT day, status FROM backfill_days
-        WHERE status <> 'done' AND day >= $1::date ORDER BY day`,
-		time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC))
+	utcDay := func(t time.Time) time.Time {
+		u := t.UTC()
+		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	from, yesterday := utcDay(since), utcDay(now).AddDate(0, 0, -1)
+	if yesterday.Before(from) {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT x::date, COALESCE(b.status, 'missing')
+FROM generate_series($1::date, $2::date, interval '1 day') x
+LEFT JOIN backfill_days b ON b.day = x::date
+WHERE b.status IS DISTINCT FROM 'done'
+ORDER BY x`, from, yesterday)
 	if err != nil {
 		return nil, fmt.Errorf("coverage holes: %w", err)
 	}
