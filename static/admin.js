@@ -70,14 +70,15 @@ function ageSeconds(iso, now) {
  * @param {string} id
  * @param {string} name
  * @param {string} [size] extra class
+ * @param {string} [url] Discord avatar URL, shown over the initials
  * @returns {string}
  */
-function avatar(id, name, size) {
-  const cls = "av ad-av" + (size ? " " + size : "");
+function avatar(id, name, size, url) {
+  const cls = "av adm-av" + (size ? " " + size : "");
   if (!name) return '<span class="' + cls + ' none" aria-hidden="true">?</span>';
   let h = 0;
   for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 8;
-  return '<span class="' + cls + " av-" + h + '" aria-hidden="true">' + escapeHtml(Array.from(name).slice(0, 2).join("").toUpperCase()) + "</span>";
+  return '<span class="' + cls + " av-" + h + '" aria-hidden="true">' + escapeHtml(Array.from(name).slice(0, 2).join("").toUpperCase()) + avatarImg(url, 64) + "</span>";
 }
 
 /**
@@ -106,27 +107,27 @@ function renderUsers(users, tokensByUser, meId, now) {
       const label = name || u.user_id;
       const you = u.user_id === meId;
       const who =
-        '<div class="ad-user">' + avatar(u.user_id, name) + "<div>" +
-        '<div class="ad-uname">' + (name ? escapeHtml(name) : '<span class="ad-pending">not signed in yet</span>') +
-        (u.is_super_admin ? ' <span class="ad-badge-super">super-admin</span>' : "") +
-        (you ? ' <span class="ad-badge-you">you</span>' : "") +
-        (!u.can_lookup && !u.is_super_admin ? ' <span class="ad-badge-you">no lookup</span>' : "") +
-        '</div><div class="ad-uid">' + id + "</div></div></div>";
+        '<div class="adm-user">' + avatar(u.user_id, name, "", u.avatar_url) + "<div>" +
+        '<div class="adm-uname">' + (name ? escapeHtml(name) : '<span class="adm-pending">not signed in yet</span>') +
+        (u.is_super_admin ? ' <span class="adm-badge-super">super-admin</span>' : "") +
+        (you ? ' <span class="adm-badge-you">you</span>' : "") +
+        (!u.can_lookup && !u.is_super_admin ? ' <span class="adm-badge-you">no lookup</span>' : "") +
+        '</div><div class="adm-uid">' + id + "</div></div></div>";
       const toks = (tokensByUser && tokensByUser[u.user_id]) || [];
       const tokenCell = toks.length
-        ? '<div class="ad-tokens">' + toks.map((t) => {
+        ? '<div class="adm-tokens">' + toks.map((t) => {
           const used = ageSeconds(t.last_used_at, now);
-          return '<span class="ad-tok"><b>' + escapeHtml(t.name) + "</b><span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
+          return '<span class="adm-tok"><b>' + escapeHtml(t.name) + "</b><span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
             escapeHtml(t.last_used_at ? "used " + formatAge(t.last_used_at, now) : "never used") + "</span>" +
             '<button type="button" data-revoke-token="' + escapeHtml(t.id) + '" aria-label="Revoke token ' + escapeHtml(t.name) + " of " + escapeHtml(label) +
             '" title="Revoke">×</button></span>';
         }).join("") + "</div>"
-        : '<span class="ad-none">none</span>';
+        : '<span class="adm-none">none</span>';
       const last = ageSeconds(u.last_active_at, now);
       const lastCell = '<td class="' + (last === null ? "last-none" : last < RECENT_SECONDS ? "last-recent" : "last-old") + '">' + escapeHtml(formatAge(u.last_active_at, now)) + "</td>";
       if (u.is_super_admin) {
         return (
-          '<tr class="row-super"><td>' + who + '</td><td colspan="2" class="c"><span class="ad-cfg">Managed in the server configuration</span></td>' +
+          '<tr class="row-super"><td>' + who + '</td><td colspan="2" class="c"><span class="adm-cfg">Managed in the server configuration</span></td>' +
           lastCell + "<td>" + tokenCell + '</td><td class="c"></td></tr>'
         );
       }
@@ -152,19 +153,21 @@ function renderChannels(channels, now) {
   return (channels || [])
     .map((c) => {
       const owner = c.owner_name || c.owner_id;
+      const ownerRow = (c.members || []).find((/** @type {any} */ m) => m.user_id === c.owner_id);
+      const ownerAvatar = ownerRow ? ownerRow.avatar_url : "";
       const members = (c.members || [])
         .map((/** @type {any} */ m) => {
           const n = m.username || m.user_id;
-          return "<li>" + avatar(m.user_id, m.username || "", "ad-av-sm") + escapeHtml(n) +
-            (m.user_id === c.owner_id ? ' <span class="ad-own">owner</span>' : "") + "</li>";
+          return "<li>" + avatar(m.user_id, m.username || "", "adm-av-sm", m.avatar_url) + escapeHtml(n) +
+            (m.user_id === c.owner_id ? ' <span class="adm-own">owner</span>' : "") + "</li>";
         })
         .join("");
       return (
-        '<div class="ad-chan"><div class="ad-chan-top">' + avatar(c.owner_id, c.owner_name || "") +
-        '<div class="ad-chan-who"><b>' + escapeHtml(owner) + "'s channel</b><span>" + escapeHtml(c.member_count) +
+        '<div class="adm-chan"><div class="adm-chan-top">' + avatar(c.owner_id, c.owner_name || "", "", ownerAvatar) +
+        '<div class="adm-chan-who"><b>' + escapeHtml(owner) + "'s channel</b><span>" + escapeHtml(c.member_count) +
         (c.member_count === 1 ? " member" : " members") + " · started " + escapeHtml(formatAge(c.created_at, now)) + "</span></div>" +
         '<button type="button" class="btn btn-danger btn-sm" data-end-channel="' + escapeHtml(c.id) + '">End</button></div>' +
-        (members ? '<ul class="ad-members" aria-label="Members">' + members + "</ul>" : "") + "</div>"
+        (members ? '<ul class="adm-members" aria-label="Members">' + members + "</ul>" : "") + "</div>"
       );
     })
     .join("");
@@ -185,7 +188,7 @@ const ADMIN_WARN_ICON =
 function healthTile(level, name, chip, body, foot) {
   return (
     '<li class="htile v-' + level + (level === "caution" || level === "danger" ? " warn" : "") + '">' +
-    '<div class="ht-top"><span class="ad-lbl">' + escapeHtml(name) + '</span><span class="ad-chip">' + escapeHtml(chip) + "</span></div>" +
+    '<div class="ht-top"><span class="adm-lbl">' + escapeHtml(name) + '</span><span class="adm-chip">' + escapeHtml(chip) + "</span></div>" +
     body + '<div class="ht-foot">' + foot + "</div></li>"
   );
 }
@@ -310,11 +313,11 @@ function renderHealth(h, updatedAt) {
     "</b> days · <b>" + gaps.length + "</b> open coverage " + (gaps.length === 1 ? "gap" : "gaps");
 
   let html =
-    '<div class="ad-overall v-' + worst + '"><div class="ad-level">' + escapeHtml(levelText) + '</div><div><div class="ad-head">' + escapeHtml(head) +
-    '</div><div class="ad-sub">' + sub + '</div></div><div class="ad-refresh"><span class="live' + (worst === "quiet" ? "" : " bad") + '">Live</span>' +
+    '<div class="adm-overall v-' + worst + '"><div class="adm-level">' + escapeHtml(levelText) + '</div><div><div class="adm-head">' + escapeHtml(head) +
+    '</div><div class="adm-sub">' + sub + '</div></div><div class="adm-refresh"><span class="live' + (worst === "quiet" ? "" : " bad") + '">Live</span>' +
     (updatedAt ? "<span>updated " + escapeHtml(updatedAt) + "</span>" : "") + "</div></div>";
   for (const p of problems) {
-    html += '<p class="ad-alert' + (p.level === "danger" ? " ad-alert-danger" : "") + '">' + ADMIN_WARN_ICON + "<span>" + p.html + "</span></p>";
+    html += '<p class="adm-alert' + (p.level === "danger" ? " adm-alert-danger" : "") + '">' + ADMIN_WARN_ICON + "<span>" + p.html + "</span></p>";
   }
 
   // Tiles.
@@ -326,7 +329,7 @@ function renderHealth(h, updatedAt) {
       '<dl class="ht-rows">' +
       healthRow("Newest kill", live.last_kill_time ? escapeHtml(formatWhen(live.last_kill_time)) : "none yet") +
       healthRow("Last success", live.last_success ? escapeHtml(formatWhen(live.last_success)) : "none yet") +
-      healthRow("Checkpoint", live.checkpoint == null ? "none yet" : escapeHtml(live.checkpoint), "ad-mono") +
+      healthRow("Checkpoint", live.checkpoint == null ? "none yet" : escapeHtml(live.checkpoint), "adm-mono") +
       healthRow("Last error", live.error ? escapeHtml(live.error) : "none", live.error ? "bad" : "ok") +
       healthRow("zKillboard", live.banned ? "banned" : "not banned", live.banned ? "bad" : "ok") +
       "</dl>",
@@ -339,7 +342,7 @@ function renderHealth(h, updatedAt) {
   const backfillTile = healthTile(
     total === 0 ? "unknown" : bfBad ? "caution" : "quiet", "Backfill", bfChip,
     '<div class="ht-val">' + escapeHtml(done) + "<small>of " + escapeHtml(total) + " days</small></div>" +
-      '<div class="ad-bar" role="progressbar" aria-label="Backfill days done" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
+      '<div class="adm-bar" role="progressbar" aria-label="Backfill days done" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
       '" aria-valuenow="' + escapeHtml(done) + '"><i style="flex:' + Math.min(done, total) + '"></i></div>' +
       '<dl class="ht-rows">' +
       healthRow("Partial", escapeHtml(bf.partial || 0) + " partial", bf.partial ? "bad" : "ok") +
@@ -353,7 +356,7 @@ function renderHealth(h, updatedAt) {
     gaps.length ? "caution" : "quiet", "Coverage gaps", gaps.length ? gaps.length + " open" : "None",
     gaps.length
       ? '<div class="ht-val vc">' + escapeHtml(formatDuration(missing)) + "<small>missing</small></div>" +
-        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g) =>
+        '<ul class="adm-gaps">' + gaps.map((/** @type {any} */ g) =>
           "<li><span>" + escapeHtml(formatWhen(g.from)) + " → " + escapeHtml(formatWhen(g.to)) + "</span><b>" +
           escapeHtml(formatDuration(gapSeconds(g))) + "</b></li>").join("") + "</ul>"
       : '<div class="ht-val">0<small>gaps</small></div>',
@@ -362,14 +365,14 @@ function renderHealth(h, updatedAt) {
 
   const lb = h && h.labels;
   const meter = (/** @type {string} */ name, /** @type {number} */ frac, /** @type {number} */ sample) =>
-    '<div class="ad-meter"><span class="ad-dim ad-m-name">' + name + '</span><span class="track"><i style="width:' +
-    Math.max(0, Math.min(100, frac * 100)).toFixed(1) + '%"></i></span><b>' + escapeHtml(percent(frac)) + '</b><span class="ad-dim ad-m-n">' +
+    '<div class="adm-meter"><span class="adm-dim adm-m-name">' + name + '</span><span class="track"><i style="width:' +
+    Math.max(0, Math.min(100, frac * 100)).toFixed(1) + '%"></i></span><b>' + escapeHtml(percent(frac)) + '</b><span class="adm-dim adm-m-n">' +
     escapeHtml(sample) + " kills</span></div>";
   const labelsTile = lb
     ? healthTile("quiet", "Label match", "Measured", meter("Ganked", lb.ganked_match, lb.ganked_sample) + meter("Padding", lb.padding_match, lb.padding_sample), "Approximate, over recent kills.")
     : healthTile(
       "unknown", "Label match", h && h.labels_computing ? "Computing" : "Pending",
-      '<div class="ht-val ad-soft">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</div>", "Approximate, recomputed periodically.",
+      '<div class="ht-val adm-soft">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</div>", "Approximate, recomputed periodically.",
     );
 
   const queued = (h && h.enrichment && h.enrichment.queued) || 0;
@@ -400,7 +403,7 @@ async function loadHealth() {
     byId("health").innerHTML = renderHealth(h, new Date().toLocaleTimeString());
     level = healthWorst(healthProblems(h));
   } catch (e) {
-    byId("health").innerHTML = '<p class="ad-alert ad-alert-danger">' + ADMIN_WARN_ICON + "<span><b>Could not load data health:</b> " +
+    byId("health").innerHTML = '<p class="adm-alert adm-alert-danger">' + ADMIN_WARN_ICON + "<span><b>Could not load data health:</b> " +
       escapeHtml(/** @type {Error} */ (e).message) + "</span></p>";
     level = "error";
   }
@@ -546,7 +549,7 @@ async function startAdmin() {
     adminState.me = await api("/api/me");
     const name = String(adminState.me.user.username || "");
     byId("who").textContent = name;
-    byId("top-av").textContent = name.slice(0, 1).toUpperCase();
+    byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(adminState.me.user.avatar_url, 64);
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }

@@ -99,13 +99,13 @@ function initials(name) {
 /**
  * One member chip; the viewer's own chip is marked owner (only the owner
  * gets the member list).
- * @param {any} m {user_id, username}
+ * @param {any} m {user_id, username, avatar_url}
  * @param {number} i
  * @param {string} meId
  */
 function memberChip(m, i, meId) {
   const name = (m && (m.username || m.user_id)) || "unknown";
-  return '<li><span class="av av-' + (i % AVATAR_COLORS) + '" aria-hidden="true">' + escapeHtml(initials(name)) + "</span>" +
+  return '<li><span class="av av-' + (i % AVATAR_COLORS) + '" aria-hidden="true">' + escapeHtml(initials(name)) + avatarImg(m && m.avatar_url, 48) + "</span>" +
     escapeHtml(name) + (m && m.user_id === meId ? ' <span class="own">owner</span>' : "") + "</li>";
 }
 
@@ -1019,6 +1019,9 @@ async function start() {
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }
+  // The session box does not wait for the stream; the stream reloads it again
+  // when it opens or the session changes.
+  void loadSession();
   connect();
 }
 

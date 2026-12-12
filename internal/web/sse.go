@@ -81,9 +81,15 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
+	// no-transform: Cloudflare must not compress (and so buffer) the stream.
+	h.Set("Cache-Control", "no-cache, no-transform")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	// Proxies such as the Cloudflare Tunnel hold the headers until the first
+	// body bytes, so send a comment now rather than waiting for the first ping.
+	if _, err := fmt.Fprint(w, ": open\n\n"); err != nil {
+		return
+	}
 	if err := rc.Flush(); err != nil {
 		return
 	}

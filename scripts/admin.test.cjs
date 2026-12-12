@@ -119,11 +119,11 @@ test("admin health shows the ban reason prominently and stops the summary", () =
     labels: { ganked_match: 0.975, padding_match: 0.5, ganked_sample: 120, padding_sample: 340 },
     enrichment: { queued: 7 },
   });
-  assert.match(html, /class="ad-alert ad-alert-danger"/);
+  assert.match(html, /class="adm-alert adm-alert-danger"/);
   assert.ok(html.includes("&lt;b&gt;403 ACCESS DENIED&lt;/b&gt;"), html);
   assert.ok(!html.includes("<b>403"), html);
   assert.match(html, /Ingest stopped/i);
-  assert.ok(html.indexOf("ad-alert-danger") < html.indexOf("htiles"), "alerts come before the tiles");
+  assert.ok(html.indexOf("adm-alert-danger") < html.indexOf("htiles"), "alerts come before the tiles");
   assert.match(html, /htile v-danger[\s\S]*?Banned/);
   for (const want of ["300", "365", "Partial", "Failed", "2026-12-09 00:00 UTC", "97.5%", "120 kills", "340 kills", "7", "capsuleers waiting"]) {
     assert.ok(html.includes(want), want + " missing from " + html);
@@ -136,13 +136,13 @@ test("renderHealth shows one alert line per problem and the worst state in the s
   const ctx = loadPage(["common.js", "admin.js"]);
   const one = ctx.renderHealth({ ...HEALTHY, gaps: GAP });
   assert.match(one, /1 warning/i);
-  assert.strictEqual(count(one, /class="ad-alert/g), 1, one);
+  assert.strictEqual(count(one, /class="adm-alert/g), 1, one);
   assert.ok(one.includes("2026-12-08 03:10 UTC"), one);
   assert.match(one, /htile v-caution warn[\s\S]*?1 open/);
 
   const two = ctx.renderHealth({ ...HEALTHY, gaps: GAP, live: { ...HEALTHY.live, lag_seconds: 7500, error: "ESI timeout <x>" } });
   assert.match(two, /3 warnings/i, two);
-  assert.strictEqual(count(two, /class="ad-alert/g), 3, two);
+  assert.strictEqual(count(two, /class="adm-alert/g), 3, two);
   assert.ok(two.includes("ESI timeout &lt;x&gt;") && !two.includes("<x>"), two);
   assert.ok(two.includes("2h 5m"), two);
 });
@@ -150,7 +150,7 @@ test("renderHealth shows one alert line per problem and the worst state in the s
 test("renderHealth is all quiet when nothing is wrong", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const html = ctx.renderHealth(HEALTHY, "21:47:12");
-  assert.ok(!html.includes("ad-alert"), html);
+  assert.ok(!html.includes("adm-alert"), html);
   assert.match(html, /Healthy/);
   assert.strictEqual(count(html, /<li class="htile /g), 5);
   assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
@@ -189,7 +189,7 @@ test("admin users table: super-admins are not editable, names escaped, switches 
   assert.ok(html.includes('data-revoke-token="tok1"'));
   assert.ok(html.includes('data-perm="can_lookup" data-user="200000000000000002" checked'));
   assert.ok(html.includes('<label class="switch"><input type="checkbox" data-perm="can_manage_users"'), html);
-  assert.ok(html.includes('class="ad-badge-you">you<'), "you badge");
+  assert.ok(html.includes('class="adm-badge-you">you<'), "you badge");
   assert.ok(html.includes("not signed in yet") && html.includes("no lookup"), html);
   assert.ok(html.includes("never used"), html);
 });
@@ -293,7 +293,7 @@ test("data health is not a live region and announces only a change of its worst 
   const fs = require("node:fs");
   const path = require("node:path");
   const src = fs.readFileSync(path.join(__dirname, "..", "static", "admin.html"), "utf8");
-  assert.ok(/<div id="health" class="ad-health-body">/.test(src), "#health has no aria-live");
+  assert.ok(/<div id="health" class="adm-health-body">/.test(src), "#health has no aria-live");
 
   const banned = { ...HEALTHY, live: { ...HEALTHY.live, banned: true, ban_reason: "x" } };
   const { ctx, notice, health } = healthPage([HEALTHY, HEALTHY, banned, banned, null, HEALTHY]);
@@ -321,4 +321,13 @@ test("data health is not a live region and announces only a change of its worst 
   assert.strictEqual(warn.notice.textContent, "", "warnings on the first load are on screen, not announced");
   await warn.ctx.loadHealth();
   assert.match(warn.notice.textContent, /healthy again/i);
+});
+
+test("admin avatars use the Discord image when there is one", () => {
+  const { ctx } = page(["common.js", "admin.js"], {}, async () => ({ ok: true, status: 200, text: async () => "{}" }));
+  const users = ctx.renderUsers([{ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png", can_lookup: true }], {}, "x");
+  assert.ok(users.includes('<img class="av-img" src="https://cdn.discordapp.com/avatars/1/abc.png?size=64"'), "user avatar image");
+  const ch = ctx.renderChannels([{ id: "c", owner_id: "1", owner_name: "Alice", member_count: 1, created_at: "2026-12-12T00:00:00Z",
+    members: [{ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png" }] }]);
+  assert.strictEqual((ch.match(/class="av-img"/g) || []).length, 2, "owner and member chip");
 });

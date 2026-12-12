@@ -165,8 +165,9 @@ async function startProfile() {
     const name = String(me.user.username || "");
     byId("who").textContent = name;
     byId("acct-name").textContent = name;
-    byId("acct-av").textContent = name.slice(0, 1).toUpperCase();
-    byId("top-av").textContent = name.slice(0, 1).toUpperCase();
+    const initial = escapeHtml(name.slice(0, 1).toUpperCase());
+    byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);
+    byId("top-av").innerHTML = initial + avatarImg(me.user.avatar_url, 64);
     byId("perms").innerHTML = renderPermissions(me.permissions);
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
     byId("endpoint").value = (await api("/api/me/endpoint")).url;
