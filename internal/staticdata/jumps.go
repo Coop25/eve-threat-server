@@ -23,6 +23,7 @@ type Snapshot struct {
 	neighbours map[int32][]int32
 	group      map[int32]int32
 	category   map[int32]int32
+	shipName   map[int32]string
 }
 
 // NewSnapshot loads the static tables into memory.
@@ -37,6 +38,7 @@ func NewSnapshot(ctx context.Context, st *store.Store) (*Snapshot, error) {
 		neighbours: make(map[int32][]int32, len(systems)),
 		group:      make(map[int32]int32, len(types)),
 		category:   make(map[int32]int32, len(types)),
+		shipName:   make(map[int32]string, len(types)),
 	}
 	for _, x := range systems {
 		s.systems[x.ID] = systemInfo{name: x.Name, sec: x.Security}
@@ -56,6 +58,7 @@ func NewSnapshot(ctx context.Context, st *store.Store) (*Snapshot, error) {
 	for _, t := range types {
 		s.group[t.ID] = t.GroupID
 		s.category[t.ID] = t.CategoryID
+		s.shipName[t.ID] = t.Name
 	}
 	return s, nil
 }
@@ -116,6 +119,9 @@ func (s *Snapshot) ShipGroup(typeID int32) (int32, bool) {
 	g, ok := s.group[typeID]
 	return g, ok
 }
+
+// ShipName returns the name of a type, or "" when unknown.
+func (s *Snapshot) ShipName(typeID int32) string { return s.shipName[typeID] }
 
 // ShipCategory returns the category ID of a type.
 func (s *Snapshot) ShipCategory(typeID int32) (int32, bool) {
