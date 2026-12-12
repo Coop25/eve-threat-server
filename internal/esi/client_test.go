@@ -18,15 +18,17 @@ const testUA = "eve-threat-server/test (+https://github.com/Coop25/eve-threat-se
 
 // fakeESI serves the three bulk endpoints and counts requests per path.
 type fakeESI struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	calls  map[string]int
-	chars  map[string]int64   // lower name -> id
-	canon  map[int64]string   // id -> canonical name
-	affs   map[int64][2]int64 // id -> corp, alliance
-	ents   map[int64]string   // corp/alliance names
-	status int                // when non-zero, every request returns it
-	header map[string]string  // extra response headers
+	srv        *httptest.Server
+	mu         sync.Mutex
+	calls      map[string]int
+	chars      map[string]int64   // lower name -> id
+	canon      map[int64]string   // id -> canonical name
+	affs       map[int64][2]int64 // id -> corp, alliance
+	ents       map[int64]string   // corp/alliance names
+	failPath   string
+	namesAsked []int64
+	status     int               // when non-zero, every request returns it
+	header     map[string]string // extra response headers
 }
 
 func newFakeESI(t *testing.T) *fakeESI {
@@ -41,7 +43,11 @@ func newFakeESI(t *testing.T) *fakeESI {
 		for k, v := range f.header {
 			w.Header().Set(k, v)
 		}
-		if f.status != 0 {
+		if f.status != 0 || (f.failPath != "" && f.failPath == r.URL.Path) {
+			if f.status == 0 {
+				http.Error(w, "boom", http.StatusBadGateway)
+				return
+			}
 			http.Error(w, "boom", f.status)
 			return
 		}
@@ -77,6 +83,7 @@ func newFakeESI(t *testing.T) *fakeESI {
 		case "/universe/names/":
 			var ids []int64
 			_ = json.NewDecoder(r.Body).Decode(&ids)
+			f.namesAsked = append(f.namesAsked, ids...)
 			var res []map[string]any
 			for _, id := range ids {
 				name, ok := f.ents[id]
@@ -321,5 +328,59 @@ func TestResolverESIDownServesStaleCache(t *testing.T) {
 	found, unresolved, err := r.Resolve(ctx, []string{"Alice Pilot", "Bob"})
 	if err != nil || len(found) != 1 || found[0].CorporationID != 10 || len(unresolved) != 1 {
 		t.Fatalf("found %+v unresolved %v err %v", found, unresolved, err)
+	}
+}
+
+func TestResolverKeepsCanonicalNameFromIDs(t *testing.T) {
+	f := newFakeESI(t)
+	f.addChar(1, "Alice Pilot", 10, 100)
+	f.ents[10], f.ents[100] = "Corp A", "Alliance A"
+	r, st := newResolver(t, f, nil)
+	found, _, err := r.Resolve(context.Background(), []string{"aLiCe pIlOt"})
+	if err != nil || len(found) != 1 || found[0].Name != "Alice Pilot" {
+		t.Fatalf("found %+v err %v", found, err)
+	}
+	for _, id := range f.namesAsked {
+		if id == 1 {
+			t.Fatalf("character id requested from /universe/names/: %v", f.namesAsked)
+		}
+	}
+	cached, _ := st.CachedCharacters(context.Background(), []string{"alice pilot"})
+	if cached["alice pilot"].Name != "Alice Pilot" {
+		t.Fatalf("cached %+v", cached)
+	}
+}
+
+func TestResolverNamesFailureKeepsCharacterNames(t *testing.T) {
+	f := newFakeESI(t)
+	f.addChar(1, "Alice Pilot", 10, 100)
+	f.failPath = "/universe/names/"
+	r, _ := newResolver(t, f, nil)
+	found, unresolved, err := r.Resolve(context.Background(), []string{"alice pilot"})
+	if err != nil || len(found) != 1 || len(unresolved) != 0 || found[0].Name != "Alice Pilot" {
+		t.Fatalf("found %+v unresolved %v err %v", found, unresolved, err)
+	}
+}
+
+func TestErrorLimitDefaultsResetWhenMissing(t *testing.T) {
+	for _, reset := range []string{"", "0", "-4", "junk"} {
+		f := newFakeESI(t)
+		f.header = map[string]string{"X-ESI-Error-Limit-Remain": "3"}
+		if reset != "" {
+			f.header["X-ESI-Error-Limit-Reset"] = reset
+		}
+		now := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+		var slept []time.Duration
+		c := NewClient(f.srv.URL, testUA, nil)
+		c.Now = func() time.Time { return now }
+		c.Sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); now = now.Add(d); return nil }
+		for i := 0; i < 2; i++ {
+			if _, err := c.Names(context.Background(), []int64{1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(slept) != 1 || slept[0] != 60*time.Second {
+			t.Fatalf("reset %q: slept %v, want [60s]", reset, slept)
+		}
 	}
 }

@@ -22,6 +22,7 @@ const (
 	namesChunk        = 500
 	idsChunk          = 1000
 	errorLimitFloor   = 10
+	defaultErrorReset = 60 * time.Second
 	maxResponseBytes  = 8 << 20
 	defaultHTTPTimout = 30 * time.Second
 )
@@ -137,11 +138,12 @@ func (c *Client) noteErrorLimit(h http.Header) {
 	if err != nil || remain >= errorLimitFloor {
 		return
 	}
-	reset, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Reset"))
-	if err != nil || reset <= 0 {
-		return
+	// A missing or unusable reset header still pauses, conservatively.
+	wait := defaultErrorReset
+	if reset, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Reset")); err == nil && reset > 0 {
+		wait = time.Duration(reset) * time.Second
 	}
-	until := c.Now().Add(time.Duration(reset) * time.Second)
+	until := c.Now().Add(wait)
 	c.mu.Lock()
 	if until.After(c.pauseUntil) {
 		c.pauseUntil = until
@@ -149,10 +151,15 @@ func (c *Client) noteErrorLimit(h http.Header) {
 	c.mu.Unlock()
 }
 
-// ResolveNames maps character names to IDs via POST /universe/ids/. The result
-// is keyed by lowercased name; names ESI does not know are absent.
-func (c *Client) ResolveNames(ctx context.Context, names []string) (map[string]int64, error) {
-	out := make(map[string]int64)
+// idName is a resolved character with ESI's canonical spelling.
+type idName struct {
+	ID   int64
+	Name string
+}
+
+// resolveCharacters is ResolveNames keeping the canonical name; keyed by lowercased input name.
+func (c *Client) resolveCharacters(ctx context.Context, names []string) (map[string]idName, error) {
+	out := make(map[string]idName)
 	for start := 0; start < len(names); start += namesChunk {
 		chunk := names[start:min(start+namesChunk, len(names))]
 		var res struct {
@@ -169,8 +176,22 @@ func (c *Client) ResolveNames(ctx context.Context, names []string) (map[string]i
 			return nil, err
 		}
 		for _, ch := range res.Characters {
-			out[strings.ToLower(ch.Name)] = ch.ID
+			out[strings.ToLower(ch.Name)] = idName{ID: ch.ID, Name: ch.Name}
 		}
+	}
+	return out, nil
+}
+
+// ResolveNames maps character names to IDs via POST /universe/ids/. The result
+// is keyed by lowercased name; names ESI does not know are absent.
+func (c *Client) ResolveNames(ctx context.Context, names []string) (map[string]int64, error) {
+	res, err := c.resolveCharacters(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(res))
+	for k, v := range res {
+		out[k] = v.ID
 	}
 	return out, nil
 }

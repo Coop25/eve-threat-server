@@ -53,9 +53,9 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 			misses = append(misses, n)
 		}
 	}
-	newIDs := map[string]int64{}
+	newIDs := map[string]idName{}
 	if len(misses) > 0 {
-		ids, err := r.c.ResolveNames(ctx, misses)
+		ids, err := r.c.resolveCharacters(ctx, misses)
 		if err != nil {
 			slog.Warn("esi: resolve names failed", "err", err, "names", len(misses))
 		} else {
@@ -71,8 +71,8 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 			toCheck = append(toCheck, c.ID)
 		}
 	}
-	for _, id := range newIDs {
-		toCheck = append(toCheck, id)
+	for _, n := range newIDs {
+		toCheck = append(toCheck, n.ID)
 	}
 	var affs map[int64]Affiliation
 	if len(toCheck) > 0 {
@@ -85,15 +85,16 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 
 	var toSave []store.Character
 	for _, n := range misses {
-		id, ok := newIDs[strings.ToLower(n)]
+		nm, ok := newIDs[strings.ToLower(n)]
 		if !ok {
 			continue
 		}
+		id := nm.ID
 		aff, ok := affs[id]
 		if !ok {
 			continue // no affiliation yet: not usable, stays unresolved
 		}
-		toSave = append(toSave, store.Character{ID: id, Name: n, CorporationID: aff.CorporationID, AllianceID: aff.AllianceID, AffiliationCheckedAt: now})
+		toSave = append(toSave, store.Character{ID: id, Name: nm.Name, CorporationID: aff.CorporationID, AllianceID: aff.AllianceID, AffiliationCheckedAt: now})
 	}
 	for k, c := range have {
 		if aff, ok := affs[c.ID]; ok {
@@ -103,13 +104,7 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 		}
 	}
 
-	// Names: canonical spelling of new characters plus unknown corp/alliance names.
-	newChar := map[int64]bool{}
-	for _, c := range toSave {
-		if _, wasCached := cached[strings.ToLower(c.Name)]; !wasCached {
-			newChar[c.ID] = true
-		}
-	}
+	// Names of corporations and alliances not yet cached.
 	var entityIDs []int64
 	entSeen := map[int64]bool{}
 	for _, c := range toSave {
@@ -130,26 +125,12 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 			wantNames = append(wantNames, id)
 		}
 	}
-	for id := range newChar {
-		wantNames = append(wantNames, id)
-	}
 	if len(wantNames) > 0 {
 		got, nerr := r.c.Names(ctx, wantNames)
 		if nerr != nil {
 			slog.Warn("esi: names failed", "err", nerr, "ids", len(wantNames))
 		} else {
-			ents := map[int64]string{}
-			for id, name := range got {
-				if !newChar[id] {
-					ents[id] = name
-				}
-			}
-			for i := range toSave {
-				if name, ok := got[toSave[i].ID]; ok && newChar[toSave[i].ID] {
-					toSave[i].Name = name
-				}
-			}
-			if err := r.st.SaveEntityNames(ctx, ents); err != nil {
+			if err := r.st.SaveEntityNames(ctx, got); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -165,13 +146,12 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 	for _, c := range toSave {
 		byLower[strings.ToLower(c.Name)] = c
 	}
-	// Index new characters by the input spelling too (canonical name may differ in case only).
 	byID := map[int64]store.Character{}
 	for _, c := range toSave {
 		byID[c.ID] = c
 	}
-	for lower, id := range newIDs {
-		if c, ok := byID[id]; ok {
+	for lower, n := range newIDs {
+		if c, ok := byID[n.ID]; ok {
 			byLower[lower] = c
 		}
 	}
