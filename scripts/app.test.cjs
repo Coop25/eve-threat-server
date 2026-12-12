@@ -204,7 +204,7 @@ test("renderRow puts hunter tag next to the name and the level badge alone in th
   assert.strictEqual(cells.length, 6);
   assert.ok(cells[0].includes("Bob Hunter") && cells[0].includes('class="tag tag-hunter"'), cells[0]);
   const last = cells[5];
-  assert.ok(/^><span class="lvl lvl-high"[^>]*>HIGH<\/span><\/td><\/tr>$/.test(last), last);
+  assert.ok(/^><button type="button" class="lvl lvl-high"[^>]*>HIGH<\/button><\/td><\/tr>$/.test(last), last);
 });
 
 test("renderRow shows Raised with the previous level in its tooltip", () => {
@@ -341,7 +341,7 @@ test("every level badge carries its word", () => {
   const words = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
   for (const [level, word] of Object.entries(words)) {
     const html = app.renderRow(row({ level, hunter: false }), undefined, SETTINGS);
-    assert.ok(new RegExp(`class="lvl lvl-${level}"[^>]*>${word}</span>`).test(html), level);
+    assert.ok(new RegExp(`class="lvl lvl-${level}"[^>]*>${word}</(span|button)>`).test(html), level);
   }
   const verdicts = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
   for (const [level, word] of Object.entries(verdicts)) {

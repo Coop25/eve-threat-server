@@ -507,12 +507,25 @@ function setShowLow(on) {
 /** @param {MouseEvent} e */
 function onDetailClick(e) {
   const target = /** @type {HTMLElement} */ (e.target);
-  if (target.closest("#more-low")) setShowLow(true);
+  const badge = /** @type {HTMLElement | null} */ (target.closest("[data-breakdown]"));
+  if (badge) openBadgeBreakdown(badge);
+  else if (target.closest("#more-low")) setShowLow(true);
   else if (target.closest("#below")) {
     const wrap = byId("tbl-wrap");
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (wrap) wrap.scrollBy({ top: wrap.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
   }
+}
+
+/**
+ * Opens the kill breakdown for a threat badge in the detail, scored for the
+ * shown system.
+ * @param {HTMLElement} badge
+ */
+function openBadgeBreakdown(badge) {
+  const card = state.selected == null ? null : state.cards.get(state.selected);
+  const row = card && (card.rows || []).find((/** @type {any} */ r) => String(r.character_id) === badge.dataset.breakdown);
+  if (row) void openBreakdown(row, card.system_id, badge);
 }
 
 // ---------- shared rich tooltip (#ftip) for [data-tip] ----------
@@ -1056,6 +1069,7 @@ async function start() {
   byId("system").addEventListener("input", suggestSystems);
   wireTips();
   wireRichTips();
+  wireBreakdown();
   applyCollapsed();
   renderAll();
   const tiles = byId("tiles");

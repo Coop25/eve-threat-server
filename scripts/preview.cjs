@@ -66,5 +66,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log("Preview: http://localhost:" + port + "/  (also /profile, /admin; ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1)");
+  console.log("Preview: http://localhost:" + port + "/  (also /profile, /admin; ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1, ?breakdown=anti|hunter)");
 });

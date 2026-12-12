@@ -122,11 +122,20 @@
   <!-- shared rich tooltip for [data-tip] elements (app.js) -->
   <div id="ftip" role="tooltip"></div>
 
+  <!-- kill breakdown dialog: opened from a threat badge, content rendered by breakdown.js -->
+  <div class="kb-back" id="kb" hidden>
+    <div class="kb" id="kb-dialog" role="dialog" aria-modal="true" aria-labelledby="kb-title" tabindex="-1">
+      <button type="button" class="kb-x" id="kb-close" aria-label="Close kill breakdown"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      <div class="kb-body" id="kb-body"></div>
+    </div>
+  </div>
+
   <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
 
   <script src="/static/common.js"></script>
   <script src="/static/scan-state.js"></script>
   <script src="/static/scan-render.js"></script>
+  <script src="/static/breakdown.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

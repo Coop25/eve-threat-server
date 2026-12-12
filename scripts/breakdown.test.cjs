@@ -1,0 +1,293 @@
+// Tests for the kill breakdown window (static/breakdown.js) and the threat
+// badge that opens it (static/scan-render.js renderRow).
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const { loadApp } = require("./app-source.cjs");
+
+const app = loadApp();
+const NOW = Date.parse("2026-12-11T12:00:00Z");
+const SETTINGS = { window: "90d", high_threat_kills: 3, high_threat_ganks: 1 };
+
+function row(over = {}) {
+  return {
+    character_id: 7, name: "Anti Ganker", resolved: true, kills: 19, ganks: 0, last_kill: "2026-12-11T09:00:00Z",
+    hunter: false, ganker: false, score: 12, level: "low", reasons: [],
+    corp_name: "Safety Inc", alliance_name: "", zkill_url: "https://zkillboard.com/character/7/",
+    corp_zkill_url: "https://zkillboard.com/corporation/8/", alliance_zkill_url: "",
+    ...over,
+  };
+}
+
+function cat(category, count, counts, over = {}) {
+  return { category, label: "Label " + category, count, counts, explanation: "About " + category, ...over };
+}
+
+function kill(id, over = {}) {
+  return {
+    killmail_id: id, time: "2026-12-11T09:00:00Z", system_id: 30000142, system_name: "Jita", security: 0.946, space: "highsec",
+    victim_ship_type: 4310, victim_ship_name: "Tornado", victim_group_name: "Attack Battlecruiser", attacker_ship_name: "Vexor Navy Issue",
+    attackers: 4, category: "anti_gank", counts: false, explanation: "Shot a ganker", note: "",
+    zkill_url: "https://zkillboard.com/kill/" + id + "/", ...over,
+  };
+}
+
+function breakdown(over = {}) {
+  return {
+    capsuleer: { character_id: 7, name: "Anti Ganker", corp_name: "Safety Inc", alliance_name: "Good Guys", zkill_url: "https://zkillboard.com/character/7/", corp_zkill_url: "https://zkillboard.com/corporation/8/", alliance_zkill_url: "https://zkillboard.com/alliance/9/" },
+    system_id: 30000142,
+    summary: { kills: 19, counted: 0, level: "low", hunter: false, ganker: false, window_days: 90, by_category: [cat("anti_gank", 18, false), cat("legal_highsec", 1, false)] },
+    kills: [kill(101), kill(102, { victim_ship_name: "Capsule", victim_group_name: "Capsule" })],
+    ...over,
+  };
+}
+
+// ---------- the badge ----------
+
+test("a scored capsuleer's threat badge is a button that opens the breakdown", () => {
+  const html = app.renderRow(row({ level: "caution" }), undefined, SETTINGS);
+  const m = html.match(/<button type="button" class="lvl lvl-caution"([^>]*)>CAUTION<\/button>/);
+  assert.ok(m, html);
+  assert.ok(m[1].includes('data-breakdown="7"') && m[1].includes('aria-haspopup="dialog"'), m[1]);
+  assert.ok(m[1].includes("data-tip="), "the rich tooltip stays on hover");
+});
+
+test("an unresolved name has a plain badge and no breakdown", () => {
+  const html = app.renderRow(row({ character_id: 0, resolved: false, level: "unknown" }), undefined, SETTINGS);
+  assert.ok(/<span class="lvl lvl-unknown"[^>]*>UNKNOWN<\/span>/.test(html), html);
+  assert.ok(!html.includes("data-breakdown"), html);
+});
+
+// ---------- summary sentence ----------
+
+test("the summary sentence says why many kills are not a threat", () => {
+  assert.strictEqual(app.breakdownSentence(breakdown().summary),
+    "19 kills in 90d, none count as a threat: 18 kills on gankers and their pods (anti-ganking), 1 legal highsec kill.");
+});
+
+test("the summary sentence names what counts, counting kinds first", () => {
+  const s = { kills: 6, counted: 4, window_days: 30, by_category: [cat("hunting_pve", 3, true), cat("pod", 1, true), cat("pvp", 2, false)] };
+  assert.strictEqual(app.breakdownSentence(s), "6 kills in 30d, 4 count as a threat: 3 hunting kills on PvE ships, 1 pod on its own, 2 PvP kills.");
+  const all = { kills: 1, counted: 1, window_days: 7, by_category: [cat("gank", 1, true)] };
+  assert.strictEqual(app.breakdownSentence(all), "1 kill in 7d, it counts as a threat: 1 gank.");
+  const both = { kills: 2, counted: 2, window_days: 365, by_category: [cat("gank_hull", 2, true)] };
+  assert.strictEqual(app.breakdownSentence(both), "2 kills in 1y, both count as a threat: 2 highsec kills in gank ships.");
+  const unlimited = { kills: 3, counted: 0, window_days: 0, by_category: [cat("fleet", 3, false)] };
+  assert.strictEqual(app.breakdownSentence(unlimited), "3 kills, none count as a threat: 3 fleet kills.");
+  assert.strictEqual(app.breakdownSentence({ kills: 0, counted: 0, window_days: 90, by_category: [] }), "No kills in 90d.");
+  const odd = { kills: 1, counted: 0, window_days: 90, by_category: [cat("<b>new</b>", 1, false)] };
+  assert.ok(!app.breakdownSentence(odd).includes("<b>"), "an unknown category falls back to plain words");
+});
+
+// ---------- the window's content ----------
+
+test("renderBreakdown escapes every server string", () => {
+  const evil = "<script>x</script>";
+  const b = breakdown({
+    capsuleer: { character_id: 7, name: evil, corp_name: evil, alliance_name: evil, zkill_url: "https://zkillboard.com/character/7/", corp_zkill_url: "", alliance_zkill_url: "" },
+    summary: { kills: 1, counted: 0, level: evil, window_days: 90, by_category: [cat(evil, 1, false, { label: evil, explanation: evil })] },
+    kills: [kill(1, { system_name: evil, victim_ship_name: evil, victim_group_name: evil, attacker_ship_name: evil, category: evil, explanation: evil, note: evil, time: evil, killmail_id: evil })],
+  });
+  const html = app.renderBreakdown(b, row(), NOW);
+  assert.ok(!html.includes("<script"), html);
+  assert.ok(html.includes("&lt;script&gt;x"), html);
+});
+
+test("renderBreakdown links the capsuleer and every kill to zKillboard by ID, in a new tab", () => {
+  const html = app.renderBreakdown(breakdown(), row(), NOW);
+  assert.ok(html.includes('href="https://zkillboard.com/character/7/"'), html);
+  assert.ok(html.includes('href="https://zkillboard.com/kill/101/"') && html.includes('href="https://zkillboard.com/kill/102/"'), html);
+  const anchors = html.match(/<a [^>]*>/g) || [];
+  assert.ok(anchors.length >= 3);
+  for (const a of anchors) assert.ok(a.includes('target="_blank"') && a.includes('rel="noopener"'), a);
+  const evil = app.renderBreakdown(breakdown({ kills: [kill(5, { zkill_url: "javascript:alert(1)" })] }), row(), NOW);
+  assert.ok(!evil.includes("javascript:"), evil);
+});
+
+test("renderBreakdown has the title, level word, sentence, categories and kill table", () => {
+  const html = app.renderBreakdown(breakdown(), row(), NOW);
+  assert.ok(/<h2 id="kb-title"/.test(html), "the dialog's label");
+  assert.ok(/class="lvl lvl-low"[^>]*>LOW</.test(html), "the level badge carries its word");
+  assert.ok(html.includes("19 kills in 90d, none count as a threat"), html);
+  assert.ok(html.includes("Safety Inc") && html.includes("Good Guys"), "corp and alliance");
+  assert.ok(html.includes("Label anti_gank") && html.includes("About anti_gank"), "category label and explanation");
+  assert.ok(html.includes("doesn&#39;t count"), "a word, not only a colour, for kinds that do not count");
+  assert.ok(html.includes("Jita") && html.includes("0.9") && html.includes("Tornado") && html.includes("Vexor Navy Issue"), html);
+  assert.ok(html.includes("3h ago"), "the kill's age");
+  const all = app.renderBreakdown(breakdown({ summary: { ...breakdown().summary, kills: 2 } }), row(), NOW);
+  assert.ok(!all.includes("Showing newest"), "no cap note when every kill is listed");
+});
+
+test("renderBreakdown shows the counting kinds with a word and a mark", () => {
+  const b = breakdown({
+    summary: { kills: 2, counted: 1, level: "caution", window_days: 90, by_category: [cat("hunting_pve", 1, true), cat("pvp", 1, false)] },
+    kills: [kill(1, { category: "hunting_pve", counts: true, note: "1 jump away, 3h ago: counts as a nearby kill" }), kill(2, { category: "pvp" })],
+  });
+  const html = app.renderBreakdown(b, row(), NOW);
+  assert.ok(html.indexOf("Label hunting_pve") < html.indexOf("Label pvp"), "counting kinds first");
+  assert.ok(/>\s*✓?\s*counts</.test(html), html);
+  assert.ok(html.includes('<span class="sr">counts</span>') && html.includes('<span class="sr">doesn&#39;t count</span>'), html);
+  assert.ok(html.includes("1 jump away, 3h ago: counts as a nearby kill"), "the nearby note");
+});
+
+test("renderBreakdown says when the list is capped", () => {
+  const kills = Array.from({ length: 200 }, (_, i) => kill(i + 1));
+  const html = app.renderBreakdown(breakdown({ summary: { ...breakdown().summary, kills: 1250 }, kills }), row(), NOW);
+  assert.ok(html.includes("Showing newest 200 of 1,250 kills"), html);
+});
+
+test("renderBreakdown with no kills says so", () => {
+  const html = app.renderBreakdown(breakdown({ summary: { kills: 0, counted: 0, level: "low", window_days: 90, by_category: [] }, kills: [] }), row(), NOW);
+  assert.ok(html.includes("No kills in 90d."), html);
+  assert.ok(!html.includes("<table"), html);
+});
+
+test("loading and error states keep the title and escape the message", () => {
+  const loading = app.renderBreakdownLoading(row({ name: "<i>A</i>" }));
+  assert.ok(/<h2 id="kb-title"/.test(loading) && loading.includes('role="status"') && !loading.includes("<i>A"), loading);
+  const err = app.renderBreakdownError(row(), "<b>boom</b>");
+  assert.ok(/<h2 id="kb-title"/.test(err) && err.includes('role="alert"') && err.includes("&lt;b&gt;boom") && !err.includes("<b>boom"), err);
+});
+
+// ---------- the dialog ----------
+
+test("index.html has a labelled modal dialog, hidden until opened", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "static", "index.html"), "utf8");
+  const m = html.match(/<div class="kb-back" id="kb" hidden>\s*<div class="kb" id="kb-dialog" ([^>]*)>/);
+  assert.ok(m, "dialog shell");
+  assert.ok(m[1].includes('role="dialog"') && m[1].includes('aria-modal="true"') && m[1].includes('aria-labelledby="kb-title"'), m[1]);
+  assert.ok(/<button type="button" class="kb-x" id="kb-close" aria-label="Close[^"]*">/.test(html), "a labelled close button");
+  assert.ok(html.indexOf("/static/breakdown.js") > html.indexOf("/static/scan-render.js"), "breakdown.js loads after scan-render.js");
+  assert.ok(html.indexOf("/static/breakdown.js") < html.indexOf("/static/app.js"), "and before app.js");
+});
+
+// el is a focusable stub that records focus.
+function el(name, extra = {}) {
+  const e = { name, isConnected: true, dataset: {}, focused: 0, focus() { e.focused++; ctxActive.current = e; }, ...extra };
+  return e;
+}
+const ctxActive = { current: null };
+
+// dialogApp loads the app with the dialog's elements stubbed.
+function dialogApp(respond) {
+  const ctx = loadApp();
+  const back = { hidden: true };
+  const body = { innerHTML: "" };
+  const close = el("close");
+  const link1 = el("link1");
+  const link2 = el("link2");
+  const dialog = { querySelectorAll: () => [close, link1, link2], contains: (n) => [close, link1, link2].includes(n) };
+  const appEl = { inert: false };
+  const badges = [];
+  const byIdMap = { kb: back, "kb-body": body, "kb-close": close, "kb-dialog": dialog, app: appEl };
+  ctxActive.current = null;
+  ctx.document = {
+    ...ctx.document,
+    getElementById: (id) => byIdMap[id] || null,
+    querySelectorAll: (sel) => (sel === "[data-breakdown]" ? badges : []),
+    get activeElement() { return ctxActive.current; },
+  };
+  const calls = [];
+  ctx.api = (url) => {
+    calls.push(url);
+    return respond(url);
+  };
+  return { ctx, back, body, close, link1, link2, dialog, appEl, badges, calls };
+}
+
+function key(k, shift) {
+  const e = { key: k, shiftKey: Boolean(shift), prevented: false, preventDefault() { e.prevented = true; }, stopPropagation() {} };
+  return e;
+}
+
+test("opening the breakdown shows the dialog, loads it and focuses inside", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  const opener = el("badge");
+  const p = d.ctx.openBreakdown(row(), 30000142, opener);
+  assert.strictEqual(d.back.hidden, false);
+  assert.ok(d.body.innerHTML.includes("Loading"), d.body.innerHTML);
+  assert.strictEqual(d.close.focused, 1, "focus moves into the dialog");
+  assert.strictEqual(d.appEl.inert, true, "the page behind is inert");
+  assert.deepStrictEqual(d.calls, ["/api/capsuleers/7/breakdown?system=30000142"]);
+  await p;
+  assert.ok(d.body.innerHTML.includes("19 kills in 90d"), d.body.innerHTML);
+  d.ctx.closeBreakdown();
+  assert.strictEqual(d.back.hidden, true);
+  assert.strictEqual(d.appEl.inert, false);
+  assert.strictEqual(opener.focused, 1, "focus returns to the badge");
+});
+
+test("an unknown system is left out of the request", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  await d.ctx.openBreakdown(row(), 0, el("badge"));
+  assert.deepStrictEqual(d.calls, ["/api/capsuleers/7/breakdown"]);
+});
+
+test("Escape closes the dialog; Tab and Shift+Tab stay inside", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  const opener = el("badge");
+  await d.ctx.openBreakdown(row(), 30000142, opener);
+  d.link2.focus();
+  let e = key("Tab");
+  d.ctx.onBreakdownKey(e);
+  assert.ok(e.prevented && ctxActive.current === d.close, "Tab on the last control wraps to the first");
+  e = key("Tab", true);
+  d.ctx.onBreakdownKey(e);
+  assert.ok(e.prevented && ctxActive.current === d.link2, "Shift+Tab on the first wraps to the last");
+  d.link1.focus();
+  e = key("Tab");
+  d.ctx.onBreakdownKey(e);
+  assert.ok(!e.prevented, "Tab in the middle moves on as usual");
+  d.ctx.onBreakdownKey(key("Escape"));
+  assert.strictEqual(d.back.hidden, true);
+  assert.strictEqual(opener.focused, 1);
+});
+
+test("a click on the backdrop closes; a click inside does not", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  await d.ctx.openBreakdown(row(), 1, el("badge"));
+  d.ctx.onBreakdownDown({ target: d.link1 });
+  d.ctx.onBreakdownClick({ target: d.back });
+  assert.strictEqual(d.back.hidden, false, "a drag from inside to the backdrop is not a backdrop click");
+  d.ctx.onBreakdownDown({ target: d.link1 });
+  d.ctx.onBreakdownClick({ target: d.link1 });
+  assert.strictEqual(d.back.hidden, false);
+  d.ctx.onBreakdownDown({ target: d.back });
+  d.ctx.onBreakdownClick({ target: d.back });
+  assert.strictEqual(d.back.hidden, true);
+});
+
+test("focus returns to the rebuilt badge when the table re-rendered meanwhile", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  const opener = el("old badge");
+  await d.ctx.openBreakdown(row(), 1, opener);
+  opener.isConnected = false;
+  const other = el("other", { dataset: { breakdown: "8" } });
+  const fresh = el("fresh", { dataset: { breakdown: "7" } });
+  d.badges.push(other, fresh);
+  d.ctx.closeBreakdown();
+  assert.strictEqual(fresh.focused, 1);
+  assert.strictEqual(opener.focused, 0);
+});
+
+test("a late answer after closing is dropped, and errors show in the dialog", async () => {
+  let resolve;
+  const d = dialogApp(() => new Promise((r) => { resolve = r; }));
+  const p = d.ctx.openBreakdown(row(), 1, el("badge"));
+  d.ctx.closeBreakdown();
+  resolve(breakdown());
+  await p;
+  assert.strictEqual(d.body.innerHTML, "", "nothing rendered into the closed dialog");
+
+  const e = dialogApp(() => Promise.reject(Object.assign(new Error("<b>gone</b>"), { status: 404 })));
+  await e.ctx.openBreakdown(row(), 1, el("badge"));
+  assert.ok(e.body.innerHTML.includes('role="alert"') && e.body.innerHTML.includes("&lt;b&gt;gone"), e.body.innerHTML);
+});
+
+test("the dialog honours reduced motion", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.ok(/\.kb-back\s*\{/.test(css) && /\.kb\s*\{/.test(css), "dialog styles");
+  const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g) || [];
+  assert.ok(reduced.some((b) => /\*, \*::before, \*::after \{ animation: none !important; transition: none !important; \}/.test(b)), "the global reduced-motion rule covers it");
+});
