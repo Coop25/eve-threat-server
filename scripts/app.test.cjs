@@ -727,3 +727,22 @@ test("drivers without a zKillboard link are separate chips", () => {
   const html = app.renderDetail(c, detailOpts());
   assert.ok(html.includes('<span class="drv">Alice</span><span class="drv">Bob</span>'), html);
 });
+
+test("avatarImg only shows Discord CDN images, escaped, with a size", () => {
+  const ok = app.avatarImg("https://cdn.discordapp.com/avatars/1/abc.png", 48);
+  assert.match(ok, /^<img class="av-img" src="https:\/\/cdn\.discordapp\.com\/avatars\/1\/abc\.png\?size=48"/);
+  assert.match(ok, /referrerpolicy="no-referrer"/);
+  assert.match(ok, /alt=""/);
+  assert.strictEqual(app.avatarImg("https://evil.example/x.png"), "");
+  assert.strictEqual(app.avatarImg("javascript:alert(1)"), "");
+  assert.strictEqual(app.avatarImg(""), "");
+  assert.strictEqual(app.avatarImg(undefined), "");
+  assert.doesNotMatch(app.avatarImg('https://cdn.discordapp.com/a/"><script>.png'), /<script|"><script/);
+});
+
+test("member chips show the Discord avatar over the initials", () => {
+  const html = app.memberChip({ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png" }, 0, "1");
+  assert.match(html, /<span class="av av-0"[^>]*>AL<img class="av-img"/);
+  const plain = app.memberChip({ user_id: "2", username: "Bob", avatar_url: "" }, 1, "1");
+  assert.doesNotMatch(plain, /<img/);
+});

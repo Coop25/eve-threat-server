@@ -322,3 +322,12 @@ test("data health is not a live region and announces only a change of its worst 
   await warn.ctx.loadHealth();
   assert.match(warn.notice.textContent, /healthy again/i);
 });
+
+test("admin avatars use the Discord image when there is one", () => {
+  const { ctx } = page(["common.js", "admin.js"], {}, async () => ({ ok: true, status: 200, text: async () => "{}" }));
+  const users = ctx.renderUsers([{ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png", can_lookup: true }], {}, "x");
+  assert.ok(users.includes('<img class="av-img" src="https://cdn.discordapp.com/avatars/1/abc.png?size=64"'), "user avatar image");
+  const ch = ctx.renderChannels([{ id: "c", owner_id: "1", owner_name: "Alice", member_count: 1, created_at: "2026-12-12T00:00:00Z",
+    members: [{ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png" }] }]);
+  assert.strictEqual((ch.match(/class="av-img"/g) || []).length, 2, "owner and member chip");
+});

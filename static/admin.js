@@ -70,14 +70,15 @@ function ageSeconds(iso, now) {
  * @param {string} id
  * @param {string} name
  * @param {string} [size] extra class
+ * @param {string} [url] Discord avatar URL, shown over the initials
  * @returns {string}
  */
-function avatar(id, name, size) {
+function avatar(id, name, size, url) {
   const cls = "av adm-av" + (size ? " " + size : "");
   if (!name) return '<span class="' + cls + ' none" aria-hidden="true">?</span>';
   let h = 0;
   for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 8;
-  return '<span class="' + cls + " av-" + h + '" aria-hidden="true">' + escapeHtml(Array.from(name).slice(0, 2).join("").toUpperCase()) + "</span>";
+  return '<span class="' + cls + " av-" + h + '" aria-hidden="true">' + escapeHtml(Array.from(name).slice(0, 2).join("").toUpperCase()) + avatarImg(url, 64) + "</span>";
 }
 
 /**
@@ -106,7 +107,7 @@ function renderUsers(users, tokensByUser, meId, now) {
       const label = name || u.user_id;
       const you = u.user_id === meId;
       const who =
-        '<div class="adm-user">' + avatar(u.user_id, name) + "<div>" +
+        '<div class="adm-user">' + avatar(u.user_id, name, "", u.avatar_url) + "<div>" +
         '<div class="adm-uname">' + (name ? escapeHtml(name) : '<span class="adm-pending">not signed in yet</span>') +
         (u.is_super_admin ? ' <span class="adm-badge-super">super-admin</span>' : "") +
         (you ? ' <span class="adm-badge-you">you</span>' : "") +
@@ -152,15 +153,17 @@ function renderChannels(channels, now) {
   return (channels || [])
     .map((c) => {
       const owner = c.owner_name || c.owner_id;
+      const ownerRow = (c.members || []).find((/** @type {any} */ m) => m.user_id === c.owner_id);
+      const ownerAvatar = ownerRow ? ownerRow.avatar_url : "";
       const members = (c.members || [])
         .map((/** @type {any} */ m) => {
           const n = m.username || m.user_id;
-          return "<li>" + avatar(m.user_id, m.username || "", "adm-av-sm") + escapeHtml(n) +
+          return "<li>" + avatar(m.user_id, m.username || "", "adm-av-sm", m.avatar_url) + escapeHtml(n) +
             (m.user_id === c.owner_id ? ' <span class="adm-own">owner</span>' : "") + "</li>";
         })
         .join("");
       return (
-        '<div class="adm-chan"><div class="adm-chan-top">' + avatar(c.owner_id, c.owner_name || "") +
+        '<div class="adm-chan"><div class="adm-chan-top">' + avatar(c.owner_id, c.owner_name || "", "", ownerAvatar) +
         '<div class="adm-chan-who"><b>' + escapeHtml(owner) + "'s channel</b><span>" + escapeHtml(c.member_count) +
         (c.member_count === 1 ? " member" : " members") + " · started " + escapeHtml(formatAge(c.created_at, now)) + "</span></div>" +
         '<button type="button" class="btn btn-danger btn-sm" data-end-channel="' + escapeHtml(c.id) + '">End</button></div>' +
@@ -546,7 +549,7 @@ async function startAdmin() {
     adminState.me = await api("/api/me");
     const name = String(adminState.me.user.username || "");
     byId("who").textContent = name;
-    byId("top-av").textContent = name.slice(0, 1).toUpperCase();
+    byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(adminState.me.user.avatar_url, 64);
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }

@@ -210,3 +210,31 @@ function confirmButton(btn, confirmLabel, onConfirm) {
     onConfirm();
   });
 }
+
+const DISCORD_CDN = "https://cdn.discordapp.com/";
+
+/**
+ * A Discord profile picture to put inside an initials avatar (`.av`), or ""
+ * when there is none. Only Discord's CDN is accepted. If the image fails to
+ * load it is removed (see the error listener below), so the initials show.
+ * @param {unknown} url
+ * @param {number} [size] pixels requested from Discord
+ * @returns {string}
+ */
+function avatarImg(url, size) {
+  if (typeof url !== "string" || !url.startsWith(DISCORD_CDN)) return "";
+  const src = url + (url.includes("?") ? "&" : "?") + "size=" + (size || 64);
+  return '<img class="av-img" src="' + escapeHtml(src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">';
+}
+
+if (typeof document !== "undefined" && document.addEventListener) {
+  // Image errors do not bubble; listen in the capture phase for every page.
+  document.addEventListener(
+    "error",
+    (e) => {
+      const t = /** @type {any} */ (e.target);
+      if (t && t.tagName === "IMG" && t.classList && t.classList.contains("av-img")) t.remove();
+    },
+    true,
+  );
+}
