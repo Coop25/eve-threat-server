@@ -201,8 +201,8 @@ const state = {
   audio: null,
   /** @type {any} */
   retryTimer: null,
-  /** Renders the empty state if a reopened stream sends no cards. @type {any} */
-  emptyTimer: null,
+  /** Fires onSettled when a reopened stream's first burst has settled. @type {any} */
+  settleTimer: null,
   conn: { text: "Connecting…", ok: false },
   inviteOpen: false,
   membersOpen: false,
@@ -211,14 +211,15 @@ const state = {
 /**
  * Picks the selected system after the cards changed: the system the user
  * clicked when it is live, else the current one while it exists, else the
- * worst. While a stream's first burst settles and the user picked nothing,
- * it is always the worst so far (the burst arrives oldest first).
+ * worst. While a stream's first burst settles, the current selection only
+ * counts when it is the picked system: otherwise it is the worst so far
+ * (the burst arrives oldest first, so the first card would stick).
  */
 function reselect() {
   const cards = [...state.cards.values()];
   let keep = state.selected;
   if (state.wanted != null && state.cards.has(state.wanted)) keep = state.wanted;
-  else if (state.wanted == null && Date.now() < state.settleUntil) keep = null;
+  else if (Date.now() < state.settleUntil) keep = null;
   state.selected = pickSelected(cards, keep);
 }
 
@@ -252,6 +253,37 @@ function updateEdges() {
   ul.classList.toggle("more-right", row && ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2);
 }
 
+/**
+ * Wide layout: "▾ N more" over the column's bottom edge while tiles sit
+ * below its visible area. Not in the sideways row (the edge fades cover
+ * that) or when the column does not scroll (phones).
+ */
+function updateTilesBelow() {
+  const col = byId("tiles-col");
+  const ul = byId("tiles");
+  const hint = byId("tiles-below");
+  if (!col || !ul || !hint) return;
+  let n = 0;
+  if (getComputedStyle(ul).flexDirection === "column" && col.scrollHeight > col.clientHeight + 1) {
+    const edge = col.getBoundingClientRect().bottom;
+    n = moreBelowCount(Array.from(ul.querySelectorAll(".tile")).map((t) => {
+      const r = t.getBoundingClientRect();
+      return r.top + r.height / 2;
+    }), edge);
+  }
+  hint.hidden = n === 0;
+  hint.innerHTML = "<span>" + CHEVRON_DOWN + n + " more</span>";
+}
+
+let tilesBelowFrame = 0;
+function scheduleTilesBelow() {
+  if (tilesBelowFrame) return;
+  tilesBelowFrame = requestAnimationFrame(() => {
+    tilesBelowFrame = 0;
+    updateTilesBelow();
+  });
+}
+
 /** Scrolls the tile row sideways so a partly hidden tile is fully in view. @param {HTMLElement} tile */
 function revealTile(tile) {
   const ul = byId("tiles");
@@ -282,6 +314,7 @@ function renderTiles(list) {
     if (again) again.focus({ preventScroll: true });
   }
   updateEdges();
+  updateTilesBelow();
 }
 
 /** The mouse wheel scrolls the tile row sideways while it can still move that way. @param {WheelEvent} e */
@@ -325,6 +358,7 @@ function toggleCollapsed() {
   }
   applyCollapsed();
   updateEdges();
+  updateTilesBelow();
   updateBelow();
   const sel = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[aria-current="true"]'));
   if (sel) revealTile(sel);
@@ -415,6 +449,9 @@ function onDetailClick(e) {
 
 // ---------- shared rich tooltip (#ftip) for [data-tip] ----------
 
+/** The element the tooltip describes right now. @type {HTMLElement | null} */
+let tipFor = null;
+
 /**
  * Shows the tooltip for an element. data-tip holds tooltip HTML whose
  * server strings were escaped by the builders (scan-render.js); the
@@ -427,6 +464,8 @@ function showTip(el) {
   if (!tip) return;
   tip.innerHTML = el.dataset.tip || "";
   tip.classList.add("on");
+  if (tipFor && tipFor !== el) tipFor.removeAttribute("aria-describedby");
+  tipFor = el;
   el.setAttribute("aria-describedby", "ftip");
   positionFloating(tip, el.getBoundingClientRect());
 }
@@ -434,6 +473,8 @@ function showTip(el) {
 function hideTip() {
   const tip = byId("ftip");
   if (tip) tip.classList.remove("on");
+  if (tipFor) tipFor.removeAttribute("aria-describedby");
+  tipFor = null;
 }
 
 /** @param {EventTarget | null} t */
@@ -670,17 +711,23 @@ function onExpiredEvent(data) {
  * cards from a clean slate (expired cards or the old session's do not
  * linger). The raised memory and the user's pick are kept. The page keeps
  * showing the old cards until the first new one arrives, so a reopen does
- * not flash the empty state; if none arrives while the burst settles, it
- * shows the empty state then.
+ * not flash the empty state (onSettled shows it if none arrives).
  */
 function onStreamOpen() {
   state.cards.clear();
   state.settleUntil = Date.now() + SETTLE_MS;
   reselect();
-  clearTimeout(state.emptyTimer);
-  state.emptyTimer = setTimeout(() => {
-    if (state.cards.size === 0) renderAll();
-  }, SETTLE_MS);
+  clearTimeout(state.settleTimer);
+  state.settleTimer = setTimeout(onSettled, SETTLE_MS);
+}
+
+/**
+ * The first burst after a (re)open has settled: drop a pick whose system
+ * did not come back, and show the empty state if no card came at all.
+ */
+function onSettled() {
+  if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
+  if (state.cards.size === 0) renderAll();
 }
 
 /** @param {string} text @param {boolean} ok */
@@ -869,7 +916,14 @@ async function start() {
   });
   window.addEventListener("resize", () => {
     updateEdges();
+    updateTilesBelow();
     updateBelow();
+  });
+  const col = byId("tiles-col");
+  col.addEventListener("scroll", scheduleTilesBelow, { passive: true });
+  byId("tiles-below").addEventListener("click", () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    col.scrollBy({ top: col.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
   });
   window.addEventListener("resize", relayoutMembers);
   if (document.fonts) void document.fonts.ready.then(relayoutMembers);

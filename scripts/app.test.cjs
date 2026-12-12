@@ -584,3 +584,41 @@ test("a picked system wins the selection back after a stream reopen; unpicked, t
   ctx.onCardEvent(cardEv(quiet));
   assert.strictEqual(state.selected, 2, "the picked system is selected again once it is back");
 });
+
+test("a picked system missing from a reopened stream does not pin the selection", () => {
+  const { ctx, state } = streamApp();
+  const mk = (id, level) => withVerdict(level, { system_id: id, system_name: "S" + id });
+  ctx.onCardEvent(cardEv(mk(5, "quiet")));
+  assert.strictEqual(ctx.selectSystem(5), true);
+  ctx.onStreamOpen(); // e.g. joined another channel; system 5 is not in the new burst
+  ctx.onCardEvent(cardEv(mk(1, "quiet")));
+  ctx.onCardEvent(cardEv(mk(2, "danger")));
+  assert.strictEqual(state.selected, 2, "the burst ends on the worst system");
+  ctx.onSettled();
+  assert.strictEqual(state.wanted, null, "a pick that did not come back is dropped when the burst settles");
+  ctx.onCardEvent(cardEv(mk(5, "quiet")));
+  assert.strictEqual(state.selected, 2, "a later return does not steal the selection");
+});
+
+test("the tooltip's aria-describedby is removed when it hides", () => {
+  const ctx = loadApp();
+  const attrs = {};
+  const el = {
+    dataset: { tip: "<p>x</p>" },
+    setAttribute: (k, v) => { attrs[k] = v; },
+    removeAttribute: (k) => { delete attrs[k]; },
+    getBoundingClientRect: () => ({ left: 10, top: 100, bottom: 120, width: 20, height: 20 }),
+  };
+  const tip = { innerHTML: "", offsetWidth: 300, offsetHeight: 80, style: {}, classList: { add() {}, remove() {} } };
+  ctx.document = { ...ctx.document, getElementById: (id) => (id === "ftip" ? tip : null) };
+  ctx.window = { innerWidth: 1000, innerHeight: 800 };
+  ctx.showTip(el);
+  assert.strictEqual(attrs["aria-describedby"], "ftip");
+  ctx.hideTip();
+  assert.strictEqual(attrs["aria-describedby"], undefined);
+});
+
+test("the detail is not an aria-live region", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "static", "index.html"), "utf8");
+  assert.ok(/<main class="col detail" id="detail">/.test(html), "detail without aria-live");
+});
