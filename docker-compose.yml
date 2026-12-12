@@ -85,8 +85,6 @@ services:
     networks:
       ets:
         ipv4_address: 172.28.0.2
-    profiles:
-      - tunnel
 
 # A fixed subnet gives cloudflared a fixed address, so the app can trust the
 # CF-Connecting-IP header from that one address only (never a whole range).

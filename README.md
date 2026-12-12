@@ -18,7 +18,7 @@ its own project in such tools.
 
 ```sh
 cp .env.example .env    # then fill it in (see below)
-docker compose --profile tunnel up -d   # Postgres + app + Cloudflare Tunnel
+docker compose up -d    # Postgres + app + Cloudflare Tunnel
 ```
 
 The stack publishes **no host ports**: cloudflared reaches the app inside the
@@ -64,8 +64,10 @@ Behind HTTPS (the tunnel) set `ETS_COOKIE_SECURE=true`.
 2. Add a public hostname (e.g. `threat.example.com`) whose service is
    **`http://app:8080`**: cloudflared runs inside the compose network and
    reaches the app by its service name.
-3. Start with `docker compose --profile tunnel up -d`. cloudflared waits for
-   the app's health check.
+3. Start with `docker compose up -d`. cloudflared always starts with the
+   stack and waits for the app's health check. Without a valid
+   `CLOUDFLARE_TUNNEL_TOKEN` it keeps restarting; if you don't use the tunnel
+   at all, start the stack with `--scale cloudflared=0`.
 
 Login is rate limited per client IP. Behind the tunnel every request arrives
 from cloudflared, so compose pins cloudflared to `172.28.0.2` on its own
