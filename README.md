@@ -34,3 +34,5 @@ npx --yes -p typescript@5.9.3 tsc -p tsconfig.json
 `docker compose --profile tunnel up -d` adds Cloudflare Tunnel (set
 `CLOUDFLARE_TUNNEL_TOKEN`). See `.env.example` for every setting. Health check:
 `GET /healthz`.
+
+Login rate limiting is per client IP. Behind the tunnel every request arrives from cloudflared, so compose pins cloudflared to `172.28.0.2` on its own network and sets `ETS_TRUSTED_PROXIES` to that address and `ETS_CLIENT_IP_HEADER` to `CF-Connecting-IP`. The header is trusted only from the listed proxies; from anyone else it is ignored, so a client cannot choose its own bucket. Without this, all users would share one bucket and one noisy client could block everyone's login.

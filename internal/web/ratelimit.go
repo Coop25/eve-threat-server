@@ -62,7 +62,10 @@ func (rl *rateLimiter) allow(key string) bool {
 
 // clientIP is the caller's address for abuse controls. The forwarding header
 // (CF-Connecting-IP unless configured) is believed only when the connection
-// comes from a trusted proxy; anyone else could pick their own bucket.
+// comes from a trusted proxy; anyone else could pick their own bucket. For a
+// comma-separated list (X-Forwarded-For) the right-most entry that is not
+// itself a trusted proxy is the client: entries further left are whatever the
+// client chose to send.
 func (a *authService) clientIP(r *http.Request) string {
 	peer := strings.TrimSpace(r.RemoteAddr)
 	if host, _, err := net.SplitHostPort(peer); err == nil {
@@ -72,34 +75,61 @@ func (a *authService) clientIP(r *http.Request) string {
 	if header == "" {
 		header = "CF-Connecting-IP"
 	}
-	v := strings.TrimSpace(r.Header.Get(header))
-	if v == "" || len(a.cfg.TrustedProxies) == 0 {
+	if len(a.cfg.TrustedProxies) == 0 || !a.trusted(peer) {
 		return peer
 	}
-	p, err := netip.ParseAddr(peer)
-	if err != nil {
-		return peer
-	}
-	trusted := false
-	for _, pre := range a.cfg.TrustedProxies {
-		if pre.Contains(p.Unmap()) {
-			trusted = true
-			break
+	values := strings.Split(strings.Join(r.Header.Values(header), ","), ",")
+	for i := len(values) - 1; i >= 0; i-- {
+		v := strings.TrimSpace(values[i])
+		if v == "" {
+			continue
+		}
+		addr, err := netip.ParseAddr(v)
+		if err != nil {
+			return peer // unparseable: do not guess
+		}
+		if !a.trusted(addr.String()) {
+			return addr.Unmap().String()
 		}
 	}
-	if !trusted {
-		return peer
-	}
-	if c, err := netip.ParseAddr(strings.TrimSpace(strings.Split(v, ",")[0])); err == nil {
-		return c.Unmap().String()
-	}
 	return peer
+}
+
+func (a *authService) trusted(ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range a.cfg.TrustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// limiterKey buckets IPv6 clients by /64 (one subscriber typically owns a
+// whole /64, so per-address buckets would be free to rotate). IPv4 and
+// IPv4-mapped addresses key as plain IPv4.
+func limiterKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		if p, err := addr.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return addr.String()
 }
 
 // rateLimitByIP throttles a pre-auth handler per client IP.
 func (s *Server) rateLimitByIP(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.limiter.allow(s.auth.clientIP(r)) {
+		if !s.limiter.allow(limiterKey(s.auth.clientIP(r))) {
 			w.Header().Set("Retry-After", "60")
 			writeError(w, http.StatusTooManyRequests, "too many requests; slow down and try again shortly")
 			return

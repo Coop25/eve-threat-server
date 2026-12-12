@@ -13,6 +13,7 @@ services:
       retries: 20
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks: [ets]
 
   app:
     image: ${ETS_IMAGE:-ghcr.io/coop25/eve-threat-server:latest}
@@ -39,6 +40,10 @@ services:
       ETS_SESSION_SECRET: ${ETS_SESSION_SECRET:-}
       ETS_SUPER_ADMIN_USER_IDS: ${ETS_SUPER_ADMIN_USER_IDS:-}
       ETS_COOKIE_SECURE: ${ETS_COOKIE_SECURE:-false}
+      # Only cloudflared (fixed address on the ets network) is trusted to say
+      # who the client is; see the comment on the network below.
+      ETS_TRUSTED_PROXIES: ${ETS_TRUSTED_PROXIES:-172.28.0.2}
+      ETS_CLIENT_IP_HEADER: ${ETS_CLIENT_IP_HEADER:-CF-Connecting-IP}
       ETS_R2Z2_RPS: ${ETS_R2Z2_RPS:-4}
       ETS_ZKILL_API_INTERVAL: ${ETS_ZKILL_API_INTERVAL:-2s}
       ETS_BACKFILL_DAYS: ${ETS_BACKFILL_DAYS:-365}
@@ -47,6 +52,7 @@ services:
       ETS_INGEST_LIVE: ${ETS_INGEST_LIVE:-true}
       ETS_INGEST_BACKFILL: ${ETS_INGEST_BACKFILL:-true}
       ETS_ENRICHMENT: ${ETS_ENRICHMENT:-true}
+    networks: [ets]
     ports:
       - "${ETS_HOST_PORT:-8080}:8080"
       # Always published, but inert unless ETS_LOCAL_ADDR is also set to a
@@ -70,8 +76,21 @@ services:
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
     environment:
       CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks:
+      ets:
+        ipv4_address: 172.28.0.2
     profiles:
       - tunnel
+
+# A fixed subnet gives cloudflared a fixed address, so the app can trust the
+# CF-Connecting-IP header from that one address only (never a whole range).
+# If 172.28.0.0/24 clashes with your network, change the subnet and the
+# cloudflared address together and set ETS_TRUSTED_PROXIES to match.
+networks:
+  ets:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   postgres_data:
