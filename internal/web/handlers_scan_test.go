@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,13 +21,52 @@ const (
 	sysJita int32 = 30000142
 )
 
-// fakeCards scores every card quiet; the hash is the pilot list.
-type fakeCards struct{}
+// fakeCards scores every card quiet; the hash is the pilot list. A partial
+// card lists every name as pending. While gate is set, CardWithProgress waits
+// for it to close before it reports progress and scores.
+type fakeCards struct {
+	mu   sync.Mutex
+	gate chan struct{}
+}
 
-func (fakeCards) Card(_ context.Context, names []string, sys int32, _ threat.Settings) (scan.Card, error) {
+func (f *fakeCards) Card(_ context.Context, names []string, sys int32, _ threat.Settings) (scan.Card, error) {
 	c := scan.Card{SystemID: sys, Hash: strings.Join(names, ",")}
 	c.Result.Verdict.Level = threat.VerdictQuiet
 	return c, nil
+}
+
+func (f *fakeCards) QuickCard(ctx context.Context, names []string, sys int32, set threat.Settings) (scan.Card, error) {
+	c, err := f.Card(ctx, names, sys, set)
+	c.Partial, c.Pending = true, names
+	c.Result.Verdict.Level = threat.VerdictUnknown
+	return c, err
+}
+
+func (f *fakeCards) CardWithProgress(ctx context.Context, names []string, sys int32, set threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+	f.mu.Lock()
+	gate := f.gate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return scan.Card{}, ctx.Err()
+		}
+	}
+	if onProgress != nil {
+		onProgress(scan.StageNames, len(names), len(names))
+		onProgress(scan.StageHistory, 0, 0)
+	}
+	return f.Card(ctx, names, sys, set)
+}
+
+// hold makes scoring wait until the returned release is called.
+func (f *fakeCards) hold() (release func()) {
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.gate = gate
+	f.mu.Unlock()
+	return sync.OnceFunc(func() { close(gate) })
 }
 
 type sseEvent struct {
@@ -109,7 +149,21 @@ func (c *client) openStream() *stream {
 	return s
 }
 
+// next returns the next event that is not scan progress or a partial card
+// (a new scan sends those before its final card; see nextAny).
 func (s *stream) next() sseEvent {
+	s.t.Helper()
+	for {
+		ev := s.nextAny()
+		if ev.typ == "scan_progress" || ev.typ == "card" && strings.Contains(ev.data, `"partial":true`) {
+			continue
+		}
+		return ev
+	}
+}
+
+// nextAny returns the next event of any kind.
+func (s *stream) nextAny() sseEvent {
 	s.t.Helper()
 	select {
 	case ev, ok := <-s.events:
@@ -600,4 +654,118 @@ func TestChannelMembersUpdateLive(t *testing.T) {
 	if ev := st.next(); ev.typ != "members_changed" {
 		t.Fatalf("after leave: event = %+v, want members_changed", ev)
 	}
+}
+
+// postAsync sends a request from a goroutine and returns the status once it
+// answers.
+func (c *client) postAsync(path, body string) <-chan int {
+	done := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodPost, c.e.app.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
+		if err != nil {
+			done <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		done <- resp.StatusCode
+	}()
+	return done
+}
+
+// A big scan takes seconds to score: the request answers at once, and the
+// stream carries the progress, the partial card and then the final card.
+func TestPostScanAnswersBeforeScoringFinishes(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plain, _ := mintToken(t, admin, "pc")
+	st := admin.openStream()
+	release := e.cards.hold()
+	defer release()
+
+	select {
+	case code := <-admin.postAsync("/api/scans", `{"text":"Bob\nAlice","system":"Tama"}`):
+		if code != http.StatusOK {
+			t.Fatalf("POST /api/scans = %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("POST /api/scans waited for the card to be scored")
+	}
+
+	ev := st.nextAny()
+	if want := `{"system_id":30002813,"stage":"names","done":0,"total":2}`; ev.typ != "scan_progress" || ev.data != want {
+		t.Fatalf("first event = %+v, want scan_progress %s", ev, want)
+	}
+	partial := st.nextAny().card(t)
+	if !partial.Card.Partial || strings.Join(partial.Card.Pending, ",") != "Bob,Alice" || partial.Raised || partial.Scan.ID == 0 {
+		t.Fatalf("partial card = %+v", partial)
+	}
+	st.quiet() // scoring is held
+
+	release()
+	for _, want := range []string{
+		`{"system_id":30002813,"stage":"names","done":2,"total":2}`,
+		`{"system_id":30002813,"stage":"history","done":0,"total":0}`,
+	} {
+		if ev := st.nextAny(); ev.typ != "scan_progress" || ev.data != want {
+			t.Fatalf("event = %+v, want scan_progress %s", ev, want)
+		}
+	}
+	final := st.nextAny().card(t)
+	if final.Card.Partial || final.Card.Hash != "Bob,Alice" || final.SystemID != sysTama {
+		t.Fatalf("final card = %+v", final)
+	}
+
+	// The desktop endpoint answers at once too, and still says whether a
+	// page is open.
+	release = e.cards.hold()
+	defer release()
+	got := make(chan desktopResp, 1)
+	go func() { got <- e.desktopOK(plain, `{"text":"Carol","system":"Jita"}`) }()
+	select {
+	case v := <-got:
+		if !v.Delivered {
+			t.Fatalf("desktop response = %+v", v)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("POST /api/v1/scans waited for the card to be scored")
+	}
+	release()
+	if d := st.next().card(t); d.SystemID != sysJita || d.Card.Hash != "Carol" {
+		t.Fatalf("desktop final card = %+v", d)
+	}
+}
+
+// The paste box answers before scoring, so it is rate-limited per user like
+// the desktop endpoint (1 a second, bursts of 5).
+func TestPostScanRateLimitedPerUser(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	// A slow machine must not refill the bucket between requests.
+	e.freeze(time.Now())
+	for range 5 {
+		admin.mustStatus(200, "POST", "/api/scans", `{"text":"Bob"}`)
+	}
+	req, _ := http.NewRequest(http.MethodPost, e.app.URL+"/api/scans", strings.NewReader(`{"text":"Bob"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("sixth paste scan = %d, want 429", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "1" {
+		t.Fatalf("Retry-After = %q", ra)
+	}
+	if out := admin.mustStatus(429, "POST", "/api/scans", `{"text":"Bob"}`); !strings.Contains(out, "too many scans") {
+		t.Fatalf("429 body = %s", out)
+	}
+	// Buckets are per user.
+	u.mustStatus(200, "POST", "/api/scans", `{"text":"Bob"}`)
 }

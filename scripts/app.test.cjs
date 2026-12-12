@@ -758,3 +758,125 @@ test("member chips show the Discord avatar over the initials", () => {
   const plain = app.memberChip({ user_id: "2", username: "Bob", avatar_url: "" }, 1, "1");
   assert.doesNotMatch(plain, /<img/);
 });
+
+// ---------- scan progress and partial cards ----------
+
+function pendingRow(name, over = {}) {
+  return row({ character_id: 0, name, resolved: false, pending: true, level: "unknown", hunter: false, kills: 0, last_kill: null,
+    corp_name: "", alliance_name: "", zkill_url: "", corp_zkill_url: "", alliance_zkill_url: "", ...over });
+}
+
+test("progressText says what the scan is doing, with thousands separators", () => {
+  assert.strictEqual(app.progressText({ stage: "names", done: 1500, total: 3120 }), "Looking up names 1,500 / 3,120");
+  assert.strictEqual(app.progressText({ stage: "names", done: 0, total: 7 }), "Looking up names 0 / 7");
+  assert.strictEqual(app.progressText({ stage: "history", done: 0, total: 0 }), "Checking kill history");
+});
+
+test("renderTile shows a progress bar while its system is being scanned", () => {
+  const c = withVerdict("quiet", { rows: [row({ level: "low", hunter: false })] });
+  const html = app.renderTile(c, { selected: false, progress: { stage: "names", done: 1500, total: 3000 } });
+  assert.ok(html.includes('class="prog"') && html.includes("width:50%"), html);
+  assert.ok(html.includes("Looking up names 1,500 / 3,000"), html);
+  assert.ok(!/<div/.test(html), "a tile is a button: spans only");
+  const history = app.renderTile(c, { selected: false, progress: { stage: "history", done: 0, total: 0 } });
+  assert.ok(history.includes("prog prog-busy") && history.includes("Checking kill history"), history);
+  assert.ok(!app.renderTile(c, { selected: false }).includes('class="prog'), "no bar without progress");
+});
+
+test("renderScanningTile stands in for a system with no card yet", () => {
+  const html = app.renderScanningTile(30002813, { stage: "names", done: 0, total: 3120, names: 3120 }, "<Tama>");
+  assert.ok(html.includes("&lt;Tama&gt;") && !html.includes("<Tama>"), html);
+  assert.ok(html.includes("Scanning 3,120 capsuleers…"), html);
+  assert.ok(html.includes('data-system="30002813"') && html.includes('class="prog"'), html);
+  assert.ok(html.includes(">SCANNING<"), "the badge is a word, not only a colour");
+  const unnamed = app.renderScanningTile(0, { stage: "names", done: 0, total: 1, names: 1 }, "");
+  assert.ok(unnamed.includes("Scanning…") && unnamed.includes("Scanning 1 capsuleer…"), unnamed);
+});
+
+test("renderRow shows a pending capsuleer as looking up, with no threat badge", () => {
+  const html = app.renderRow(pendingRow("New <Guy>"), undefined, SETTINGS);
+  assert.ok(html.includes("looking up…") && html.includes("row-pending"), html);
+  assert.ok(!html.includes("lvl-unknown") && !html.includes(">UNKNOWN<"), "pending is not unknown");
+  assert.ok(html.includes("New &lt;Guy&gt;") && !html.includes("<Guy>"), html);
+});
+
+test("renderDetail of a partial card: pending rows last, counted apart, progress on top", () => {
+  const c = withVerdict("danger", {
+    partial: true,
+    pending: ["Ann", "Zed"],
+    rows: [pendingRow("Zed"), row({ level: "low", hunter: false, character_id: 5, name: "Lowly" }), pendingRow("Ann"), row()],
+  });
+  const html = app.renderDetail(c, detailOpts({ progress: { stage: "names", done: 500, total: 1200 } }));
+  const order = ["Bob Hunter", "Lowly", "Zed", "Ann"].map((n) => html.indexOf(">" + n + "<"));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "resolved rows first, then pending: " + order);
+  assert.ok(html.includes('s-pending"><span class="n">2</span><span class="l">Looking up'), html);
+  assert.ok(html.includes('s-unknown"><span class="n">0</span>'), "pending rows are not unknown");
+  assert.ok(html.indexOf("d-prog") < html.indexOf("d-head") && html.includes("Looking up names 500 / 1,200"), "progress line at the top");
+  assert.ok(!app.renderDetail(withVerdict("quiet"), detailOpts()).includes("d-prog"), "no progress line without progress");
+  assert.ok(!app.renderDetail(withVerdict("quiet"), detailOpts()).includes("s-pending"), "no looking-up count on a final card");
+});
+
+test("a partial card never alerts and never feeds the raised memory", () => {
+  const { ctx, state } = streamApp();
+  let beeps = 0;
+  ctx.beep = () => { beeps++; };
+  state.settings = { alert_sound: true };
+  const scan1 = { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" };
+  const scan2 = { submitted_by: "u1", created_at: "2026-12-11T10:04:00Z" };
+  ctx.onCardEvent(cardEv(withVerdict("caution", { rows: [row({ level: "caution" })], scan: scan1 })));
+  const memory = JSON.stringify([...state.raisedMemory.get(30002813).levels]);
+
+  ctx.onCardEvent(cardEv(withVerdict("danger", { partial: true, rows: [row({ level: "high" })], scan: scan2 }), { raised: true }));
+  assert.strictEqual(beeps, 0, "a partial danger card is silent");
+  assert.strictEqual(JSON.stringify([...state.raisedMemory.get(30002813).levels]), memory, "raised memory untouched");
+  assert.strictEqual(state.cards.get(30002813).raisedFrom.size, 0);
+  assert.strictEqual(app.shouldAlert({ card: withVerdict("danger", { partial: true }), isNew: true, raised: true }, { alert_sound: true }), false);
+
+  ctx.onCardEvent(cardEv(withVerdict("danger", { rows: [row({ level: "high" })], scan: scan2 }), { raised: true }));
+  assert.strictEqual(beeps, 1, "the final card alerts");
+  assert.strictEqual(JSON.stringify([...state.cards.get(30002813).raisedFrom]), JSON.stringify([[1, "caution"]]));
+});
+
+test("a new system's final card still counts as new after its partial card", () => {
+  const { ctx, state } = streamApp();
+  let beeps = 0;
+  ctx.beep = () => { beeps++; };
+  state.settings = { alert_sound: true };
+  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, partial: true, rows: [row()] })));
+  assert.strictEqual(beeps, 0);
+  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, rows: [row()] })));
+  assert.strictEqual(beeps, 1, "new danger system alerts once its final card arrives");
+  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, rows: [row()] })));
+  assert.strictEqual(beeps, 1, "a re-send is not new");
+});
+
+test("scan progress is kept per system and cleared by the final card or after 60 s", () => {
+  const { ctx, state } = streamApp();
+  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "names", done: 0, total: 3120 }));
+  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "names", done: 500, total: 1200 }));
+  let p = state.progress.get(7);
+  assert.strictEqual(p.stage, "names");
+  assert.strictEqual(p.done, 500);
+  assert.strictEqual(p.names, 3120, "the capsuleer count comes from the first report");
+  ctx.onProgressEvent("not json");
+  ctx.onCardEvent(cardEv(withVerdict("quiet", { system_id: 7, partial: true })));
+  assert.ok(state.progress.has(7), "a partial card keeps the progress");
+  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "history", done: 0, total: 0 }));
+  ctx.onCardEvent(cardEv(withVerdict("quiet", { system_id: 7 })));
+  assert.ok(!state.progress.has(7), "the final card clears it");
+
+  const map = new Map([[1, { stage: "names", done: 1, total: 2, names: 2, at: 1000 }], [2, { stage: "history", done: 0, total: 0, names: 2, at: 50000 }]]);
+  assert.strictEqual(app.pruneProgress(map, 61000), true);
+  assert.deepStrictEqual([...map.keys()], [2], "60 s without news drops it");
+  assert.strictEqual(app.pruneProgress(map, 61000), false);
+  ctx.onProgressEvent(JSON.stringify({ system_id: 9, stage: "names", done: 0, total: 3 }));
+  ctx.onStreamOpen();
+  assert.strictEqual(state.progress.size, 0, "a reopened stream starts without progress");
+});
+
+test("the progress bar's stripes stop for reduced motion", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.ok(/@keyframes prog-stripes/.test(css), "busy bars animate");
+  const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g) || [];
+  assert.ok(reduced.some((b) => /\.prog/.test(b)), "a reduced-motion rule covers the progress bar");
+});

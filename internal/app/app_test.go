@@ -300,7 +300,8 @@ func TestAppStartsAndServes(t *testing.T) {
 			switch {
 			case strings.HasPrefix(line, "event: "):
 				event = strings.TrimPrefix(line, "event: ")
-			case strings.HasPrefix(line, "data: ") && event == "card":
+			case strings.HasPrefix(line, "data: ") && event == "card" && !strings.Contains(line, `"partial":true`):
+				// Final cards only: a new scan's partial card comes first.
 				cards <- strings.TrimPrefix(line, "data: ")
 			}
 		}

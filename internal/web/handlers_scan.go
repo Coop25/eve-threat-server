@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,8 +61,10 @@ func (s *Server) resolveSystem(raw json.RawMessage) (int32, error) {
 	return 0, errUnknownSystem
 }
 
-// submitScan parses text, stores the scan in the user's current session and
-// publishes it to the session's open pages.
+// submitScan parses text, stores the scan in the user's current session,
+// makes it the session's card for its system and scores and publishes it to
+// the session's open pages in the background: a big local takes seconds to
+// score, and the pages follow it through scan_progress events.
 func (s *Server) submitScan(ctx context.Context, userID, text string, systemID int32, character, source string) (store.Session, error) {
 	names, err := scan.ParseNamesWithin(text, s.deps.ScanLimits)
 	if err != nil {
@@ -78,10 +81,13 @@ func (s *Server) submitScan(ctx context.Context, userID, text string, systemID i
 	if err != nil {
 		return store.Session{}, err
 	}
-	// Other pages must get the card even if this request goes away.
+	// The pages must get the card after this request has answered.
+	publish := s.deps.Hub.BeginScan(sc)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTimeout)
-	defer cancel()
-	s.deps.Hub.PublishScan(pctx, sc)
+	go func() {
+		defer cancel()
+		publish(pctx)
+	}()
 	return cur, nil
 }
 
@@ -111,6 +117,14 @@ func (s *Server) handlePostScan(w http.ResponseWriter, r *http.Request) {
 	systemID, err := s.resolveSystem(body.System)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	// The request answers before the scan is scored, so nothing else holds
+	// a user back: the same limit as a desktop token, per user. Checked
+	// after validation so a mistyped request does not use up the burst.
+	if ok, wait := s.tokenLimit.allow("user:"+sess.UserID, s.deps.Now()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(wait.Seconds())))))
+		writeError(w, http.StatusTooManyRequests, "too many scans; slow down")
 		return
 	}
 	cur, err := s.submitScan(r.Context(), sess.UserID, body.Text, systemID, "", "paste")

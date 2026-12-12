@@ -14,6 +14,8 @@
 const SETTLE_MS = 2500;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
+/** A scan's progress with no news for this long is dropped (its card never came). */
+const PROGRESS_STALE_MS = 60 * 1000;
 
 /**
  * Tab title from the worst verdict across the cards, e.g. "⚠ 2 HIGH · Tama".
@@ -50,13 +52,14 @@ function tabTitle(cards) {
 
 /**
  * Whether the alert sound should play for a card event: a new danger card, or
- * a card whose verdict was raised to danger, with the sound enabled.
+ * a card whose verdict was raised to danger, with the sound enabled. A partial
+ * card (names still being looked up) never alerts; its final card does.
  * @param {{ card?: any, raised?: boolean, isNew?: boolean }} event
  * @param {{ alert_sound?: boolean } | null | undefined} settings
  * @returns {boolean}
  */
 function shouldAlert(event, settings) {
-  if (!settings || !settings.alert_sound || !event || !event.card) return false;
+  if (!settings || !settings.alert_sound || !event || !event.card || event.card.partial) return false;
   if (verdictOf(event.card).level !== "danger") return false;
   return Boolean(event.isNew || event.raised);
 }
@@ -183,8 +186,12 @@ const state = {
   showLow: true,
   /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
   raisedMemory: new Map(),
+  /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
+  progress: new Map(),
+  /** System names seen on cards, for a scanning system that has no card yet. @type {Map<number, string>} */
+  systemNames: new Map(),
   collapsed: readCollapsed(),
-  /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any} | null} */
+  /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any, progress: any} | null} */
   detailFor: null,
   /** @type {any} */
   me: null,
@@ -295,6 +302,18 @@ function revealTile(tile) {
   updateEdges();
 }
 
+/**
+ * Systems being scanned that have no card yet, newest first, as stand-in tiles.
+ * @returns {string}
+ */
+function scanningTiles() {
+  return [...state.progress.entries()]
+    .filter(([id]) => !state.cards.has(id))
+    .sort((a, b) => b[1].at - a[1].at)
+    .map(([id, p]) => renderScanningTile(id, p, state.systemNames.get(id) || ""))
+    .join("");
+}
+
 /** @param {any[]} list sorted cards */
 function renderTiles(list) {
   const ul = byId("tiles");
@@ -304,8 +323,9 @@ function renderTiles(list) {
   const active = /** @type {HTMLElement | null} */ (document.activeElement);
   const focused = active && ul.contains(active) ? active.dataset.system : undefined;
   const left = ul.scrollLeft;
-  ul.innerHTML = list.length
-    ? list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now })).join("")
+  const scanning = scanningTiles();
+  ul.innerHTML = list.length || scanning
+    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id) })).join("")
     : renderSystemsEmpty();
   ul.scrollLeft = left;
   byId("tiles-n").textContent = String(list.length);
@@ -389,7 +409,8 @@ function renderDetailArea(force) {
     state.detailFor = null;
     return;
   }
-  if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings) return;
+  const progress = state.progress.get(card.system_id) || null;
+  if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings && prev.progress === progress) return;
   const oldWrap = byId("tbl-wrap");
   const same = Boolean(prev && prev.card && prev.card.system_id === card.system_id);
   const keepScroll = same && oldWrap ? oldWrap.scrollTop : 0;
@@ -401,8 +422,9 @@ function renderDetailArea(force) {
     showLow: state.showLow,
     raised: card.raisedFrom,
     settings: state.settings,
+    progress: progress || undefined,
   });
-  state.detailFor = { card, showLow: state.showLow, settings: state.settings };
+  state.detailFor = { card, showLow: state.showLow, settings: state.settings, progress };
   const wrap = byId("tbl-wrap");
   if (wrap) {
     wrap.scrollTop = keepScroll;
@@ -582,6 +604,7 @@ function renderAll() {
 
 function tickAges() {
   const now = Date.now();
+  if (pruneProgress(state.progress, now)) renderAll();
   for (const el of document.querySelectorAll("time.age[data-age]")) {
     el.textContent = formatAge(el.getAttribute("data-age"), now);
   }
@@ -752,7 +775,50 @@ function armAudio() {
   if (Ctor) state.audio = new Ctor();
 }
 
-/** @param {string} data */
+/**
+ * Drops scan progress with no news for PROGRESS_STALE_MS.
+ * @param {Map<number, any>} progress
+ * @param {number} now epoch ms
+ * @returns {boolean} whether anything was dropped
+ */
+function pruneProgress(progress, now) {
+  let changed = false;
+  for (const [id, p] of progress) {
+    if (now - p.at >= PROGRESS_STALE_MS) {
+      progress.delete(id);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * A scan of a system is being scored: remember how far it got. The first
+ * report (names, 0 done) carries how many capsuleers the scan has.
+ * @param {string} data
+ */
+function onProgressEvent(data) {
+  let ev;
+  try {
+    ev = JSON.parse(data);
+  } catch {
+    return;
+  }
+  if (!ev || typeof ev.system_id !== "number") return;
+  const prev = state.progress.get(ev.system_id);
+  const done = Number(ev.done) || 0;
+  const total = Number(ev.total) || 0;
+  const names = ev.stage === "names" && done === 0 ? total : prev ? prev.names : total;
+  state.progress.set(ev.system_id, { stage: String(ev.stage || ""), done, total, names, at: Date.now() });
+  renderAll();
+}
+
+/**
+ * A card arrived. A partial card (names still being looked up) is shown but
+ * never alerts and is left out of the raised memory; the final card clears
+ * the system's progress. A system counts as new until its first final card.
+ * @param {string} data
+ */
 function onCardEvent(data) {
   let ev;
   try {
@@ -761,9 +827,16 @@ function onCardEvent(data) {
     return;
   }
   if (!ev || !ev.card) return;
-  const isNew = !state.cards.has(ev.system_id) && Date.now() > state.settleUntil;
-  const card = Object.assign({}, ev.card, { system_id: ev.system_id, scan: ev.scan || null });
-  card.raisedFrom = trackRaised(state.raisedMemory, card);
+  const prev = state.cards.get(ev.system_id);
+  const firstSight = !prev || Boolean(prev.partial && prev.firstSight);
+  const isNew = firstSight && Date.now() > state.settleUntil;
+  const card = Object.assign({}, ev.card, { system_id: ev.system_id, scan: ev.scan || null, firstSight });
+  if (card.partial) card.raisedFrom = new Map();
+  else {
+    card.raisedFrom = trackRaised(state.raisedMemory, card);
+    state.progress.delete(ev.system_id);
+  }
+  if (card.system_id && card.system_name) state.systemNames.set(card.system_id, card.system_name);
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
@@ -793,6 +866,7 @@ function onExpiredEvent(data) {
  */
 function onStreamOpen() {
   state.cards.clear();
+  state.progress.clear();
   state.settleUntil = Date.now() + SETTLE_MS;
   reselect();
   clearTimeout(state.settleTimer);
@@ -826,6 +900,7 @@ function connect() {
   });
   es.addEventListener("card", (e) => onCardEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
   // Someone joined or left this channel: refresh the member list.
   es.addEventListener("members_changed", () => void loadSession());

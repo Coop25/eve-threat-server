@@ -35,6 +35,16 @@ type streamEventJSON struct {
 	Scan     *streamScanJSON `json:"scan,omitempty"`
 }
 
+// streamProgressJSON is a "scan_progress" event's data: a new scan of the
+// system is being scored; stage is "names" (done of total names looked up)
+// or "history" (0/0).
+type streamProgressJSON struct {
+	SystemID int32  `json:"system_id"`
+	Stage    string `json:"stage"`
+	Done     int    `json:"done"`
+	Total    int    `json:"total"`
+}
+
 type hubEpochKey struct{}
 
 // withHubEpoch records the hub's epoch before the access check, so a user
@@ -124,7 +134,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]string) streamEventJSON {
+func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]string) any {
+	if ev.Type == live.EventScanProgress {
+		return streamProgressJSON{SystemID: ev.SystemID, Stage: ev.Stage, Done: ev.Done, Total: ev.Total}
+	}
 	out := streamEventJSON{SystemID: ev.SystemID, Raised: ev.Raised, Card: ev.Card}
 	if ev.Scan == nil {
 		return out
