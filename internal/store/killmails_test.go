@@ -308,3 +308,41 @@ func TestSinceCutoffExcludesOlder(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityActivitySince(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := func(char, corp, ally int64) killmail.Attacker {
+		return killmail.Attacker{CharacterID: char, CorporationID: corp, AllianceID: ally}
+	}
+	kms := []killmail.Killmail{
+		// Two attackers of corp 110 on one killmail count once; ganked.
+		testKM(1, now.Add(-time.Hour), killmail.SourceLive, []string{"ganked"}, a(11, 110, 1100), a(12, 110, 1100)),
+		testKM(2, now.Add(-2*time.Hour), killmail.SourceLive, nil, a(11, 110, 0)),
+		// Too old.
+		testKM(3, now.Add(-48*time.Hour), killmail.SourceLive, []string{"ganked"}, a(11, 110, 1100)),
+		// Unaffiliated attacker (corp 0, alliance 0) must never match.
+		testKM(4, now.Add(-time.Hour), killmail.SourceLive, []string{"ganked"}, a(13, 0, 0)),
+	}
+	if _, err := s.UpsertKillmails(ctx, kms); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.EntityActivitySince(ctx, []int64{110, 0}, []int64{1100, 0}, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[110] != (EntityActivityCounts{Kills: 2, Ganks: 1}) {
+		t.Fatalf("corp 110: %+v", got[110])
+	}
+	if got[1100] != (EntityActivityCounts{Kills: 1, Ganks: 1}) {
+		t.Fatalf("alliance 1100: %+v", got[1100])
+	}
+	if _, ok := got[0]; ok || len(got) != 2 {
+		t.Fatalf("id 0 leaked: %+v", got)
+	}
+	empty, err := s.EntityActivitySince(ctx, []int64{0}, nil, now.Add(-24*time.Hour))
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty: %+v %v", empty, err)
+	}
+}

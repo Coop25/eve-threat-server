@@ -19,10 +19,6 @@ import (
 const (
 	// entityWindow is how far back corp and alliance activity is looked up.
 	entityWindow = 7 * 24 * time.Hour
-	// entityRowCap is the most entity kill rows counted per corporation or
-	// alliance; reaching it sets EntityActivity.Capped. The store query itself
-	// is not limited.
-	entityRowCap = 5000
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
 	// nearbyJumps is how far JumpsAway is computed.
@@ -92,11 +88,10 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 		}
 	}
 
-	found, unresolved, err := s.r.Resolve(ctx, names)
+	found, _, err := s.r.Resolve(ctx, names)
 	if err != nil {
 		return Card{}, fmt.Errorf("resolve names: %w", err)
 	}
-	card.Unresolved = unresolved
 	byLower := make(map[string]store.Character, len(found))
 	for _, c := range found {
 		byLower[strings.ToLower(c.Name)] = c
@@ -114,6 +109,7 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	for _, n := range names {
 		c, ok := byLower[strings.ToLower(n)]
 		if !ok {
+			card.Unresolved = append(card.Unresolved, n)
 			pilots = append(pilots, threat.PilotInput{Name: n})
 			continue
 		}
@@ -145,31 +141,7 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	if systemID != 0 {
 		near = snap.JumpsWithin(systemID, nearbyJumps)
 	}
-	spaces := map[int32]threat.Space{}
-	facts := make(map[int64][]threat.KillFact, len(charIDs))
-	for _, ak := range aks {
-		k := ak.Killmail
-		sp, ok := spaces[k.SystemID]
-		if !ok {
-			sp = threat.UnknownSpace
-			if sec, known := snap.SystemSecurity(k.SystemID); known {
-				sp = threat.SecurityClass(sec, k.SystemID)
-			}
-			spaces[k.SystemID] = sp
-		}
-		jumps := -1
-		if j, in := near[k.SystemID]; in {
-			jumps = j
-		}
-		g, _ := snap.ShipGroup(ak.ShipTypeID)
-		vg, _ := snap.ShipGroup(k.Victim.ShipTypeID)
-		vc, _ := snap.ShipCategory(k.Victim.ShipTypeID)
-		facts[ak.CharacterID] = append(facts[ak.CharacterID], threat.KillFact{
-			Time: k.Time, JumpsAway: jumps, Space: sp, Labels: k.Labels,
-			AttackerCount: k.AttackerCount, AttackerShipType: ak.ShipTypeID,
-			AttackerShipGroup: g, VictimShipGroup: vg, VictimCategory: vc,
-		})
-	}
+	facts := killFacts(snap, near, aks)
 	for i := range pilots {
 		if pilots[i].Resolved {
 			pilots[i].Kills = facts[pilots[i].CharacterID]
@@ -221,40 +193,49 @@ func zkillURL(kind string, id int64) string {
 	return "https://zkillboard.com/" + kind + "/" + strconv.FormatInt(id, 10) + "/"
 }
 
-// entityRecent counts distinct killmails and ganks per corporation and
-// alliance over the last 7 days. IDs of 0 are dropped first: in the store 0
-// means "none" and would match every unaffiliated attacker.
-func (s *Service) entityRecent(ctx context.Context, corpIDs, allianceIDs []int64, now time.Time) (map[int64]threat.EntityActivity, error) {
-	out := map[int64]threat.EntityActivity{}
-	if len(corpIDs) == 0 && len(allianceIDs) == 0 {
-		return out, nil
+// killFacts turns attacker kills into scoring facts per character. near maps
+// system IDs to jumps from the scanned system (nil when it is unknown).
+func killFacts(snap *staticdata.Snapshot, near map[int32]int, aks []store.AttackerKill) map[int64][]threat.KillFact {
+	spaces := map[int32]threat.Space{}
+	facts := map[int64][]threat.KillFact{}
+	for _, ak := range aks {
+		k := ak.Killmail
+		sp, ok := spaces[k.SystemID]
+		if !ok {
+			sp = threat.UnknownSpace
+			if sec, known := snap.SystemSecurity(k.SystemID); known {
+				sp = threat.SecurityClass(sec, k.SystemID)
+			}
+			spaces[k.SystemID] = sp
+		}
+		jumps := -1
+		if j, in := near[k.SystemID]; in {
+			jumps = j
+		}
+		g, _ := snap.ShipGroup(ak.ShipTypeID)
+		vg, _ := snap.ShipGroup(k.Victim.ShipTypeID)
+		vc, _ := snap.ShipCategory(k.Victim.ShipTypeID)
+		facts[ak.CharacterID] = append(facts[ak.CharacterID], threat.KillFact{
+			Time: k.Time, JumpsAway: jumps, Space: sp, Labels: k.Labels,
+			AttackerCount: k.AttackerCount, AttackerShipType: ak.ShipTypeID,
+			AttackerShipGroup: g, VictimShipGroup: vg, VictimCategory: vc,
+		})
 	}
-	eks, err := s.st.EntityKillsSince(ctx, corpIDs, allianceIDs, now.Add(-entityWindow))
+	return facts
+}
+
+// entityRecent returns each corporation's and alliance's distinct killmails
+// and ganks over the last 7 days, aggregated in SQL. Capped is never set: the
+// counts are exact. IDs of 0 are dropped by the store (0 means "none" there
+// and would match every unaffiliated attacker).
+func (s *Service) entityRecent(ctx context.Context, corpIDs, allianceIDs []int64, now time.Time) (map[int64]threat.EntityActivity, error) {
+	counts, err := s.st.EntityActivitySince(ctx, corpIDs, allianceIDs, now.Add(-entityWindow))
 	if err != nil {
 		return nil, err
 	}
-	for _, ek := range eks {
-		id := ek.CorporationID
-		if id == 0 {
-			id = ek.AllianceID
-		}
-		if id == 0 {
-			continue
-		}
-		a := out[id]
-		if a.Kills >= entityRowCap {
-			a.Capped = true
-			out[id] = a
-			continue
-		}
-		a.Kills++
-		for _, l := range ek.Killmail.Labels {
-			if l == "ganked" {
-				a.Ganks++
-				break
-			}
-		}
-		out[id] = a
+	out := make(map[int64]threat.EntityActivity, len(counts))
+	for id, c := range counts {
+		out[id] = threat.EntityActivity{Kills: c.Kills, Ganks: c.Ganks}
 	}
 	return out, nil
 }

@@ -20,21 +20,24 @@ var (
 	ErrNoNames = errors.New("no character names found")
 )
 
+// lineBreak matches CRLF, a lone CR or a lone LF.
+var lineBreak = regexp.MustCompile(`\r\n|\r|\n`)
+
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 '\-.]{1,35}$`)
 
 // ParseNames extracts character names from a pasted local list. It splits on
-// line breaks, trims spaces and tabs, drops empty and invalid lines, and
+// line breaks, trims spaces, tabs and non-breaking spaces, drops empty and invalid lines, and
 // de-duplicates case-insensitively keeping the first spelling.
 func ParseNames(text string) ([]string, error) {
 	if len(text) > MaxBytes {
 		return nil, ErrTooLarge
 	}
-	lines := strings.Split(text, "\n")
+	lines := lineBreak.Split(text, -1)
 	var names []string
 	seen := map[string]bool{}
 	count := 0
 	for _, l := range lines {
-		l = strings.Trim(strings.TrimSuffix(l, "\r"), " \t")
+		l = strings.Trim(l, " \t ")
 		if l == "" {
 			continue
 		}

@@ -37,3 +37,14 @@ func TestParseNoNames(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLineEndingsAndNBSP(t *testing.T) {
+	got, err := ParseNames("Bob Hunter\rAl Smith\r\u00a0Cy Jones\u00a0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Bob Hunter", "Al Smith", "Cy Jones"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

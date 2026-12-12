@@ -237,6 +237,58 @@ func (s *Store) EntityKillsSince(ctx context.Context, corpIDs, allianceIDs []int
 	return out, rows.Err()
 }
 
+// EntityActivityCounts is a corporation's or alliance's distinct killmails
+// since a cutoff and how many of them are labelled "ganked".
+type EntityActivityCounts struct{ Kills, Ganks int }
+
+// EntityActivitySince counts, per corporation and alliance, the distinct
+// killmails they took part in since the cutoff and the ganked ones. It
+// aggregates in SQL, so no killmail rows are transferred. IDs of 0 ("none")
+// are ignored. Corporation and alliance IDs share one result map; EVE entity
+// IDs do not collide between the two.
+func (s *Store) EntityActivitySince(ctx context.Context, corpIDs, allianceIDs []int64, since time.Time) (map[int64]EntityActivityCounts, error) {
+	corpIDs, allianceIDs = nonZero(corpIDs), nonZero(allianceIDs)
+	out := map[int64]EntityActivityCounts{}
+	if len(corpIDs) == 0 && len(allianceIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+        SELECT a.corporation_id AS id, count(DISTINCT a.killmail_id),
+               count(DISTINCT a.killmail_id) FILTER (WHERE 'ganked' = ANY(k.labels))
+          FROM killmail_attackers a JOIN killmails k USING (killmail_id)
+         WHERE a.corporation_id = ANY($1) AND a.killmail_time >= $3
+         GROUP BY a.corporation_id
+        UNION ALL
+        SELECT a.alliance_id, count(DISTINCT a.killmail_id),
+               count(DISTINCT a.killmail_id) FILTER (WHERE 'ganked' = ANY(k.labels))
+          FROM killmail_attackers a JOIN killmails k USING (killmail_id)
+         WHERE a.alliance_id = ANY($2) AND a.killmail_time >= $3
+         GROUP BY a.alliance_id`, corpIDs, allianceIDs, since)
+	if err != nil {
+		return nil, fmt.Errorf("entity activity: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var c EntityActivityCounts
+		if err := rows.Scan(&id, &c.Kills, &c.Ganks); err != nil {
+			return nil, fmt.Errorf("scan entity activity: %w", err)
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
+}
+
+func nonZero(ids []int64) []int64 {
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id != 0 {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // DeleteKillsBefore removes killmails older than t (attackers cascade) and
 // returns how many killmails were deleted.
 func (s *Store) DeleteKillsBefore(ctx context.Context, t time.Time) (int64, error) {

@@ -18,6 +18,7 @@ var testNow = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 const (
 	sysJita    int32 = 30000142
 	sysNeigh   int32 = 30000144
+	sysFar     int32 = 30009999 // nullsec, not connected to Jita
 	hunterCorp int64 = 5000
 )
 
@@ -42,7 +43,7 @@ func newEnv(t testing.TB) (*store.Store, *staticdata.Snapshot) {
 	st := store.NewTestStore(t)
 	ctx := context.Background()
 	err := st.ReplaceStatic(ctx, "test",
-		[]store.StaticSystem{{ID: sysJita, Name: "Jita", Security: 0.9}, {ID: sysNeigh, Name: "Perimeter", Security: 0.9}},
+		[]store.StaticSystem{{ID: sysJita, Name: "Jita", Security: 0.9}, {ID: sysNeigh, Name: "Perimeter", Security: 0.9}, {ID: sysFar, Name: "Faraway", Security: -0.5}},
 		[]store.StaticNeighbour{{From: sysJita, To: sysNeigh}, {From: sysNeigh, To: sysJita}},
 		[]store.StaticType{{ID: 100, Name: "Hauler", GroupID: 28, CategoryID: 6}, {ID: 200, Name: "Stealth Bomber", GroupID: 834, CategoryID: 6}})
 	if err != nil {
@@ -166,6 +167,172 @@ func TestCardGroupLabelUsesEntityName(t *testing.T) {
 	}
 	if len(card.Result.Groups) != 1 || card.Result.Groups[0].Label != "possible fleet: 2 in Hunters Inc" {
 		t.Fatalf("groups %+v", card.Result.Groups)
+	}
+}
+
+func TestKillFactsEnrichment(t *testing.T) {
+	_, snap := newEnv(t)
+	mk := func(sys int32) store.AttackerKill {
+		k := kill(1, testNow, sys, 1001)
+		return store.AttackerKill{CharacterID: 1001, Killmail: k, ShipTypeID: 200}
+	}
+	aks := []store.AttackerKill{mk(sysJita), mk(sysNeigh), mk(sysFar), mk(12345)}
+	got := killFacts(snap, snap.JumpsWithin(sysJita, nearbyJumps), aks)[1001]
+	wantJumps := []int{0, 1, -1, -1}
+	wantSpace := []threat.Space{threat.Highsec, threat.Highsec, threat.Nullsec, threat.UnknownSpace}
+	if len(got) != 4 {
+		t.Fatalf("facts: %d", len(got))
+	}
+	for i, f := range got {
+		if f.JumpsAway != wantJumps[i] || f.Space != wantSpace[i] {
+			t.Fatalf("fact %d: jumps %d space %s", i, f.JumpsAway, f.Space)
+		}
+	}
+	f := got[0]
+	if f.AttackerShipType != 200 || f.AttackerShipGroup != 834 || f.VictimShipGroup != 28 || f.VictimCategory != 6 {
+		t.Fatalf("ships: %+v", f)
+	}
+	// Unknown system for the scan: no jump data at all.
+	for _, f := range killFacts(snap, nil, aks[:2])[1001] {
+		if f.JumpsAway != -1 {
+			t.Fatalf("jumps without system: %d", f.JumpsAway)
+		}
+	}
+	// Unknown ships map to 0.
+	unk := mk(sysJita)
+	unk.ShipTypeID, unk.Killmail.Victim.ShipTypeID = 999, 998
+	f = killFacts(snap, nil, []store.AttackerKill{unk})[1001][0]
+	if f.AttackerShipGroup != 0 || f.VictimShipGroup != 0 || f.VictimCategory != 0 {
+		t.Fatalf("unknown ships: %+v", f)
+	}
+}
+
+func TestCardCoverageWarning(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	set := threat.DefaultSettings()
+	set.Window = 3 * 24 * time.Hour
+	if err := st.EnsureBackfillRange(ctx, testNow.Add(-set.Window), testNow); err != nil {
+		t.Fatal(err)
+	}
+	// testNow is not the real clock, so mark the days the card will check.
+	for d := testNow.Add(-set.Window); !d.After(testNow); d = d.Add(24 * time.Hour) {
+		if err := st.MarkBackfillDay(ctx, d, "done", 0, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := card.Result.Verdict; v.Level != threat.VerdictQuiet || v.CoverageWarning != "" {
+		t.Fatalf("complete coverage: %+v", v)
+	}
+	if err := st.RecordGap(ctx, testNow.Add(-5*time.Hour), testNow.Add(-4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	card, err = svc.Card(ctx, []string{"Bob Hunter"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
+		t.Fatalf("open gap: %+v", v)
+	}
+}
+
+func TestCardMissingBackfillIsNotQuiet(t *testing.T) {
+	st, snap := newEnv(t) // no backfill rows at all
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(context.Background(), []string{"Bob Hunter"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
+		t.Fatalf("verdict: %+v", v)
+	}
+}
+
+func TestEntityRecentWindowAndGanks(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	old := kill(1, testNow.Add(-8*24*time.Hour), sysJita, 1001)
+	week := kill(2, testNow.Add(-6*24*time.Hour), sysJita, 1001)
+	gank := kill(3, testNow.Add(-time.Hour), sysJita, 1001)
+	gank.Labels = []string{"ganked"}
+	gank.Attackers = append(gank.Attackers, killmail.Attacker{CharacterID: 1002, CorporationID: hunterCorp, ShipTypeID: 200})
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{old, week, gank}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	got, err := svc.entityRecent(ctx, []int64{hunterCorp}, nil, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got[hunterCorp]; a.Kills != 2 || a.Ganks != 1 || a.Capped {
+		t.Fatalf("activity: %+v", a)
+	}
+}
+
+func TestCardZeroEntityIDsIgnored(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	// An unaffiliated attacker (corp 0) with a gank kill.
+	k := kill(1, testNow.Add(-time.Hour), sysJita, 7777)
+	k.Labels = []string{"ganked"}
+	k.Attackers[0].CorporationID = 0
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{k}); err != nil {
+		t.Fatal(err)
+	}
+	r := fakeResolver{chars: map[string]store.Character{"loner one": {ID: 1, Name: "Loner One"}, "loner two": {ID: 2, Name: "Loner Two"}}}
+	svc := NewService(r, st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, []string{"Loner One", "Loner Two"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Watch.Corporations) != 0 || len(card.Watch.Alliances) != 0 {
+		t.Fatalf("watch %+v", card.Watch)
+	}
+	if len(card.Result.Groups) != 0 {
+		t.Fatalf("groups %+v", card.Result.Groups)
+	}
+	got, err := svc.entityRecent(ctx, []int64{0}, []int64{0}, testNow)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("activity for id 0: %+v %v", got, err)
+	}
+}
+
+func TestCardStoreErrorReturned(t *testing.T) {
+	st, snap := newEnv(t)
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings()); err == nil {
+		t.Fatal("expected an error from a cancelled context")
+	}
+}
+
+func TestCardMixedResolvedKeepsOrder(t *testing.T) {
+	st, snap := newEnv(t)
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	names := []string{"Zed Unknown", "Bob Hunter", "Amy Unknown"}
+	card, err := svc.Card(context.Background(), names, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range names {
+		if card.Rows[i].Name != n {
+			t.Fatalf("row %d is %q, want %q", i, card.Rows[i].Name, n)
+		}
+	}
+	if !card.Rows[1].Resolved || card.Rows[0].Resolved || card.Rows[2].Resolved {
+		t.Fatalf("resolved flags wrong: %+v", card.Rows)
+	}
+	if want := []string{"Zed Unknown", "Amy Unknown"}; fmt.Sprint(card.Unresolved) != fmt.Sprint(want) {
+		t.Fatalf("unresolved %v", card.Unresolved)
+	}
+	if card.Result.Verdict.Level == threat.VerdictQuiet {
+		t.Fatalf("verdict must not be quiet: %+v", card.Result.Verdict)
 	}
 }
 
