@@ -332,8 +332,9 @@ func (h *Hub) HasUserPage(sessionID, userID string) bool {
 	return false
 }
 
-// SetOnCardBuilt sets a callback run once for each new scan, with the first
-// card scored for it (not for re-scores, and not once per viewer). Call it
+// SetOnCardBuilt sets a callback run exactly once for each published scan,
+// with the first card scored for it (or one scored with default settings when
+// no page produced one); never for re-scores or once per viewer. Call it
 // before the hub is in use.
 func (h *Hub) SetOnCardBuilt(f func(card scan.Card)) {
 	h.mu.Lock()
@@ -355,9 +356,21 @@ func (h *Hub) PublishScan(ctx context.Context, sc store.Scan) {
 	cb := h.onCardBuilt
 	h.mu.Unlock()
 	card, ok := h.scoreAndDeliver(ctx, k, e.gen, sc, targets, false)
-	if ok && cb != nil {
-		cb(card)
+	if cb == nil {
+		return
 	}
+	if !ok {
+		// No page produced a card (none open, or the scan was replaced
+		// meanwhile): score one just for the hook. Watch IDs do not depend on
+		// the settings, and nobody is sent this card.
+		c, err := h.src.Card(ctx, sc.PilotNames, sc.SystemID, threat.DefaultSettings())
+		if err != nil {
+			log.Printf("live: score card for hook (session %s, system %d): %v", sc.SessionID, sc.SystemID, err)
+			return
+		}
+		card = c
+	}
+	cb(card)
 }
 
 // KillCommitted schedules a re-score of every live card that shows one of

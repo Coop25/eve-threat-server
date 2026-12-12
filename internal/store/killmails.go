@@ -405,16 +405,16 @@ func (s *Store) ApplyEnrichedLabels(ctx context.Context, items []EnrichedLabels)
 // kill was the victim of an NPC-only highsec kill, that is a CONCORD kill, up
 // to 10 minutes after it) and "padding" (the victim ship's group is a padding
 // group), and reports the fraction of rows where the recomputed presence
-// equals the live label's presence. n is the number of live rows considered;
-// a rate is 0 when there are no rows for it.
-func (s *Store) LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, n int, err error) {
+// equals the live label's presence. nGanked is the number of highsec live
+// rows behind the ganked rate and nPadding the number of live rows behind the
+// padding rate; a rate is 0 when it has no rows.
+func (s *Store) LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error) {
 	groups := make([]int32, 0, len(threat.PaddingVictimGroups))
 	for g, ok := range threat.PaddingVictimGroups {
 		if ok {
 			groups = append(groups, g)
 		}
 	}
-	var highsec int
 	var gankMatch, padMatch int
 	err = s.pool.QueryRow(ctx, `
         WITH live AS (
@@ -439,15 +439,15 @@ func (s *Store) LabelMatchRate(ctx context.Context, since time.Time) (ganked, pa
                count(*) FILTER (WHERE highsec),
                count(*) FILTER (WHERE highsec AND calc_ganked = live_ganked),
                count(*) FILTER (WHERE calc_padding = live_padding)
-          FROM calc`, since, groups).Scan(&n, &highsec, &gankMatch, &padMatch)
+          FROM calc`, since, groups).Scan(&nPadding, &nGanked, &gankMatch, &padMatch)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("label match rate: %w", err)
+		return 0, 0, 0, 0, fmt.Errorf("label match rate: %w", err)
 	}
-	if highsec > 0 {
-		ganked = float64(gankMatch) / float64(highsec)
+	if nGanked > 0 {
+		ganked = float64(gankMatch) / float64(nGanked)
 	}
-	if n > 0 {
-		padding = float64(padMatch) / float64(n)
+	if nPadding > 0 {
+		padding = float64(padMatch) / float64(nPadding)
 	}
-	return ganked, padding, n, nil
+	return ganked, padding, nGanked, nPadding, nil
 }

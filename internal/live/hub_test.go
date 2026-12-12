@@ -620,3 +620,21 @@ func TestOnCardBuiltOncePerNewScan(t *testing.T) {
 		t.Fatalf("callbacks after re-score = %d, want 1", len(got))
 	}
 }
+
+func TestOnCardBuiltFiresWithoutSubscribers(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	got := make(chan []int64, 2)
+	h.SetOnCardBuilt(func(c scan.Card) { got <- c.Watch.Characters })
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	select {
+	case ids := <-got:
+		if len(ids) != 2 {
+			t.Fatalf("ids = %v", ids)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hook did not fire for a scan with no open page")
+	}
+	if len(got) != 0 || src.count() != 1 {
+		t.Fatalf("extra hook calls or scorings: %d, %d", len(got), src.count())
+	}
+}

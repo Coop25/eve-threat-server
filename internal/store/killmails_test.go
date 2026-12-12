@@ -410,13 +410,13 @@ func TestLabelMatchRate(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ganked, padding, n, err := s.LabelMatchRate(ctx, t0.Add(-time.Hour))
+	ganked, padding, nGanked, nPadding, err := s.LabelMatchRate(ctx, t0.Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 7 live rows. Highsec rows 1..5: ganked matches on 1, 2, 4, 5 and not on 3 => 4/5.
 	// Padding: row 6 live+calc, row 7 live only => mismatch; the other 5 rows agree => 6/7.
-	if n != 7 || ganked != 0.8 || padding != 6.0/7.0 {
-		t.Fatalf("ganked=%v padding=%v n=%d", ganked, padding, n)
+	if nPadding != 7 || nGanked != 5 || ganked != 0.8 || padding != 6.0/7.0 {
+		t.Fatalf("ganked=%v padding=%v nGanked=%d nPadding=%d", ganked, padding, nGanked, nPadding)
 	}
 }

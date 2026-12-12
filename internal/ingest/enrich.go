@@ -19,6 +19,9 @@ const (
 	enrichPageSize = 200
 	// enrichWindow is how far back archive kills are looked for.
 	enrichWindow = 365 * 24 * time.Hour
+	// enrichCooldown is how long a character is left alone after a completed
+	// attempt, so pilots zKill cannot label are not re-fetched on every scan.
+	enrichCooldown = time.Hour
 )
 
 // EnrichStore is the part of the store the enricher uses.
@@ -31,7 +34,6 @@ type EnrichStore interface {
 // satisfies it.
 type MonthSource interface {
 	CharacterMonth(ctx context.Context, characterID int64, year, month, page int) ([]zkill.APIKill, error)
-	Banned() (bool, string)
 }
 
 // Enricher upgrades archive-labelled kills of scanned pilots to zKill's own
@@ -45,8 +47,9 @@ type Enricher struct {
 	mu       sync.Mutex
 	queue    []int64
 	queued   map[int64]struct{}
-	full     bool // the overflow was already logged
-	stopped  bool // zKill banned us: accept no more work
+	tried    map[int64]time.Time // completed attempts, for the cooldown
+	full     bool                // the overflow was already logged
+	stopped  bool                // zKill banned us: accept no more work
 	wake     chan struct{}
 	capacity int
 }
@@ -57,7 +60,7 @@ func NewEnricher(c MonthSource, st EnrichStore, onEnriched func([]int64)) *Enric
 	return &Enricher{
 		src: c, st: st, onEnriched: onEnriched,
 		clock:  Clock{Now: time.Now, Sleep: sleepCtx},
-		queued: map[int64]struct{}{}, wake: make(chan struct{}, 1), capacity: enrichQueueCap,
+		queued: map[int64]struct{}{}, tried: map[int64]time.Time{}, wake: make(chan struct{}, 1), capacity: enrichQueueCap,
 	}
 }
 
@@ -91,6 +94,7 @@ func (e *Enricher) Queue(characterIDs []int64) {
 	if e.stopped {
 		return
 	}
+	now := e.clock.Now()
 	added := false
 	for _, id := range characterIDs {
 		if id == 0 {
@@ -98,6 +102,12 @@ func (e *Enricher) Queue(characterIDs []int64) {
 		}
 		if _, ok := e.queued[id]; ok {
 			continue
+		}
+		if at, ok := e.tried[id]; ok {
+			if now.Sub(at) < enrichCooldown {
+				continue
+			}
+			delete(e.tried, id)
 		}
 		if len(e.queue) >= e.capacity {
 			if !e.full {
@@ -126,6 +136,14 @@ func (e *Enricher) QueueLen() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return len(e.queue)
+}
+
+// attempted reports whether a completed attempt for the character is on record.
+func (e *Enricher) attempted(id int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.tried[id]
+	return ok
 }
 
 func (e *Enricher) pop() (int64, bool) {
@@ -166,6 +184,9 @@ func (e *Enricher) Run(ctx context.Context) error {
 		err := e.enrichCharacter(ctx, id)
 		switch {
 		case err == nil:
+			e.mu.Lock()
+			e.tried[id] = e.clock.Now()
+			e.mu.Unlock()
 		case errors.Is(err, zkill.ErrBanned):
 			log.Printf("enrich: zKill banned this client, stopping enrichment")
 			e.stop()

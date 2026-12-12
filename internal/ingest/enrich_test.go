@@ -169,13 +169,29 @@ func TestEnrichSkipsLive(t *testing.T) {
 	}
 	// A character with only live kills has no archive months: no zKill request.
 	z := &zkillStub{}
-	e := NewEnricher(newEnrichClient(t, z), s, func([]int64) { t.Error("unexpected notification") })
+	spy := &spyStore{EnrichStore: s, done: make(chan struct{}, 1)}
+	e := NewEnricher(newEnrichClient(t, z), spy, func([]int64) { t.Error("unexpected notification") })
 	e.Queue([]int64{11})
-	runUntil(t, e, func() bool { return e.QueueLen() == 0 })
+	runUntil(t, e, func() bool { return len(spy.done) == 1 })
 	time.Sleep(50 * time.Millisecond)
 	if r := z.requests(); len(r) != 0 {
 		t.Fatalf("requests = %v", r)
 	}
+}
+
+// spyStore signals once ArchiveMonthsForCharacters has returned.
+type spyStore struct {
+	EnrichStore
+	done chan struct{}
+}
+
+func (s *spyStore) ArchiveMonthsForCharacters(ctx context.Context, ids []int64, since time.Time) (map[int64][]store.YearMonth, error) {
+	m, err := s.EnrichStore.ArchiveMonthsForCharacters(ctx, ids, since)
+	select {
+	case s.done <- struct{}{}:
+	default:
+	}
+	return m, err
 }
 
 type fakeEnrichStore struct {
@@ -310,5 +326,26 @@ func TestEnrichNotifiesHub(t *testing.T) {
 	// All attackers of the changed kill are reported, not only the queued one.
 	if ids := <-got; !slices.Equal(ids, []int64{11, 12}) {
 		t.Fatalf("ids = %v", ids)
+	}
+}
+
+func TestEnrichCooldown(t *testing.T) {
+	fs := &fakeEnrichStore{months: map[int64][]store.YearMonth{}}
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	e := NewEnricher(nil, fs, nil)
+	e.SetClock(Clock{Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
+	e.Queue([]int64{7})
+	runUntil(t, e, func() bool { return e.QueueLen() == 0 && e.attempted(7) })
+	e.Queue([]int64{7})
+	if e.QueueLen() != 0 {
+		t.Fatal("character re-queued inside the cooldown")
+	}
+	mu.Lock()
+	now = now.Add(61 * time.Minute)
+	mu.Unlock()
+	e.Queue([]int64{7})
+	if e.QueueLen() != 1 {
+		t.Fatal("character not queued after the cooldown")
 	}
 }
