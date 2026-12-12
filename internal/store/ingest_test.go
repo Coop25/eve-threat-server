@@ -67,3 +67,74 @@ func TestCommitLiveReportsChangeAndSavesCheckpoint(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 }
+
+func TestCoverageHolesIncludesPendingAndGaps(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	d := func(day int) time.Time { return time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC) }
+	if err := s.EnsureBackfillRange(ctx, d(5), d(9)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkBackfillDay(ctx, d(9), "done", 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkBackfillDay(ctx, d(8), "unavailable", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordGap(ctx, d(6).Add(23*time.Hour), d(7).Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	holes, err := s.CoverageHoles(ctx, d(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, h := range holes {
+		kinds = append(kinds, h.Kind+":"+h.Start.Format("01-02")+":"+h.Status)
+	}
+	want := []string{"gap:03-06:", "day:03-07:pending", "day:03-08:unavailable"}
+	if len(kinds) != len(want) {
+		t.Fatalf("holes %v want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("holes %v want %v", kinds, want)
+		}
+	}
+	if done, total, err := s.BackfillProgress(ctx); err != nil || done != 1 || total != 5 {
+		t.Fatalf("progress %d/%d %v", done, total, err)
+	}
+}
+
+func TestMarkDoneResolvesGapsWhoseDaysAreAllDone(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	d := func(day int) time.Time { return time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC) }
+	if err := s.RecordGap(ctx, d(6).Add(23*time.Hour), d(7).Add(time.Hour)); err != nil { // days 6, 7
+		t.Fatal(err)
+	}
+	if err := s.RecordGap(ctx, d(9).Add(time.Hour), d(9).Add(2*time.Hour)); err != nil { // day 9
+		t.Fatal(err)
+	}
+	if err := s.QueueBackfillDays(ctx, []time.Time{d(6), d(7), d(9)}); err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		g, err := s.OpenGaps(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(g)
+	}
+	for _, step := range []struct {
+		day  int
+		open int
+	}{{6, 2}, {9, 1}, {7, 0}} {
+		if err := s.MarkBackfillDay(ctx, d(step.day), "done", 1); err != nil {
+			t.Fatal(err)
+		}
+		if got := open(); got != step.open {
+			t.Fatalf("after day %d: %d open gaps, want %d", step.day, got, step.open)
+		}
+	}
+}
