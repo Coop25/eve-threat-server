@@ -1,0 +1,112 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+const secret32 = "0123456789abcdef0123456789abcdef"
+
+func TestLoadDefaults(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != ":8080" {
+		t.Errorf("Addr = %q", cfg.Addr)
+	}
+	if cfg.R2Z2RPS != 4 {
+		t.Errorf("R2Z2RPS = %v", cfg.R2Z2RPS)
+	}
+	if cfg.BackfillDays != 365 || cfg.RetentionDays != 365 {
+		t.Errorf("days = %d/%d", cfg.BackfillDays, cfg.RetentionDays)
+	}
+	if cfg.CardTTL != 15*time.Minute {
+		t.Errorf("CardTTL = %v", cfg.CardTTL)
+	}
+	if cfg.ZkillAPIInterval != 2*time.Second {
+		t.Errorf("ZkillAPIInterval = %v", cfg.ZkillAPIInterval)
+	}
+	if !cfg.IngestLive || !cfg.IngestBackfill || !cfg.Enrichment {
+		t.Errorf("ingest switches should default on: %+v", cfg)
+	}
+	if !strings.Contains(cfg.StaticDataURL, "reference-data-latest.tar.xz") {
+		t.Errorf("StaticDataURL = %q", cfg.StaticDataURL)
+	}
+}
+
+func TestLoadSuperAdmins(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	t.Setenv("ETS_SUPER_ADMIN_USER_IDS", "1,2")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SuperAdminUserIDs) != 2 || cfg.SuperAdminUserIDs[1] != "2" {
+		t.Errorf("SuperAdminUserIDs = %v", cfg.SuperAdminUserIDs)
+	}
+}
+
+func TestLoadRequiresDatabaseURL(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error without ETS_DATABASE_URL")
+	}
+}
+
+func TestLoadRejectsShortSecret(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", "too-short")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for short session secret")
+	}
+}
+
+func TestLoadRejectsNonPositiveNumbers(t *testing.T) {
+	for _, v := range []struct{ name, value string }{
+		{"ETS_R2Z2_RPS", "0"},
+		{"ETS_ZKILL_API_INTERVAL", "0s"},
+		{"ETS_BACKFILL_DAYS", "0"},
+		{"ETS_RETENTION_DAYS", "-1"},
+		{"ETS_CARD_TTL", "0s"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			t.Setenv("ETS_DATABASE_URL", "postgres://x")
+			t.Setenv("ETS_SESSION_SECRET", secret32)
+			t.Setenv(v.name, v.value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), v.name) {
+				t.Fatalf("Load with %s=%s: err = %v, want one naming it", v.name, v.value, err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsR2Z2RateAtOrAboveLimit(t *testing.T) {
+	for _, v := range []string{"15", "20"} {
+		t.Setenv("ETS_DATABASE_URL", "postgres://x")
+		t.Setenv("ETS_SESSION_SECRET", secret32)
+		t.Setenv("ETS_R2Z2_RPS", v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ETS_R2Z2_RPS") {
+			t.Fatalf("ETS_R2Z2_RPS=%s: err = %v, want rejection", v, err)
+		}
+	}
+	t.Setenv("ETS_R2Z2_RPS", "14.5")
+	if _, err := Load(); err != nil {
+		t.Fatalf("ETS_R2Z2_RPS=14.5: %v", err)
+	}
+}
+
+func TestLoadRejectsEmptyAddr(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	t.Setenv("ETS_ADDR", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ETS_ADDR") {
+		t.Fatalf("empty ETS_ADDR: err = %v, want rejection", err)
+	}
+}

@@ -1,0 +1,12 @@
+[
+ {"killmail_id": 1001, "killmail_time": "2026-01-05T12:00:00Z", "solar_system_id": 30000001,
+  "victim": {"character_id": 11, "corporation_id": 21, "ship_type_id": 17480},
+  "attackers": [{"character_id": 12, "corporation_id": 22, "ship_type_id": 16240, "final_blow": true}]},
+ {"killmail_id": 1002, "killmail_time": "2026-01-05T12:02:00Z", "solar_system_id": 30000001,
+  "victim": {"character_id": 12, "corporation_id": 22, "ship_type_id": 16240},
+  "attackers": [{"corporation_id": 1000125, "ship_type_id": 17841, "final_blow": true}]},
+ {"killmail_id": 1003, "killmail_time": "2026-01-05T13:00:00Z", "solar_system_id": 30000001,
+  "victim": {"corporation_id": 23, "ship_type_id": 17480},
+  "attackers": [{"character_id": 31, "corporation_id": 22, "ship_type_id": 587, "final_blow": true},
+                {"corporation_id": 1000125, "ship_type_id": 17841}]}
+]

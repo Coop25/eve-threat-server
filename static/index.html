@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>eve-threat-server</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="main">
+  <header id="session-bar" class="session-bar">
+    <div class="session-main">
+      <strong id="session-label" class="session-label">Loading session…</strong>
+      <span id="members" class="members"></span>
+    </div>
+    <div class="session-actions">
+      <button id="share" type="button" hidden>Share</button>
+      <button id="leave" type="button" hidden>Leave channel</button>
+      <button id="end" type="button" class="danger" hidden>End channel</button>
+      <span id="conn" class="conn bad">○ Connecting…</span>
+      <a href="/profile" class="nav">Profile</a>
+      <a id="admin-link" href="/admin" class="nav" hidden>Admin</a>
+      <span id="who" class="who"></span>
+      <form method="post" action="/auth/logout" class="inline"><button type="submit" class="link">Sign out</button></form>
+    </div>
+    <div id="share-panel" class="share-panel" hidden>
+      <label for="share-url">Channel link (anyone with lookup access who opens it joins):</label>
+      <input id="share-url" type="text" readonly>
+      <button id="copy-share" type="button">Copy</button>
+    </div>
+  </header>
+
+  <details class="filters">
+    <summary>Window and filters</summary>
+    <form id="settings" class="settings" autocomplete="off">
+      <label>Window
+        <select id="window">
+          <option value="7d">7 days</option>
+          <option value="30d">30 days</option>
+          <option value="90d">90 days</option>
+          <option value="1y">1 year</option>
+        </select>
+      </label>
+      <label>Space
+        <select id="space">
+          <option value="all">All space</option>
+          <option value="highsec">Highsec</option>
+          <option value="lowsec">Lowsec</option>
+          <option value="nullsec">Nullsec</option>
+          <option value="wormhole">Wormhole</option>
+        </select>
+      </label>
+      <label class="check"><input id="structures" type="checkbox"> Structures</label>
+      <label class="check"><input id="deployables" type="checkbox"> Deployables</label>
+      <label class="check"><input id="padding" type="checkbox"> Padding kills</label>
+      <label>Hunter kills <input id="kills" type="number" min="1" max="999" step="1"></label>
+      <label>Ganker ganks <input id="ganks" type="number" min="1" max="999" step="1"></label>
+      <label class="check"><input id="sound" type="checkbox"> Alert sound on new danger</label>
+    </form>
+  </details>
+
+  <main>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <p id="empty" class="empty">No scans yet. Paste local below, or scan from the desktop app.</p>
+    <section id="cards" class="cards" aria-label="Scanned systems"></section>
+  </main>
+
+  <form id="scan-form" class="scan-form">
+    <textarea id="paste" rows="3" placeholder="Paste local here (Ctrl+Enter to scan)" aria-label="Paste local"></textarea>
+    <div class="scan-side">
+      <label>System
+        <input id="system" type="text" list="system-options" placeholder="e.g. Tama (optional)" autocomplete="off">
+      </label>
+      <datalist id="system-options"></datalist>
+      <button id="scan" type="submit">Scan</button>
+    </div>
+  </form>
+  <script src="/static/common.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

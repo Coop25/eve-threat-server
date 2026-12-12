@@ -1,0 +1,24 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Binaries
+/eve-threat-server
+/eve-threat-server.exe
+*.exe
+*.test
+*.out
+
+# Go
+.gocache/
+
+# Node
+node_modules/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

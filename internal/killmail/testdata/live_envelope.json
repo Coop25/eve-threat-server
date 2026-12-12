@@ -1,0 +1,1116 @@
+{
+ "killmail_id": 140485350,
+ "hash": "de073d369190f8c77aa61ed983c8ffa3e4ea6ffe",
+ "esi": {
+  "killmail_id": 140485350,
+  "attackers": [
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91755520,
+    "corporation_id": 98754582,
+    "damage_done": 1846,
+    "final_blow": true,
+    "security_status": -1.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2116192795,
+    "corporation_id": 98775041,
+    "damage_done": 974,
+    "final_blow": false,
+    "security_status": 1.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92879498,
+    "corporation_id": 98630834,
+    "damage_done": 680,
+    "final_blow": false,
+    "security_status": 3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 420438502,
+    "corporation_id": 1831383486,
+    "damage_done": 592,
+    "final_blow": false,
+    "security_status": 4.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1816607928,
+    "corporation_id": 98730717,
+    "damage_done": 545,
+    "final_blow": false,
+    "security_status": 4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 651791803,
+    "corporation_id": 98833931,
+    "damage_done": 500,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 90640598,
+    "corporation_id": 495392624,
+    "damage_done": 445,
+    "final_blow": false,
+    "security_status": 2.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2123344425,
+    "corporation_id": 262962948,
+    "damage_done": 412,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91730709,
+    "corporation_id": 98762098,
+    "damage_done": 384,
+    "final_blow": false,
+    "security_status": 2.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 103932206,
+    "corporation_id": 972194211,
+    "damage_done": 370,
+    "final_blow": false,
+    "security_status": -7.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92565511,
+    "corporation_id": 98690361,
+    "damage_done": 368,
+    "final_blow": false,
+    "security_status": -1.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2124117740,
+    "corporation_id": 98030681,
+    "damage_done": 364,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 793662927,
+    "corporation_id": 98044747,
+    "damage_done": 327,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 911232734,
+    "corporation_id": 803493697,
+    "damage_done": 314,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1258358092,
+    "corporation_id": 773499566,
+    "damage_done": 292,
+    "final_blow": false,
+    "security_status": -1.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1671506307,
+    "corporation_id": 98480050,
+    "damage_done": 269,
+    "final_blow": false,
+    "security_status": 4.6,
+    "ship_type_id": 22468,
+    "weapon_type_id": 27435
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2120395341,
+    "corporation_id": 197097487,
+    "damage_done": 258,
+    "final_blow": false,
+    "security_status": -0.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1933882748,
+    "corporation_id": 98044747,
+    "damage_done": 240,
+    "final_blow": false,
+    "security_status": 0.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1732118440,
+    "corporation_id": 98558506,
+    "damage_done": 216,
+    "final_blow": false,
+    "security_status": -1.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27361
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92386488,
+    "corporation_id": 98690361,
+    "damage_done": 213,
+    "final_blow": false,
+    "security_status": 4.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2117754676,
+    "corporation_id": 98480050,
+    "damage_done": 192,
+    "final_blow": false,
+    "security_status": -0.8,
+    "ship_type_id": 34828,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2117904184,
+    "corporation_id": 98754582,
+    "damage_done": 185,
+    "final_blow": false,
+    "security_status": -2.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 937586617,
+    "corporation_id": 148421648,
+    "damage_done": 178,
+    "final_blow": false,
+    "security_status": -2.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2119365835,
+    "corporation_id": 98558506,
+    "damage_done": 173,
+    "final_blow": false,
+    "security_status": 4.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2205
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 97044125,
+    "corporation_id": 98754582,
+    "damage_done": 162,
+    "final_blow": false,
+    "security_status": -1.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 917116692,
+    "corporation_id": 1311513105,
+    "damage_done": 157,
+    "final_blow": false,
+    "security_status": 3.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 858840662,
+    "corporation_id": 98760719,
+    "damage_done": 155,
+    "final_blow": false,
+    "security_status": 2.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92563474,
+    "corporation_id": 98754582,
+    "damage_done": 138,
+    "final_blow": false,
+    "security_status": 2.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2112103883,
+    "corporation_id": 98571108,
+    "damage_done": 134,
+    "final_blow": false,
+    "security_status": 1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91331330,
+    "corporation_id": 972194211,
+    "damage_done": 133,
+    "final_blow": false,
+    "security_status": -9.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 653529088,
+    "corporation_id": 1998288402,
+    "damage_done": 131,
+    "final_blow": false,
+    "security_status": 2.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2122252129,
+    "corporation_id": 728517421,
+    "damage_done": 131,
+    "final_blow": false,
+    "security_status": -0.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 438192827,
+    "corporation_id": 98599557,
+    "damage_done": 128,
+    "final_blow": false,
+    "security_status": -2.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 90109796,
+    "corporation_id": 98474028,
+    "damage_done": 124,
+    "final_blow": false,
+    "security_status": -3.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 317567074,
+    "corporation_id": 98596560,
+    "damage_done": 122,
+    "final_blow": false,
+    "security_status": 4.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91227417,
+    "corporation_id": 98760719,
+    "damage_done": 119,
+    "final_blow": false,
+    "security_status": 2.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2120012658,
+    "corporation_id": 98089258,
+    "damage_done": 113,
+    "final_blow": false,
+    "security_status": -0.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 663719671,
+    "corporation_id": 439257738,
+    "damage_done": 113,
+    "final_blow": false,
+    "security_status": 0.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2114081258,
+    "corporation_id": 98480050,
+    "damage_done": 110,
+    "final_blow": false,
+    "security_status": -0.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2118016754,
+    "corporation_id": 98558506,
+    "damage_done": 110,
+    "final_blow": false,
+    "security_status": 2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 717673202,
+    "corporation_id": 773499566,
+    "damage_done": 109,
+    "final_blow": false,
+    "security_status": 2.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 95856180,
+    "corporation_id": 98557697,
+    "damage_done": 109,
+    "final_blow": false,
+    "security_status": 1.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1497617828,
+    "corporation_id": 98773416,
+    "damage_done": 108,
+    "final_blow": false,
+    "security_status": 4.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2119862871,
+    "corporation_id": 98754582,
+    "damage_done": 101,
+    "final_blow": false,
+    "security_status": 3.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1799049146,
+    "corporation_id": 773499566,
+    "damage_done": 100,
+    "final_blow": false,
+    "security_status": 4.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 94690232,
+    "corporation_id": 98571108,
+    "damage_done": 96,
+    "final_blow": false,
+    "security_status": -1.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91306768,
+    "corporation_id": 98474028,
+    "damage_done": 94,
+    "final_blow": false,
+    "security_status": -3.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2120533016,
+    "corporation_id": 98775041,
+    "damage_done": 93,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1337944581,
+    "corporation_id": 98730717,
+    "damage_done": 91,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92236417,
+    "corporation_id": 98571715,
+    "damage_done": 90,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 201680268,
+    "corporation_id": 98773416,
+    "damage_done": 85,
+    "final_blow": false,
+    "security_status": -1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1737383893,
+    "corporation_id": 773499566,
+    "damage_done": 83,
+    "final_blow": false,
+    "security_status": 0.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2116074254,
+    "corporation_id": 98571715,
+    "damage_done": 82,
+    "final_blow": false,
+    "security_status": 4.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27371
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1701322536,
+    "corporation_id": 98596560,
+    "damage_done": 80,
+    "final_blow": false,
+    "security_status": 2.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2122932822,
+    "corporation_id": 197097487,
+    "damage_done": 78,
+    "final_blow": false,
+    "security_status": 4.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1978267406,
+    "corporation_id": 773499566,
+    "damage_done": 75,
+    "final_blow": false,
+    "security_status": -1.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2116692521,
+    "corporation_id": 502319709,
+    "damage_done": 73,
+    "final_blow": false,
+    "security_status": 4.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1384591638,
+    "corporation_id": 251278141,
+    "damage_done": 71,
+    "final_blow": false,
+    "security_status": 0.8,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 90932296,
+    "corporation_id": 1831383486,
+    "damage_done": 67,
+    "final_blow": false,
+    "security_status": 4.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 885200639,
+    "corporation_id": 98430328,
+    "damage_done": 66,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2121011889,
+    "corporation_id": 98825410,
+    "damage_done": 63,
+    "final_blow": false,
+    "security_status": 3.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2115423743,
+    "corporation_id": 98754582,
+    "damage_done": 63,
+    "final_blow": false,
+    "security_status": -0.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2404
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2113027813,
+    "corporation_id": 1831383486,
+    "damage_done": 61,
+    "final_blow": false,
+    "security_status": 4.5,
+    "ship_type_id": 22468,
+    "weapon_type_id": 27447
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96716634,
+    "corporation_id": 1831383486,
+    "damage_done": 58,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 90564641,
+    "corporation_id": 988131312,
+    "damage_done": 57,
+    "final_blow": false,
+    "security_status": -2.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2115233645,
+    "corporation_id": 98571715,
+    "damage_done": 56,
+    "final_blow": false,
+    "security_status": 4.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96961946,
+    "corporation_id": 495392624,
+    "damage_done": 48,
+    "final_blow": false,
+    "security_status": -4.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27361
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 188137837,
+    "corporation_id": 98571715,
+    "damage_done": 47,
+    "final_blow": false,
+    "security_status": 1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1863691879,
+    "corporation_id": 98682702,
+    "damage_done": 45,
+    "final_blow": false,
+    "security_status": 1.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 798459743,
+    "corporation_id": 773499566,
+    "damage_done": 44,
+    "final_blow": false,
+    "security_status": 4.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96899186,
+    "corporation_id": 98044747,
+    "damage_done": 40,
+    "final_blow": false,
+    "security_status": 4.2,
+    "ship_type_id": 22468,
+    "weapon_type_id": 27441
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 412911794,
+    "corporation_id": 98690361,
+    "damage_done": 39,
+    "final_blow": false,
+    "security_status": 2.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 90785370,
+    "corporation_id": 98760719,
+    "damage_done": 37,
+    "final_blow": false,
+    "security_status": 4.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 350439096,
+    "corporation_id": 972194211,
+    "damage_done": 23,
+    "final_blow": false,
+    "security_status": -2.5,
+    "ship_type_id": 22468,
+    "weapon_type_id": 27453
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 267161652,
+    "corporation_id": 98480050,
+    "damage_done": 23,
+    "final_blow": false,
+    "security_status": 3.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2123218182,
+    "corporation_id": 1831383486,
+    "damage_done": 21,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1996110538,
+    "corporation_id": 98765453,
+    "damage_done": 18,
+    "final_blow": false,
+    "security_status": 3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 21640
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2113417615,
+    "corporation_id": 98809126,
+    "damage_done": 18,
+    "final_blow": false,
+    "security_status": 3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 91762669,
+    "corporation_id": 197097487,
+    "damage_done": 17,
+    "final_blow": false,
+    "security_status": 1.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27371
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 1346848960,
+    "corporation_id": 98480050,
+    "damage_done": 17,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27371
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 297561306,
+    "corporation_id": 98765453,
+    "damage_done": 16,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96619408,
+    "corporation_id": 495392624,
+    "damage_done": 16,
+    "final_blow": false,
+    "security_status": 4.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27371
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96561771,
+    "corporation_id": 98754582,
+    "damage_done": 16,
+    "final_blow": false,
+    "security_status": -4.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92821284,
+    "corporation_id": 98797711,
+    "damage_done": 14,
+    "final_blow": false,
+    "security_status": -0.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2120609597,
+    "corporation_id": 197097487,
+    "damage_done": 10,
+    "final_blow": false,
+    "security_status": 0.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27361
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96953512,
+    "corporation_id": 98797711,
+    "damage_done": 7,
+    "final_blow": false,
+    "security_status": -0.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96886197,
+    "corporation_id": 495392624,
+    "damage_done": 7,
+    "final_blow": false,
+    "security_status": 1.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27387
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2112430001,
+    "corporation_id": 773499566,
+    "damage_done": 6,
+    "final_blow": false,
+    "security_status": 3.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 33157
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2121452291,
+    "corporation_id": 98558506,
+    "damage_done": 6,
+    "faction_id": 500004,
+    "final_blow": false,
+    "security_status": 0.1,
+    "ship_type_id": 11971,
+    "weapon_type_id": 11971
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 600719862,
+    "corporation_id": 98596560,
+    "damage_done": 5,
+    "final_blow": false,
+    "security_status": -0.3,
+    "ship_type_id": 33157,
+    "weapon_type_id": 27381
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2114455455,
+    "corporation_id": 98044747,
+    "damage_done": 2,
+    "final_blow": false,
+    "security_status": 2.9,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 657247501,
+    "corporation_id": 98210135,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 93871797,
+    "corporation_id": 98797711,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 0.5,
+    "ship_type_id": 12013,
+    "weapon_type_id": 484
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 176340436,
+    "corporation_id": 98769610,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 4.7,
+    "ship_type_id": 3766,
+    "weapon_type_id": 19812
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 782788672,
+    "corporation_id": 1831383486,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 2.7,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 604138717,
+    "corporation_id": 98817566,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 4.1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2115842623,
+    "corporation_id": 98797711,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 22468,
+    "weapon_type_id": 2410
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 92565003,
+    "corporation_id": 197097487,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": -1.5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 93770363,
+    "corporation_id": 98571715,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": -1,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2121720773,
+    "corporation_id": 98210135,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 0.7,
+    "ship_type_id": 17720,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 96117394,
+    "corporation_id": 98558506,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2122198875,
+    "corporation_id": 98773416,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2112179937,
+    "corporation_id": 495392624,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": -3.7,
+    "ship_type_id": 45534,
+    "weapon_type_id": 19806
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 681306393,
+    "corporation_id": 98765453,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 5,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 127579858,
+    "corporation_id": 197097487,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 2.4,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2112363223,
+    "corporation_id": 98797711,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": -1.2,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   },
+   {
+    "alliance_id": 1900696668,
+    "character_id": 2120480881,
+    "corporation_id": 502319709,
+    "damage_done": 0,
+    "final_blow": false,
+    "security_status": 3.6,
+    "ship_type_id": 33157,
+    "weapon_type_id": 2969
+   }
+  ],
+  "killmail_time": "2026-12-11T22:38:14Z",
+  "solar_system_id": 30004040,
+  "victim": {
+   "alliance_id": 1354830081,
+   "character_id": 91691294,
+   "corporation_id": 1184675423,
+   "damage_taken": 15068,
+   "position": {
+    "x": 6574410320630.271,
+    "y": -646891951822.6512,
+    "z": -799466721741.4365
+   },
+   "ship_type_id": 12019
+  }
+ },
+ "zkb": {
+  "locationID": 40255890,
+  "hash": "de073d369190f8c77aa61ed983c8ffa3e4ea6ffe",
+  "fittedValue": 175285745.8,
+  "droppedValue": 19359551.19,
+  "destroyedValue": 176645332.95,
+  "totalValue": 196004884.14,
+  "totalDroppableValue": 34259360.06,
+  "points": 1,
+  "npc": false,
+  "solo": false,
+  "awox": false,
+  "labels": [
+   "tz:use",
+   "cat:6",
+   "#:100+",
+   "pvp",
+   "loc:nullsec",
+   "isk:under1b"
+  ]
+ },
+ "sequence_id": 0
+}

@@ -1,0 +1,587 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
+	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	adminID  = "100000000000000001"
+	userID   = "200000000000000002"
+	otherID  = "300000000000000003"
+	pageHTML = `<code id="uid">{{USER_ID}}</code>`
+)
+
+type env struct {
+	t       *testing.T
+	st      *store.Store
+	app     *httptest.Server
+	srv     *Server
+	removed []string
+	mu      sync.Mutex
+	deps    Deps
+	hub     *live.Hub
+	// beforeSubscribe, when set, runs once in the stream handler's last
+	// store read, just before it subscribes.
+	beforeSubscribe func()
+}
+
+// hookedSessions runs the env's beforeSubscribe hook inside LatestScansBySystem.
+type hookedSessions struct {
+	SessionStore
+	e *env
+}
+
+func (h hookedSessions) LatestScansBySystem(ctx context.Context, sessionID string, since time.Time) ([]store.Scan, error) {
+	h.e.mu.Lock()
+	hook := h.e.beforeSubscribe
+	h.e.beforeSubscribe = nil
+	h.e.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return h.e.st.LatestScansBySystem(ctx, sessionID, since)
+}
+
+func (e *env) removedIDs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.removed...)
+}
+
+// serve starts another app instance on the same store, secret and fake
+// Discord, with the given super-admins (a restart or a second replica).
+func (e *env) serve(supers []string) *httptest.Server {
+	d := e.deps
+	d.Auth.SuperAdminUserIDs = supers
+	ts := httptest.NewServer(NewServer(d))
+	e.t.Cleanup(ts.Close)
+	return ts
+}
+
+// newEnv starts the app against fake Discord token and user endpoints. The
+// OAuth code doubles as the Discord user ID.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, st: store.NewTestStore(t)}
+	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = r.ParseForm()
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok-" + r.PostForm.Get("code")})
+		case "/me":
+			id := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer tok-")
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "username": "user" + id[:3], "global_name": "Name " + id[:3]})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(discord.Close)
+	snap := testSnapshot(t, e.st)
+	e.hub = live.NewHub(fakeCards{}, 2*time.Second, 15*time.Minute, live.Clock{})
+	t.Cleanup(e.hub.Close)
+	e.deps = Deps{
+		DB: e.st, Users: e.st,
+		Static: fstest.MapFS{
+			"access-needed.html": {Data: []byte(pageHTML)},
+			"index.html":         {Data: []byte("<title>index</title>")},
+			"app.js":             {Data: []byte("// app")},
+			"styles.css":         {Data: []byte("/* css */")},
+		},
+		Auth: AuthConfig{
+			ClientID: "cid", ClientSecret: "secret", RedirectURL: "http://app.test/auth/callback",
+			SessionSecret:     strings.Repeat("s", 32),
+			SuperAdminUserIDs: []string{adminID},
+			AuthorizeURL:      discord.URL + "/authorize",
+			TokenURL:          discord.URL + "/token",
+			UserURL:           discord.URL + "/me",
+			TrustedProxies:    []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")},
+		},
+		OnUserRemoved: func(id string) {
+			e.mu.Lock()
+			e.removed = append(e.removed, id)
+			e.mu.Unlock()
+			e.hub.CloseUser(id)
+		},
+		OnUserAccessChanged: func(id string) { e.hub.CloseUser(id) },
+		Sessions:            hookedSessions{SessionStore: e.st, e: e},
+		Tokens:              e.st,
+		Hub:                 e.hub,
+		Systems:             func() SystemIndex { return snap },
+		PublicBaseURL:       "https://ets.example",
+		CardTTL:             15 * time.Minute,
+	}
+	srv := NewServer(e.deps)
+	e.srv = srv
+	e.app = httptest.NewServer(srv)
+	t.Cleanup(e.app.Close)
+	return e
+}
+
+// testSnapshot loads a few systems into the store and snapshots them.
+func testSnapshot(t *testing.T, st *store.Store) *staticdata.Snapshot {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.ReplaceStatic(ctx, "test", []store.StaticSystem{
+		{ID: sysTama, Name: "Tama", Security: 0.3},
+		{ID: sysJita, Name: "Jita", Security: 0.9},
+		{ID: 30000001, Name: "Tanoo", Security: 0.8},
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := staticdata.NewSnapshot(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+type client struct {
+	*http.Client
+	e  *env
+	ip string // sent as CF-Connecting-IP (the test proxy is trusted)
+}
+
+type ipTransport struct{ c *client }
+
+func (t ipTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.c.ip != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("CF-Connecting-IP", t.c.ip)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func (e *env) newClient() *client {
+	jar, _ := cookiejar.New(nil)
+	c := &client{e: e}
+	c.Client = &http.Client{
+		Transport:     ipTransport{c},
+		Jar:           jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c
+}
+
+// login runs the OAuth dance as Discord user id and returns the callback response.
+func (c *client) login(id string) *http.Response {
+	c.e.t.Helper()
+	resp, err := c.Get(c.e.app.URL + "/auth/login")
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || loc.Query().Get("state") == "" {
+		c.e.t.Fatalf("login redirect = %q", resp.Header.Get("Location"))
+	}
+	cb, err := c.Get(c.e.app.URL + "/auth/callback?code=" + id + "&state=" + loc.Query().Get("state"))
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = cb.Body.Close()
+	return cb
+}
+
+func (c *client) do(method, path, body string) (int, string) {
+	c.e.t.Helper()
+	req, _ := http.NewRequest(method, c.e.app.URL+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func (c *client) mustStatus(want int, method, path, body string) string {
+	c.e.t.Helper()
+	got, out := c.do(method, path, body)
+	if got != want {
+		c.e.t.Fatalf("%s %s = %d, want %d (%s)", method, path, got, want, out)
+	}
+	return out
+}
+
+func (c *client) me() (lookup, manage, super bool) {
+	c.e.t.Helper()
+	out := c.mustStatus(200, "GET", "/api/me", "")
+	var v struct {
+		Permissions map[string]bool `json:"permissions"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		c.e.t.Fatal(err)
+	}
+	return v.Permissions["can_lookup"], v.Permissions["can_manage_users"], v.Permissions["is_super_admin"]
+}
+
+func TestLoginUnknownUserGetsAccessNeeded(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	cb := c.login(userID)
+	if cb.StatusCode != http.StatusFound || cb.Header.Get("Location") != "/access-needed" {
+		t.Fatalf("callback = %d -> %q", cb.StatusCode, cb.Header.Get("Location"))
+	}
+	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, userID) {
+		t.Fatalf("access-needed page lacks the Discord ID: %s", page)
+	}
+	if lookup, manage, _ := c.me(); lookup || manage {
+		t.Fatal("unknown user must have no permissions")
+	}
+	c.mustStatus(403, "GET", "/api/admin/users", "")
+	if users, _ := e.st.ListUsers(context.Background()); len(users) != 0 {
+		t.Fatalf("login created users: %+v", users)
+	}
+}
+
+func TestAdminAddsUserByIDThenLoginHasAccess(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	if cb := admin.login(adminID); cb.Header.Get("Location") != "/" {
+		t.Fatalf("super-admin callback -> %q", cb.Header.Get("Location"))
+	}
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true,"can_manage_users":false}`)
+
+	c := e.newClient()
+	if cb := c.login(userID); cb.Header.Get("Location") != "/" {
+		t.Fatalf("added user callback -> %q", cb.Header.Get("Location"))
+	}
+	if lookup, manage, super := c.me(); !lookup || manage || super {
+		t.Fatalf("permissions = %v %v %v", lookup, manage, super)
+	}
+	if body := admin.mustStatus(200, "GET", "/api/admin/users", ""); !strings.Contains(body, userID) || !strings.Contains(body, "Name 200") {
+		t.Fatalf("list = %s", body)
+	}
+}
+
+func TestAddUserRejectsNonSnowflake(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	for _, id := range []string{"", "123", "1234567890123456", "123456789012345678901", "12345678901234567x", " 12345678901234567", "../etc/passwd"} {
+		body, _ := json.Marshal(map[string]any{"user_id": id, "can_lookup": true})
+		if code, out := admin.do("POST", "/api/admin/users", string(body)); code != 400 {
+			t.Errorf("user_id %q = %d (%s), want 400", id, code, out)
+		}
+	}
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567","can_lookup":true}`)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567890","can_lookup":true}`)
+	admin.mustStatus(415, "POST", "/api/admin/users", "") // no body, no content type
+}
+
+func TestRemovedUserCannotSelfReturn(t *testing.T) {
+	e := newEnv(t)
+	var hooked atomic.Int32
+	e.st.OnUserRemoved(func(context.Context, pgx.Tx, string) error { hooked.Add(1); return nil })
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+
+	c := e.newClient()
+	c.login(userID)
+	c.me()
+
+	admin.mustStatus(204, "DELETE", "/api/admin/users/"+userID, "")
+	if got := e.removedIDs(); hooked.Load() != 1 || len(got) != 1 || got[0] != userID {
+		t.Fatalf("hooks = %d, callbacks = %v", hooked.Load(), got)
+	}
+	c.mustStatus(401, "GET", "/api/me", "") // old session is dead
+
+	// Signing in again gives a session but no access.
+	if cb := c.login(userID); cb.Header.Get("Location") != "/access-needed" {
+		t.Fatalf("re-login -> %q", cb.Header.Get("Location"))
+	}
+	if lookup, _, _ := c.me(); lookup {
+		t.Fatal("removed user regained access by logging in")
+	}
+	admin.mustStatus(404, "DELETE", "/api/admin/users/"+userID, "")
+
+	// An admin re-add restores access, but never revives the old session.
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c2 := e.newClient()
+	c2.login(userID)
+	if lookup, _, _ := c2.me(); !lookup {
+		t.Fatal("re-added user has no access")
+	}
+	c.mustStatus(401, "GET", "/api/me", "") // pre-add (version 0) session no longer valid
+}
+
+func TestPermissionChangeTakesEffectNextRequest(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true,"can_manage_users":true}`)
+	c := e.newClient()
+	c.login(userID)
+	c.mustStatus(200, "GET", "/api/admin/users", "")
+
+	// The bump kills the old session on the very next request; signing in
+	// again yields the new permissions.
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_manage_users":false}`)
+	c.mustStatus(401, "GET", "/api/admin/users", "")
+	c.login(userID)
+	c.mustStatus(403, "GET", "/api/admin/users", "")
+	if lookup, manage, _ := c.me(); !lookup || manage {
+		t.Fatalf("after demote: lookup=%v manage=%v", lookup, manage)
+	}
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_lookup":false}`)
+	c.mustStatus(401, "GET", "/api/me", "")
+	c.login(userID)
+	if lookup, _, _ := c.me(); lookup {
+		t.Fatal("lookup not revoked")
+	}
+	admin.mustStatus(404, "PATCH", "/api/admin/users/"+otherID, `{"can_lookup":true}`)
+	admin.mustStatus(400, "PATCH", "/api/admin/users/"+userID, `{}`)
+}
+
+func TestSuperAdminFromEnv(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	c.login(adminID)
+	if lookup, manage, super := c.me(); !lookup || !manage || !super {
+		t.Fatalf("super-admin = %v %v %v", lookup, manage, super)
+	}
+	// The version-tracking row grants nothing by itself; permissions come from env.
+	if u, found, _ := e.st.GetUser(context.Background(), adminID); !found || u.CanLookup || u.CanManageUsers {
+		t.Fatalf("super-admin row = %+v found=%v", u, found)
+	}
+	if body := c.mustStatus(200, "GET", "/api/admin/users", ""); !strings.Contains(body, adminID) || !strings.Contains(body, `"is_super_admin":true`) {
+		t.Fatalf("list = %s", body)
+	}
+	c.mustStatus(403, "PATCH", "/api/admin/users/"+adminID, `{"can_lookup":false}`)
+	c.mustStatus(403, "DELETE", "/api/admin/users/"+adminID, "")
+	c.mustStatus(400, "POST", "/api/admin/users", `{"user_id":"`+adminID+`","can_lookup":false}`)
+	if lookup, manage, _ := c.me(); !lookup || !manage {
+		t.Fatal("super-admin lost access")
+	}
+}
+
+func TestNonAdminGets403OnAdminAPI(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c := e.newClient()
+	c.mustStatus(401, "GET", "/api/admin/users", "")
+	c.login(userID)
+	for _, tc := range [][3]string{
+		{"GET", "/api/admin/users", ""},
+		{"POST", "/api/admin/users", `{"user_id":"` + otherID + `","can_lookup":true}`},
+		{"PATCH", "/api/admin/users/" + userID, `{"can_manage_users":true}`},
+		{"DELETE", "/api/admin/users/" + userID, ""},
+	} {
+		out := c.mustStatus(403, tc[0], tc[1], tc[2])
+		if !strings.Contains(out, `"error"`) {
+			t.Errorf("%s %s body = %s", tc[0], tc[1], out)
+		}
+	}
+}
+
+func TestLogoutRevokesSessionAndCrossOriginBlocked(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c := e.newClient()
+	c.login(userID)
+	appURL, _ := url.Parse(e.app.URL)
+	copyJar := e.newClient() // a second browser holding a copy of the cookie
+	copyJar.Jar.SetCookies(appURL, c.Jar.Cookies(appURL))
+	c.mustStatus(303, "POST", "/auth/logout", "")
+	copyJar.mustStatus(401, "GET", "/api/me", "")
+
+	req, _ := http.NewRequest("POST", e.app.URL+"/api/admin/users", strings.NewReader(`{"user_id":"`+otherID+`","can_lookup":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("cross-site POST = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestCallbackRejectsBadState(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	resp, _ := c.Get(e.app.URL + "/auth/callback?code=" + userID + "&state=forged")
+	_ = resp.Body.Close()
+	if resp.StatusCode != 400 {
+		t.Fatalf("forged state = %d", resp.StatusCode)
+	}
+	// A state is single use.
+	resp, _ = c.Get(e.app.URL + "/auth/login")
+	_ = resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	cb := e.app.URL + "/auth/callback?code=" + userID + "&state=" + loc.Query().Get("state")
+	for i, want := range []int{302, 400} {
+		r, _ := c.Get(cb)
+		_ = r.Body.Close()
+		if r.StatusCode != want {
+			t.Fatalf("callback #%d = %d, want %d", i, r.StatusCode, want)
+		}
+	}
+}
+
+func TestRequirePageAndAPIGuards(t *testing.T) {
+	e := newEnv(t)
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	e.srv.mux.Handle("GET /test/page", e.srv.requirePage(ok))
+	e.srv.mux.Handle("GET /test/api", e.srv.requireAPI(PermLookup, ok))
+
+	c := e.newClient()
+	if code, _ := c.do("GET", "/test/page", ""); code != 302 {
+		t.Fatalf("anonymous page = %d", code)
+	}
+	resp, _ := c.Get(e.app.URL + "/test/page")
+	_ = resp.Body.Close()
+	if resp.Header.Get("Location") != "/auth/login" {
+		t.Fatalf("anonymous page -> %q", resp.Header.Get("Location"))
+	}
+	c.mustStatus(401, "GET", "/test/api", "")
+
+	c.login(userID)
+	resp, _ = c.Get(e.app.URL + "/test/page")
+	_ = resp.Body.Close()
+	if resp.Header.Get("Location") != "/access-needed" {
+		t.Fatalf("no-access page -> %q", resp.Header.Get("Location"))
+	}
+	c.mustStatus(403, "GET", "/test/api", "")
+
+	if _, err := e.st.AddUser(context.Background(), userID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	c = e.newClient()
+	c.login(userID)
+	if body := c.mustStatus(200, "GET", "/test/page", ""); body != "ok" {
+		t.Fatalf("body = %q", body)
+	}
+	c.mustStatus(200, "GET", "/test/api", "")
+}
+
+func TestLoginFloodDoesNotBlockOthers(t *testing.T) {
+	e := newEnv(t)
+	flooder := e.newClient()
+	flooder.ip = "198.51.100.1"
+	limited := 0
+	for i := 0; i < 5000; i++ {
+		resp, err := flooder.Get(e.app.URL + "/auth/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Fatal("per-IP limit never kicked in")
+	}
+	other := e.newClient()
+	other.ip = "198.51.100.2"
+	if cb := other.login(userID); cb.Header.Get("Location") != "/access-needed" {
+		t.Fatalf("other client login -> %d %q", cb.StatusCode, cb.Header.Get("Location"))
+	}
+}
+
+func TestOAuthStateSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	resp, _ := c.Get(e.app.URL + "/auth/login")
+	_ = resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	// The callback lands on a different instance with no shared memory.
+	second := e.serve([]string{adminID})
+	appURL, _ := url.Parse(e.app.URL)
+	secondURL, _ := url.Parse(second.URL)
+	c.Jar.SetCookies(secondURL, c.Jar.Cookies(appURL))
+	cb, err := c.Get(second.URL + "/auth/callback?code=" + userID + "&state=" + loc.Query().Get("state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cb.Body.Close()
+	if cb.StatusCode != 302 {
+		t.Fatalf("callback on second instance = %d", cb.StatusCode)
+	}
+}
+
+func TestSuperAdminLogoutRevokes(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	c.login(adminID)
+	appURL, _ := url.Parse(e.app.URL)
+	stolen := e.newClient()
+	stolen.Jar.SetCookies(appURL, c.Jar.Cookies(appURL))
+	stolen.mustStatus(200, "GET", "/api/me", "")
+	c.mustStatus(303, "POST", "/auth/logout", "")
+	stolen.mustStatus(401, "GET", "/api/me", "")
+}
+
+func TestSuperAdminRemovedFromEnvLosesAccess(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	c.login(adminID)
+	appURL, _ := url.Parse(e.app.URL)
+	// Same store, but the ID is gone from ETS_SUPER_ADMIN_USER_IDS.
+	noAdmins := e.serve(nil)
+	noURL, _ := url.Parse(noAdmins.URL)
+	c.Jar.SetCookies(noURL, c.Jar.Cookies(appURL))
+	resp, err := c.Get(noAdmins.URL + "/api/admin/users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("ex-super-admin admin API = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestRejectedSessionCookieIsCleared(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c := e.newClient()
+	c.login(userID)
+	admin.mustStatus(204, "DELETE", "/api/admin/users/"+userID, "")
+	resp, err := c.Get(e.app.URL + "/api/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	cleared := false
+	for _, ck := range resp.Cookies() {
+		if ck.Name == sessionCookieName && ck.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("rejected session cookie was not cleared")
+	}
+}

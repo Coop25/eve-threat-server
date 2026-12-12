@@ -1,0 +1,7 @@
+.git
+.github
+.env
+.env.*
+.superpowers
+docs
+node_modules

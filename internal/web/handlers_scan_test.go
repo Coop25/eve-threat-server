@@ -1,0 +1,483 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/threat"
+)
+
+const (
+	sysTama int32 = 30002813
+	sysJita int32 = 30000142
+)
+
+// fakeCards scores every card quiet; the hash is the pilot list.
+type fakeCards struct{}
+
+func (fakeCards) Card(_ context.Context, names []string, sys int32, _ threat.Settings) (scan.Card, error) {
+	c := scan.Card{SystemID: sys, Hash: strings.Join(names, ",")}
+	c.Result.Verdict.Level = threat.VerdictQuiet
+	return c, nil
+}
+
+type sseEvent struct {
+	typ  string
+	data string
+}
+
+type cardData struct {
+	SystemID int32     `json:"system_id"`
+	Raised   bool      `json:"raised"`
+	Card     scan.Card `json:"card"`
+	Scan     struct {
+		ID              int64     `json:"id"`
+		SubmittedBy     string    `json:"submitted_by"`
+		SubmittedByName string    `json:"submitted_by_name"`
+		Source          string    `json:"source"`
+		CreatedAt       time.Time `json:"created_at"`
+	} `json:"scan"`
+}
+
+func (ev sseEvent) card(t *testing.T) cardData {
+	t.Helper()
+	if ev.typ != "card" {
+		t.Fatalf("event = %+v, want card", ev)
+	}
+	var d cardData
+	if err := json.Unmarshal([]byte(ev.data), &d); err != nil {
+		t.Fatalf("card data %q: %v", ev.data, err)
+	}
+	return d
+}
+
+type stream struct {
+	t      *testing.T
+	events chan sseEvent
+}
+
+// openStream connects to /api/stream and parses events in the background.
+func (c *client) openStream() *stream {
+	c.e.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	c.e.t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.e.app.URL+"/api/stream", nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		c.e.t.Fatalf("stream status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		c.e.t.Fatalf("content type = %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		c.e.t.Fatalf("cache control = %q", cc)
+	}
+	s := &stream{t: c.e.t, events: make(chan sseEvent, 100)}
+	go func() {
+		defer close(s.events)
+		defer func() { _ = resp.Body.Close() }()
+		sc := bufio.NewScanner(resp.Body)
+		var ev sseEvent
+		for sc.Scan() {
+			line := sc.Text()
+			switch {
+			case line == "":
+				if ev.typ != "" {
+					s.events <- ev
+				}
+				ev = sseEvent{}
+			case strings.HasPrefix(line, "event: "):
+				ev.typ = strings.TrimPrefix(line, "event: ")
+			case strings.HasPrefix(line, "data: "):
+				ev.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
+	return s
+}
+
+func (s *stream) next() sseEvent {
+	s.t.Helper()
+	select {
+	case ev, ok := <-s.events:
+		if !ok {
+			s.t.Fatal("stream closed")
+		}
+		return ev
+	case <-time.After(3 * time.Second):
+		s.t.Fatal("timed out waiting for an event")
+	}
+	return sseEvent{}
+}
+
+// closed waits for the stream to end, returning the events before the end.
+func (s *stream) closed() []sseEvent {
+	s.t.Helper()
+	var got []sseEvent
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev, ok := <-s.events:
+			if !ok {
+				return got
+			}
+			got = append(got, ev)
+		case <-deadline:
+			s.t.Fatalf("stream not closed (events %+v)", got)
+		}
+	}
+}
+
+func (s *stream) quiet() {
+	s.t.Helper()
+	select {
+	case ev, ok := <-s.events:
+		s.t.Fatalf("unexpected event %+v (open %v)", ev, ok)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+type currentJSON struct {
+	Session string `json:"session"`
+	Shared  bool   `json:"shared"`
+	IsOwner bool   `json:"is_owner"`
+	Members []struct {
+		UserID   string `json:"user_id"`
+		Username string `json:"username"`
+	} `json:"members"`
+}
+
+func (c *client) current() currentJSON {
+	c.e.t.Helper()
+	var v currentJSON
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/sessions/current", "")), &v); err != nil {
+		c.e.t.Fatal(err)
+	}
+	return v
+}
+
+// share creates a channel and returns its ID and token.
+func (c *client) share() (id, token string) {
+	c.e.t.Helper()
+	var v struct {
+		ShareURL string `json:"share_url"`
+		Session  string `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "POST", "/api/sessions/share", "{}")), &v); err != nil {
+		c.e.t.Fatal(err)
+	}
+	const prefix = "https://ets.example/s/"
+	if !strings.HasPrefix(v.ShareURL, prefix) || v.Session == "" {
+		c.e.t.Fatalf("share = %+v", v)
+	}
+	return v.Session, strings.TrimPrefix(v.ShareURL, prefix)
+}
+
+// openLink follows a share link and returns the redirect target.
+func (c *client) openLink(token string) (int, string) {
+	c.e.t.Helper()
+	resp, err := c.Get(c.e.app.URL + "/s/" + token)
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode, resp.Header.Get("Location")
+}
+
+// signedIn returns a client logged in as id, after the admin adds id with lookup.
+func (e *env) signedIn(admin *client, id string) *client {
+	e.t.Helper()
+	if id != adminID {
+		admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+id+`","can_lookup":true}`)
+	}
+	c := e.newClient()
+	c.login(id)
+	return c
+}
+
+func TestStreamSendsInitialCards(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+
+	var posted struct {
+		Session string `json:"session"`
+	}
+	out := admin.mustStatus(200, "POST", "/api/scans", `{"text":"Bob\nAlice","system":"tama"}`)
+	if err := json.Unmarshal([]byte(out), &posted); err != nil || posted.Session == "" {
+		t.Fatalf("post scan = %s", out)
+	}
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Carol","system":30000142}`)
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Dave","system":""}`)
+	if cur := admin.current(); cur.Session != posted.Session || cur.Shared || !cur.IsOwner {
+		t.Fatalf("current = %+v", cur)
+	}
+
+	st := admin.openStream()
+	got := map[int32]cardData{}
+	for range 3 {
+		ev := st.next()
+		for _, key := range []string{`"system_id":`, `"card":{"system_id":`, `"verdict":{"level":"quiet"`, `"hash":`, `"scan":{"id":`} {
+			if !strings.Contains(ev.data, key) {
+				t.Fatalf("event data lacks %s: %s", key, ev.data)
+			}
+		}
+		d := ev.card(t)
+		got[d.SystemID] = d
+	}
+	if len(got) != 3 || got[sysTama].Card.Hash != "Bob,Alice" || got[sysJita].Card.Hash != "Carol" || got[0].Card.Hash != "Dave" {
+		t.Fatalf("initial cards = %+v", got)
+	}
+	d := got[sysTama]
+	if d.Scan.SubmittedBy != adminID || d.Scan.SubmittedByName == "" || d.Scan.Source != "paste" || d.Scan.CreatedAt.IsZero() {
+		t.Fatalf("scan meta = %+v", d.Scan)
+	}
+	st.quiet()
+
+	// A new scan reaches the open page.
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Eve","system":"Tama"}`)
+	if d := st.next().card(t); d.SystemID != sysTama || d.Card.Hash != "Eve" {
+		t.Fatalf("live card = %+v", d)
+	}
+	if !e.hub.HasUserPage(posted.Session, adminID) {
+		t.Fatal("hub does not see the open page")
+	}
+}
+
+func TestPostScanValidation(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	body := func(text string, system any) string {
+		b, _ := json.Marshal(map[string]any{"text": text, "system": system})
+		return string(b)
+	}
+	admin.mustStatus(422, "POST", "/api/scans", body("  \n\t", ""))
+	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("Bob\n", 1001), ""))
+	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("x", 70*1024), ""))
+	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("x", 1<<20), ""))
+	if out := admin.mustStatus(422, "POST", "/api/scans", body("Bob", "Nowhere")); !strings.Contains(out, `"unknown system"`) {
+		t.Fatalf("unknown system body = %s", out)
+	}
+	admin.mustStatus(422, "POST", "/api/scans", body("Bob", 123))
+	admin.mustStatus(422, "POST", "/api/scans", body("Bob", true))
+	admin.mustStatus(200, "POST", "/api/scans", body("Bob", "30002813"))
+	admin.mustStatus(415, "POST", "/api/scans", "")
+
+	e.newClient().mustStatus(401, "POST", "/api/scans", body("Bob", ""))
+	noAccess := e.newClient()
+	noAccess.login(otherID)
+	noAccess.mustStatus(403, "POST", "/api/scans", body("Bob", ""))
+	noAccess.mustStatus(403, "GET", "/api/stream", "")
+}
+
+func TestSystemsAutocomplete(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	var got []struct {
+		ID       int32   `json:"id"`
+		Name     string  `json:"name"`
+		Security float64 `json:"security"`
+	}
+	if err := json.Unmarshal([]byte(admin.mustStatus(200, "GET", "/api/systems?q=TA", "")), &got); err != nil {
+		t.Fatal(err)
+	}
+	// Prefix matches first (Tama, Tanoo), then contains (Jita).
+	if len(got) != 3 || got[0].Name != "Tama" || got[0].ID != sysTama || got[0].Security != 0.3 ||
+		got[1].Name != "Tanoo" || got[2].Name != "Jita" {
+		t.Fatalf("systems = %+v", got)
+	}
+	if out := strings.TrimSpace(admin.mustStatus(200, "GET", "/api/systems?q=", "")); out != "[]" {
+		t.Fatalf("empty query = %s", out)
+	}
+}
+
+func TestShareConflicts(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+
+	_, token := admin.share()
+	admin.mustStatus(409, "POST", "/api/sessions/share", "{}") // already owns one
+	admin.mustStatus(204, "POST", "/api/sessions/leave", "")
+	if out := admin.mustStatus(409, "POST", "/api/sessions/share", "{}"); !strings.Contains(out, "already") {
+		t.Fatalf("owns-channel body = %s", out)
+	}
+
+	if code, loc := u.openLink(token); code != http.StatusFound || loc != "/" {
+		t.Fatalf("join = %d -> %q", code, loc)
+	}
+	if out := u.mustStatus(409, "POST", "/api/sessions/share", "{}"); !strings.Contains(out, "personal") {
+		t.Fatalf("not-in-personal body = %s", out)
+	}
+	if code, _ := u.openLink("no-such-token"); code != http.StatusNotFound {
+		t.Fatalf("bad token = %d", code)
+	}
+}
+
+func TestShareMovesOwnerAndSeedsCards(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Tama"}`)
+	st := admin.openStream()
+	st.next()
+
+	id, _ := admin.share()
+	if evs := st.closed(); len(evs) != 1 || evs[0].typ != "session_changed" {
+		t.Fatalf("events before close = %+v", evs)
+	}
+	if cur := admin.current(); cur.Session != id || !cur.Shared || !cur.IsOwner {
+		t.Fatalf("current = %+v", cur)
+	}
+	// The channel starts with the personal session's cards.
+	st = admin.openStream()
+	if d := st.next().card(t); d.SystemID != sysTama || d.Card.Hash != "Bob" {
+		t.Fatalf("seeded card = %+v", d)
+	}
+}
+
+func TestEndChannelMovesMembersHome(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	owner := e.signedIn(admin, userID)
+	member := e.signedIn(admin, otherID)
+
+	id, token := owner.share()
+	if code, loc := member.openLink(token); code != http.StatusFound || loc != "/" {
+		t.Fatalf("join = %d -> %q", code, loc)
+	}
+	if cur := member.current(); cur.Session != id || !cur.Shared || cur.IsOwner || len(cur.Members) != 0 {
+		t.Fatalf("member current = %+v", cur)
+	}
+	cur := owner.current()
+	if cur.Session != id || !cur.IsOwner || len(cur.Members) != 2 {
+		t.Fatalf("owner current = %+v", cur)
+	}
+	names := map[string]string{}
+	for _, m := range cur.Members {
+		names[m.UserID] = m.Username
+	}
+	if names[userID] == "" || names[otherID] == "" {
+		t.Fatalf("members = %+v", cur.Members)
+	}
+
+	// Anyone in the channel can push to it.
+	ownerStream := owner.openStream()
+	memberStream := member.openStream()
+	member.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Jita"}`)
+	ownerStream.next().card(t)
+	memberStream.next().card(t)
+
+	member.mustStatus(403, "POST", "/api/sessions/"+id+"/end", "")
+	owner.mustStatus(204, "POST", "/api/sessions/"+id+"/end", "")
+	for _, st := range []*stream{ownerStream, memberStream} {
+		if evs := st.closed(); len(evs) != 1 || evs[0].typ != "session_changed" {
+			t.Fatalf("events before close = %+v", evs)
+		}
+	}
+	for _, c := range []*client{owner, member} {
+		if cur := c.current(); cur.Shared || cur.Session == id {
+			t.Fatalf("after end current = %+v", cur)
+		}
+	}
+	if code, _ := member.openLink(token); code != http.StatusNotFound {
+		t.Fatalf("ended link = %d", code)
+	}
+	owner.mustStatus(403, "POST", "/api/sessions/"+id+"/end", "") // no longer theirs
+	admin.mustStatus(404, "POST", "/api/sessions/"+id+"/end", "")
+
+	// A user manager can end someone else's channel.
+	id2, _ := owner.share()
+	admin.mustStatus(204, "POST", "/api/sessions/"+id2+"/end", "")
+	if cur := owner.current(); cur.Shared {
+		t.Fatalf("admin end left owner in channel: %+v", cur)
+	}
+}
+
+func TestShareLinkRefusesNoAccess(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	_, token := admin.share()
+
+	stranger := e.newClient()
+	stranger.login(otherID) // signed in, never added: no can_lookup
+	if code, loc := stranger.openLink(token); code != http.StatusFound || loc != "/access-needed" {
+		t.Fatalf("no-access join = %d -> %q", code, loc)
+	}
+	if cur, err := e.st.CurrentSession(context.Background(), otherID); err != nil || cur.Shared {
+		t.Fatalf("no-access user joined: %+v %v", cur, err)
+	}
+	if code, loc := e.newClient().openLink(token); code != http.StatusFound || loc != "/auth/login" {
+		t.Fatalf("signed-out join = %d -> %q", code, loc)
+	}
+}
+
+func TestRemovedUserStreamClosed(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	owner := e.signedIn(admin, userID)
+	member := e.signedIn(admin, otherID)
+	_, token := owner.share()
+	member.openLink(token)
+
+	ownerStream := owner.openStream()
+	memberStream := member.openStream()
+	admin.mustStatus(204, "DELETE", "/api/admin/users/"+userID, "")
+	ownerStream.closed()
+	// The removed owner's channel ended: its member is moved home.
+	if evs := memberStream.closed(); len(evs) != 1 || evs[0].typ != "session_changed" {
+		t.Fatalf("member events before close = %+v", evs)
+	}
+	if cur := member.current(); cur.Shared {
+		t.Fatalf("member still in removed owner's channel: %+v", cur)
+	}
+	owner.mustStatus(401, "GET", "/api/stream", "")
+
+	// A bumped session version is rejected when the stream connects.
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+otherID, `{"can_manage_users":false}`)
+	member.mustStatus(401, "GET", "/api/stream", "")
+}
+
+func TestAccessChangeClosesOpenStream(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	st := u.openStream()
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_lookup":false}`)
+	st.closed()
+	u.mustStatus(401, "GET", "/api/stream", "")
+}
+
+func TestStreamRefusedWhenUserClosedDuringConnect(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	cur := u.current()
+	// The user is removed after the handler checked access, before it subscribed.
+	e.mu.Lock()
+	e.beforeSubscribe = func() { e.hub.CloseUser(userID) }
+	e.mu.Unlock()
+	st := u.openStream()
+	st.closed()
+	if e.hub.HasUserPage(cur.Session, userID) {
+		t.Fatal("a stream opened across CloseUser stayed subscribed")
+	}
+}

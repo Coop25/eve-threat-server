@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Admin - eve-threat-server</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="admin">
+  <header class="page-bar">
+    <a href="/" class="nav">&larr; Back to scans</a>
+    <h1>Admin</h1>
+    <span id="who" class="who"></span>
+  </header>
+
+  <main class="page">
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+
+    <section class="panel" aria-labelledby="health-h">
+      <h2 id="health-h">Data health <span id="health-updated" class="hint"></span></h2>
+      <div id="health" aria-live="polite">Loading…</div>
+    </section>
+
+    <section class="panel" aria-labelledby="add-h">
+      <h2 id="add-h">Add a user</h2>
+      <form id="add-user" class="row" autocomplete="off" novalidate>
+        <label>Discord user ID
+          <input id="add-id" type="text" inputmode="numeric" maxlength="20" placeholder="17 to 20 digits" required>
+        </label>
+        <label class="check"><input id="add-lookup" type="checkbox" checked> Can look up</label>
+        <label class="check"><input id="add-manage" type="checkbox"> Can manage users</label>
+        <button id="add-submit" type="submit">Add user</button>
+      </form>
+      <p id="add-error" class="field-error" role="alert"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="users-h">
+      <h2 id="users-h">Users</h2>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>User</th><th>Look up</th><th>Manage users</th><th>Last active</th><th>Tokens</th><th></th></tr></thead>
+          <tbody id="user-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="channels-h">
+      <h2 id="channels-h">Open channels</h2>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>Owner</th><th>Members</th><th>Started</th><th></th></tr></thead>
+          <tbody id="channel-rows"></tbody>
+        </table>
+      </div>
+      <p id="channel-empty" class="empty" hidden>No open channels.</p>
+    </section>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+version: "3"
+
+dotenv:
+  - .env
+
+vars:
+  # Integration tests skip unless this is set (see .env.example).
+  TEST_DB_URL: postgres://ets:ets@localhost:55432/ets?sslmode=disable
+
+tasks:
+  run:
+    desc: Run eve-threat-server with environment variables loaded from .env
+    cmds:
+      - go run .
+
+  dev-db-up:
+    desc: Start a local Postgres 17 on host port 55432 (matches ETS_TEST_DATABASE_URL in .env.example)
+    cmds:
+      - docker start ets-dev-db || docker run -d --name ets-dev-db -e POSTGRES_USER=ets -e POSTGRES_PASSWORD=ets -e POSTGRES_DB=ets -p 127.0.0.1:55432:5432 -v ets-dev-db:/var/lib/postgresql/data postgres:17
+
+  dev-db-down:
+    desc: Stop the local development Postgres (its data volume is kept)
+    cmds:
+      - docker stop ets-dev-db
+
+  test:
+    desc: Run Go and frontend tests against the dev database (run `task dev-db-up` first)
+    env:
+      ETS_TEST_DATABASE_URL: "{{.TEST_DB_URL}}"
+    cmds:
+      - go test ./...
+      - node --test scripts/*.test.cjs
+
+  docker-dev-up:
+    desc: Build the app image from the local source and start it with Postgres in Docker Compose
+    env:
+      ETS_IMAGE: eve-threat-server:dev
+    cmds:
+      - docker build -t eve-threat-server:dev --build-arg APP_VERSION=dev .
+      - docker compose up -d --pull never

@@ -1,0 +1,231 @@
+// Package app wires the services together and runs them until ctx ends.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/Coop25/eve-threat-server/internal/config"
+	"github.com/Coop25/eve-threat-server/internal/esi"
+	"github.com/Coop25/eve-threat-server/internal/ingest"
+	"github.com/Coop25/eve-threat-server/internal/live"
+	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
+	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/Coop25/eve-threat-server/internal/web"
+	"github.com/Coop25/eve-threat-server/internal/zkill"
+	"github.com/Coop25/eve-threat-server/static"
+)
+
+const (
+	shutdownTimeout = 30 * time.Second
+	// rescoreDebounce is the live re-score window per card.
+	rescoreDebounce = 2 * time.Second
+	// esiTimeout bounds one ESI request.
+	esiTimeout = 30 * time.Second
+)
+
+// Options override where the app listens and which external services it
+// talks to. The zero value is production: listen on cfg.Addr (and
+// cfg.LocalAddr when set) and use the real R2Z2, zKillboard and ESI.
+type Options struct {
+	// Listener replaces listening on cfg.Addr.
+	Listener net.Listener
+	// LocalListener replaces listening on cfg.LocalAddr and enables the LAN
+	// listener even when cfg.LocalAddr is empty.
+	LocalListener net.Listener
+	// Base URLs of R2Z2, the zKillboard query API and ESI ("" = the real one).
+	R2Z2BaseURL, ZkillAPIBaseURL, ESIBaseURL string
+}
+
+// UserAgent is the outbound User-Agent for every external service.
+func UserAgent(version string) string {
+	return "eve-threat-server/" + version + " (+https://github.com/Coop25/eve-threat-server)"
+}
+
+// Run connects to the database, migrates it, starts the background workers
+// and serves HTTP until ctx is cancelled, then shuts everything down
+// gracefully. It returns an error only when startup fails or a listener
+// stops unexpectedly; a background worker's failure is logged instead.
+func Run(ctx context.Context, cfg config.Config, version string, opts Options) error {
+	st, err := store.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	// Without live ingest, recent kills are missing: coverage must say so.
+	st.SetLiveIngestEnabled(cfg.IngestLive)
+
+	ua := UserAgent(version)
+	staticdata.UserAgent = ua
+	static, err := newStaticHolder(ctx, st)
+	if err != nil {
+		return err
+	}
+	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout)), st, nil), st, static.Load(), nil)
+	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
+	defer hub.Close()
+	zc := zkill.NewClient(zkill.Options{
+		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
+		R2Z2RPS: cfg.R2Z2RPS, APIInterval: cfg.ZkillAPIInterval,
+		// No overall timeout: R2Z2 day files are long streamed downloads.
+		// The zkill client bounds each request itself (30s per small
+		// request, 60s without bytes on a day file).
+		HTTP: externalClient(0),
+	})
+
+	g, gctx := errgroup.WithContext(ctx)
+	w := workers{g: g, ctx: gctx}
+	w.start("static data", func(ctx context.Context) error {
+		return refreshStatic(ctx, st, cfg.StaticDataURL, static, cards.SetSnapshot)
+	})
+	w.every("retention", retentionEvery, func(ctx context.Context) error {
+		n, err := ingest.RunRetention(ctx, st, cfg.RetentionDays, time.Now())
+		if err == nil && n > 0 {
+			log.Printf("retention: deleted %d killmails", n)
+		}
+		return err
+	})
+	w.every("scan pruning", pruneEvery, func(ctx context.Context) error {
+		return st.PruneScans(ctx, time.Now().Add(-scanKeep))
+	})
+	enr, err := startIngest(ctx, w, cfg, st, zc, hub, static)
+	if err != nil {
+		return stopAll(w, err)
+	}
+
+	deps := webDeps(cfg, st)
+	deps.Hub = hub
+	deps.Systems = func() web.SystemIndex { return static.Load() }
+	deps.OnUserRemoved = hub.CloseUser
+	deps.OnUserAccessChanged = hub.CloseUser
+	deps.ZKill = zc
+	if enr != nil {
+		deps.Enricher = enr
+	}
+	handler := web.NewServer(deps)
+
+	var servers []*http.Server
+	serve := func(name string, l net.Listener, h http.Handler) {
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		// Open streams never go idle; closing them lets Shutdown finish.
+		srv.RegisterOnShutdown(hub.Close)
+		servers = append(servers, srv)
+		log.Printf("eve-threat-server %s: %s listening on %s", version, name, l.Addr())
+		g.Go(func() error {
+			if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("%s listener: %w", name, err)
+			}
+			return nil
+		})
+	}
+	pub, err := listener(opts.Listener, cfg.Addr)
+	if err != nil {
+		return stopAll(w, err)
+	}
+	var local net.Listener
+	if opts.LocalListener != nil || cfg.LocalAddr != "" {
+		if local, err = listener(opts.LocalListener, cfg.LocalAddr); err != nil {
+			_ = pub.Close()
+			return stopAll(w, err)
+		}
+	}
+	serve("public", pub, handler)
+	if local != nil {
+		log.Printf("LAN listener on %s accepts plain HTTP for direct access only: never port-forward it or put it behind a proxy", local.Addr())
+		serve("LAN", local, web.MarkLocal(handler))
+	}
+
+	<-gctx.Done() // ctx cancelled or a listener failed
+	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+			_ = srv.Close()
+		}
+	}
+	return g.Wait()
+}
+
+// stopAll cancels the started workers after a startup failure.
+func stopAll(w workers, err error) error {
+	w.g.Go(func() error { return err }) // cancels the group's context
+	_ = w.g.Wait()
+	return err
+}
+
+// listener returns l when set, otherwise listens on addr. It never returns
+// a nil listener without an error.
+func listener(l net.Listener, addr string) (net.Listener, error) {
+	if l != nil {
+		return l, nil
+	}
+	if addr == "" {
+		return nil, errors.New("no listen address (set ETS_ADDR)")
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	return l, nil
+}
+
+// webDeps builds the web server's dependencies from the configuration.
+func webDeps(cfg config.Config, st *store.Store) web.Deps {
+	redirect := cfg.DiscordRedirectURL
+	if redirect == "" && cfg.PublicBaseURL != "" {
+		redirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/callback"
+	}
+	return web.Deps{
+		DB:            st,
+		Users:         st,
+		Static:        static.FS,
+		Sessions:      st,
+		Tokens:        st,
+		Health:        st,
+		PublicBaseURL: cfg.PublicBaseURL,
+		CardTTL:       cfg.CardTTL,
+		Auth: web.AuthConfig{
+			ClientID:          cfg.DiscordClientID,
+			ClientSecret:      cfg.DiscordClientSecret,
+			RedirectURL:       redirect,
+			SessionSecret:     cfg.SessionSecret,
+			SuperAdminUserIDs: cfg.SuperAdminUserIDs,
+			CookieSecure:      cfg.CookieSecure,
+			TrustedProxies:    trustedProxies(cfg.TrustedProxies),
+			ClientIPHeader:    cfg.ClientIPHeader,
+		},
+	}
+}
+
+// trustedProxies parses CIDRs or bare IPs; invalid entries are logged and skipped.
+func trustedProxies(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(e); err == nil {
+			out = append(out, p)
+		} else if a, err := netip.ParseAddr(e); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		} else {
+			log.Printf("ignoring invalid ETS_TRUSTED_PROXIES entry %q", e)
+		}
+	}
+	return out
+}
