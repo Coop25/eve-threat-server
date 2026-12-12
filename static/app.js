@@ -190,6 +190,100 @@ function sessionLabel(cur) {
 }
 
 // ---------------------------------------------------------------------------
+// Sidebar: session block and desktop indicator (pure, tested).
+
+/** A desktop token used this recently means the desktop app is running. */
+const DESKTOP_RECENT_MS = 10 * 60 * 1000;
+/** How often the desktop indicator re-reads the tokens. */
+const DESKTOP_POLL_MS = 60 * 1000;
+/** Member avatars cycle through this many token colors (.av-0 … .av-7). */
+const AVATAR_COLORS = 8;
+/** How long the Copy button says "Copied". */
+const COPIED_MS = 1600;
+
+const LINK_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.3-1.3a2.6 2.6 0 013.6 3.6L10.6 8M9 11.5l-1.3 1.3a2.6 2.6 0 01-3.6-3.6L5.4 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const PEOPLE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="11" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3M7.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+
+/**
+ * "on" when any of the user's desktop tokens was used in the last 10 minutes.
+ * @param {any[] | null | undefined} tokens GET /api/tokens `tokens`
+ * @param {number} now epoch ms
+ * @returns {"on" | "off"}
+ */
+function desktopState(tokens, now) {
+  for (const t of tokens || []) {
+    const at = t && t.last_used_at ? Date.parse(t.last_used_at) : NaN;
+    if (!Number.isNaN(at) && now - at <= DESKTOP_RECENT_MS) return "on";
+  }
+  return "off";
+}
+
+/** @param {string} name */
+function initials(name) {
+  const letters = String(name || "").replace(/[^A-Za-z0-9]/g, "");
+  return (letters.slice(0, 2) || "?").toUpperCase();
+}
+
+/**
+ * One member chip; the viewer's own chip is marked owner (only the owner
+ * gets the member list).
+ * @param {any} m {user_id, username}
+ * @param {number} i
+ * @param {string} meId
+ */
+function memberChip(m, i, meId) {
+  const name = (m && (m.username || m.user_id)) || "unknown";
+  return '<li><span class="av av-' + (i % AVATAR_COLORS) + '" aria-hidden="true">' + escapeHtml(initials(name)) + "</span>" +
+    escapeHtml(name) + (m && m.user_id === meId ? ' <span class="own">owner</span>' : "") + "</li>";
+}
+
+/**
+ * The sidebar's session block for GET /api/sessions/current. The #conn
+ * status in its header is filled in by the page.
+ * @param {any} cur
+ * @param {string} meId
+ * @returns {string}
+ */
+function renderSessionBlock(cur, meId) {
+  const live = '<span class="live bad" id="conn" role="status">Connecting…</span>';
+  if (!cur) {
+    return '<section class="block" id="session" aria-label="Session"><div class="block-h"><span>Session</span>' + live + "</div>" +
+      '<div class="block-b"><p class="ch-sub">Loading session…</p></div></section>';
+  }
+  if (!cur.shared) {
+    return '<section class="block" id="session" aria-labelledby="ps-title">' +
+      '<div class="block-h"><span>Personal session</span>' + live + "</div>" +
+      '<div class="block-b"><h2 class="ch-name" id="ps-title">Just you</h2>' +
+      '<p class="ch-sub">Scans are visible only to you.</p>' +
+      '<button class="btn btn-primary btn-block" id="share" type="button">' + PEOPLE_ICON + "Share as channel</button>" +
+      '<p class="personal-note">Turns this session into a channel you own. You get an invite link; everyone who joins sees each other\'s scans live.</p>' +
+      "</div></section>";
+  }
+  const n = Number(cur.member_count) || 0;
+  const count = "<b>" + n + "</b> member" + (n === 1 ? "" : "s");
+  const owner = escapeHtml(cur.owner_name || "Unknown");
+  const sub = cur.is_owner ? "You own this channel · " + count : "Owner: " + owner + " · " + count;
+  const members = cur.is_owner && (cur.members || []).length
+    ? '<ul class="members" id="members" aria-label="Members">' +
+      cur.members.map((/** @type {any} */ m, /** @type {number} */ i) => memberChip(m, i, meId)).join("") + "</ul>"
+    : "";
+  return '<section class="block session" id="session" aria-labelledby="ch-title">' +
+    '<div class="block-h"><span>Channel</span>' + live + "</div>" +
+    '<div class="block-b"><h2 class="ch-name" id="ch-title">' + owner + "'s channel</h2>" +
+    '<p class="ch-sub">' + sub + "</p>" + members +
+    '<button class="btn btn-primary btn-block" id="invite" type="button" aria-expanded="false" aria-controls="invite-panel">' +
+    LINK_ICON + "Invite to channel</button>" +
+    '<div class="invite-panel" id="invite-panel" hidden>' +
+    "<p>Anyone with lookup access who opens this link joins the channel.</p>" +
+    '<div class="copy-row"><label class="sr" for="share-url">Channel link</label>' +
+    '<input id="share-url" type="text" readonly value="' + escapeHtml(cur.share_url || "") + '">' +
+    '<button class="btn" id="copy-share" type="button">Copy</button></div></div>' +
+    '<div class="sess-actions"><button class="btn btn-ghost" id="leave" type="button">Leave</button>' +
+    (cur.is_owner ? '<button class="btn btn-danger" id="end" type="button">End channel</button>' : "") +
+    "</div></div></section>";
+}
+
+// ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
 const state = {
@@ -199,6 +293,8 @@ const state = {
   me: null,
   /** @type {any} */
   session: null,
+  /** JSON of the session last rendered, so an unchanged reload keeps focus. */
+  sessionKey: "",
   /** @type {any} */
   settings: null,
   /** @type {EventSource | null} */
@@ -208,13 +304,17 @@ const state = {
   audio: null,
   /** @type {any} */
   retryTimer: null,
+  conn: { text: "Connecting…", ok: false },
+  inviteOpen: false,
+  membersOpen: false,
 };
 
+// The old card list is gone from the page until Task 7 renders the systems
+// column and the detail; keep the cards and the tab title, render nothing.
 function renderCards() {
   const list = sortCards([...state.cards.values()]);
   const box = byId("cards");
-  box.innerHTML = list.map((c) => renderCard(c, { meId: state.me && state.me.user.id })).join("");
-  byId("empty").hidden = list.length > 0;
+  if (box) box.innerHTML = list.map((c) => renderCard(c, { meId: state.me && state.me.user.id })).join("");
   document.title = tabTitle(list);
   for (const c of list) c.flash = false;
 }
@@ -226,18 +326,88 @@ function tickAges() {
   }
 }
 
+/**
+ * Member chips fill at most three rows. If they need more, chips past row
+ * three are hidden and the last visible slot is "+N more", with N grown until
+ * that chip itself stays on row three. Open: the same three-row box scrolls
+ * and shows everyone plus "Show less".
+ * @param {HTMLElement} ul
+ * @param {boolean} open
+ */
+function layoutMembers(ul, open) {
+  for (const extra of Array.from(ul.querySelectorAll("li.more-chip"))) extra.remove();
+  const items = /** @type {HTMLElement[]} */ (Array.from(ul.children));
+  for (const li of items) li.hidden = false;
+  ul.classList.remove("expanded");
+  /** @type {number[]} */
+  const tops = [];
+  for (const li of items) if (!tops.includes(li.offsetTop)) tops.push(li.offsetTop);
+  if (tops.length <= 3) return;
+  if (open) {
+    ul.classList.add("expanded");
+    ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="less">Show less</button></li>');
+    return;
+  }
+  ul.scrollTop = 0;
+  const limit = tops[2];
+  let hidden = 0;
+  for (const li of items) {
+    if (li.offsetTop > limit) {
+      li.hidden = true;
+      hidden++;
+    }
+  }
+  ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="more"></button></li>');
+  const more = /** @type {HTMLElement} */ (ul.lastElementChild);
+  const btn = /** @type {HTMLElement} */ (more.firstElementChild);
+  const visible = items.filter((li) => !li.hidden);
+  const label = () => {
+    btn.textContent = "+" + hidden + " more";
+  };
+  label();
+  while (more.offsetTop > limit && visible.length) {
+    /** @type {HTMLElement} */ (visible.pop()).hidden = true;
+    hidden++;
+    label();
+  }
+}
+
+function relayoutMembers() {
+  const ul = byId("members");
+  if (ul && !state.membersOpen) layoutMembers(ul, false);
+}
+
+function applyConnection() {
+  const el = byId("conn");
+  if (!el) return;
+  el.textContent = state.conn.text;
+  el.className = state.conn.ok ? "live" : "live bad";
+}
+
+/** @param {boolean} open */
+function setInviteOpen(open) {
+  const panel = byId("invite-panel");
+  const btn = byId("invite");
+  state.inviteOpen = Boolean(open && panel);
+  if (!panel || !btn) return;
+  panel.hidden = !state.inviteOpen;
+  btn.setAttribute("aria-expanded", String(state.inviteOpen));
+}
+
 function renderSession() {
   const cur = state.session;
-  byId("session-label").textContent = sessionLabel(cur);
   const shared = Boolean(cur && cur.shared);
-  byId("session-bar").classList.toggle("channel", shared);
-  byId("share").hidden = !cur || shared;
-  byId("leave").hidden = !shared;
-  byId("end").hidden = !(shared && cur.is_owner);
-  byId("members").textContent = shared && cur.is_owner && cur.members.length
-    ? "In channel: " + cur.members.map((/** @type {any} */ m) => m.username || m.user_id).join(", ")
-    : "";
-  if (!shared) byId("share-panel").hidden = true;
+  byId("scan-dest").textContent = shared ? "Shared to channel" : "Personal";
+  const key = JSON.stringify(cur);
+  if (key === state.sessionKey) return;
+  state.sessionKey = key;
+  byId("session-box").innerHTML = renderSessionBlock(cur, state.me ? state.me.user.id : "");
+  applyConnection();
+  setInviteOpen(state.inviteOpen);
+  const end = byId("end");
+  if (end) confirmButton(end, "Click again to end", () => void endChannel());
+  const ul = byId("members");
+  if (ul) layoutMembers(ul, state.membersOpen);
 }
 
 async function loadSession() {
@@ -246,6 +416,38 @@ async function loadSession() {
     renderSession();
   } catch (e) {
     notify("Could not load the session: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/** @param {"on" | "off"} s */
+function renderDesktop(s) {
+  byId("desktop").innerHTML = s === "on"
+    ? '<span class="live">Desktop app</span>'
+    : '<a class="desk-off" href="/profile" title="No desktop token used in the last 10 minutes. Set it up on your profile.">No desktop app</a>';
+}
+
+async function pollDesktop() {
+  /** @type {"on" | "off"} */
+  let s = "off";
+  try {
+    const out = await api("/api/tokens");
+    s = desktopState(out && out.tokens, Date.now());
+  } catch {
+    // The indicator is a hint; treat errors as no desktop app.
+  }
+  renderDesktop(s);
+}
+
+/** Places a .tip's popup next to its button; the popup is position: fixed so no column clips it. */
+function wireTips() {
+  for (const tip of Array.from(document.querySelectorAll(".tip"))) {
+    const place = () => {
+      const btn = tip.querySelector(".tip-btn");
+      const pop = /** @type {HTMLElement | null} */ (tip.querySelector(".tip-pop"));
+      if (btn && pop) positionFloating(pop, btn.getBoundingClientRect());
+    };
+    tip.addEventListener("mouseenter", place);
+    tip.addEventListener("focusin", place);
   }
 }
 
@@ -302,10 +504,10 @@ function onExpiredEvent(data) {
   renderCards();
 }
 
+/** @param {string} text @param {boolean} ok */
 function setConnection(text, ok) {
-  const el = byId("conn");
-  el.textContent = text;
-  el.className = ok ? "conn ok" : "conn bad";
+  state.conn = { text, ok };
+  applyConnection();
 }
 
 function connect() {
@@ -319,7 +521,7 @@ function connect() {
     state.cards.clear();
     state.settleUntil = Date.now() + SETTLE_MS;
     renderCards();
-    setConnection("● Live", true);
+    setConnection("Live", true);
     void loadSession();
   });
   es.addEventListener("card", (e) => onCardEvent(/** @type {MessageEvent} */ (e).data));
@@ -327,7 +529,7 @@ function connect() {
   es.addEventListener("session_changed", () => void loadSession());
   es.addEventListener("error", () => {
     if (state.es !== es) return;
-    setConnection("○ Reconnecting…", false);
+    setConnection("Reconnecting…", false);
     if (es.readyState === EventSource.CLOSED) {
       // The browser gave up (for example a 401 or 403): check who we are, then retry.
       state.retryTimer = setTimeout(async () => {
@@ -391,23 +593,28 @@ function suggestSystems() {
 
 async function share() {
   try {
-    const out = await api("/api/sessions/share", { method: "POST", body: "{}" });
-    byId("share-url").value = out.share_url;
-    byId("share-panel").hidden = false;
-    byId("share-url").select();
+    await api("/api/sessions/share", { method: "POST", body: "{}" });
+    // Open the invite link right away: that is what sharing is for.
+    state.inviteOpen = true;
+    state.sessionKey = "";
     await loadSession();
+    const input = byId("share-url");
+    if (input) input.select();
   } catch (e) {
     notify("Could not share: " + /** @type {Error} */ (e).message, true);
   }
 }
 
-async function copyShare() {
+/** @param {HTMLButtonElement} btn */
+async function copyShare(btn) {
   const input = byId("share-url");
   input.select();
-  try {
-    await navigator.clipboard.writeText(input.value);
-    notify("Link copied.");
-  } catch {
+  if (await copyText(input.value)) {
+    btn.textContent = "Copied";
+    setTimeout(() => {
+      btn.textContent = "Copy";
+    }, COPIED_MS);
+  } else {
     notify("Press Ctrl+C to copy the selected link.");
   }
 }
@@ -422,7 +629,7 @@ async function leave() {
 }
 
 async function endChannel() {
-  if (!state.session || !window.confirm("End this channel for everyone in it?")) return;
+  if (!state.session) return;
   try {
     await api("/api/sessions/" + encodeURIComponent(state.session.session) + "/end", { method: "POST", body: "{}" });
     await loadSession();
@@ -431,15 +638,35 @@ async function endChannel() {
   }
 }
 
+/** Clicks inside the session block (it is re-rendered, so one delegated listener). @param {MouseEvent} e */
+function onSessionClick(e) {
+  const target = /** @type {HTMLElement} */ (e.target);
+  const btn = /** @type {HTMLButtonElement | null} */ (target.closest("button"));
+  if (!btn) return;
+  if (btn.id === "share") void share();
+  else if (btn.id === "invite") {
+    setInviteOpen(!state.inviteOpen);
+    if (state.inviteOpen) byId("share-url").select();
+  } else if (btn.id === "copy-share") void copyShare(btn);
+  else if (btn.id === "leave") void leave();
+  else if (btn.dataset.mem) {
+    const ul = byId("members");
+    state.membersOpen = btn.dataset.mem === "more";
+    layoutMembers(ul, state.membersOpen);
+    if (!state.membersOpen) ul.scrollTop = 0;
+    const again = ul.querySelector("[data-mem]");
+    if (again) again.focus();
+  }
+}
+
 async function start() {
   document.addEventListener("click", armAudio, { once: true });
   document.addEventListener("keydown", armAudio, { once: true });
-  byId("share").addEventListener("click", () => void share());
-  byId("copy-share").addEventListener("click", () => void copyShare());
-  byId("leave").addEventListener("click", () => void leave());
-  byId("end").addEventListener("click", () => void endChannel());
+  renderSession();
+  byId("session-box").addEventListener("click", onSessionClick);
   byId("settings").addEventListener("change", () => void saveSettings());
-  byId("scan-form").addEventListener("submit", (e) => {
+  byId("settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
+  byId("scan-form").addEventListener("submit", (/** @type {Event} */ e) => {
     e.preventDefault();
     void submitScan();
   });
@@ -450,7 +677,13 @@ async function start() {
     }
   });
   byId("system").addEventListener("input", suggestSystems);
+  wireTips();
+  window.addEventListener("resize", relayoutMembers);
+  if (document.fonts) void document.fonts.ready.then(relayoutMembers);
   setInterval(tickAges, AGE_TICK_MS);
+  renderDesktop("off");
+  void pollDesktop();
+  setInterval(() => void pollDesktop(), DESKTOP_POLL_MS);
 
   try {
     state.me = await api("/api/me");

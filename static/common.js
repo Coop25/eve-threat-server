@@ -68,18 +68,71 @@ async function api(url, init) {
   return data;
 }
 
-/** @param {string} msg @param {boolean} [isError] */
+/** Timer that hides a toast notice. */
+let notifyTimer = 0;
+
+/**
+ * Shows a status message in #notice. Where #notice is a .toast (the scan
+ * page) it pops up and hides itself after a few seconds.
+ * @param {string} msg @param {boolean} [isError]
+ */
 function notify(msg, isError) {
   const el = byId("notice");
+  if (!el) return;
   el.textContent = msg;
+  if (typeof el.className === "string" && /\btoast\b/.test(el.className)) {
+    el.className = isError ? "toast bad" : "toast";
+    el.hidden = !msg;
+    clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      el.hidden = true;
+    }, isError ? 6000 : 3000);
+    return;
+  }
   el.className = isError ? "notice error" : "notice";
+}
+
+/**
+ * The radio inputs named `name` (the scan sidebar's segmented controls).
+ * @param {string} name
+ * @returns {any[]}
+ */
+function radioGroup(name) {
+  return Array.from(document.querySelectorAll('input[name="' + name + '"]'));
+}
+
+/**
+ * A setting that is a radio group on the scan page, or a <select> with that
+ * id on the old profile page (until Task 8 removes it there).
+ * @param {string} name
+ * @returns {string}
+ */
+function choiceValue(name) {
+  const radios = radioGroup(name);
+  if (radios.length) {
+    const on = radios.find((r) => r.checked);
+    return on ? on.value : "";
+  }
+  const el = byId(name);
+  return el ? el.value : "";
+}
+
+/** @param {string} name @param {string} value */
+function setChoice(name, value) {
+  const radios = radioGroup(name);
+  if (radios.length) {
+    for (const r of radios) r.checked = r.value === value;
+    return;
+  }
+  const el = byId(name);
+  if (el) el.value = value;
 }
 
 /** @returns {any} */
 function readSettingsForm() {
   return {
-    window: byId("window").value,
-    space_filter: byId("space").value,
+    window: choiceValue("window"),
+    space_filter: choiceValue("space"),
     include_structures: byId("structures").checked,
     include_deployables: byId("deployables").checked,
     include_padding: byId("padding").checked,
@@ -91,8 +144,8 @@ function readSettingsForm() {
 
 /** @param {any} s */
 function fillSettingsForm(s) {
-  byId("window").value = s.window;
-  byId("space").value = s.space_filter;
+  setChoice("window", s.window);
+  setChoice("space", s.space_filter);
   byId("structures").checked = s.include_structures;
   byId("deployables").checked = s.include_deployables;
   byId("padding").checked = s.include_padding;

@@ -420,3 +420,110 @@ test("renderSystemsEmpty and renderEmptyDetail", () => {
   assert.ok(app.renderSystemsEmpty().includes("No live systems yet. Paste local or scan from the desktop app."));
   assert.ok(typeof app.renderEmptyDetail() === "string" && app.renderEmptyDetail().length > 0);
 });
+
+// ---------- scan sidebar (app.js / common.js) ----------
+
+function ownerSession(over = {}) {
+  return {
+    session: "c1", shared: true, is_owner: true, owner_name: "coop25", member_count: 2,
+    share_url: "https://threat.example.com/s/tok123",
+    members: [{ user_id: "1", username: "coop25" }, { user_id: "2", username: "Halvard" }],
+    ...over,
+  };
+}
+
+test("renderSessionBlock personal offers Share as channel, no invite", () => {
+  const html = app.renderSessionBlock({ session: "p1", shared: false, is_owner: true, members: [] }, "1");
+  assert.ok(html.includes('id="share"'), html);
+  assert.ok(html.includes("Share as channel"), html);
+  assert.ok(html.includes("Just you"), html);
+  assert.ok(!html.includes('id="invite"'), html);
+  assert.ok(!html.includes('id="end"'), html);
+});
+
+test("renderSessionBlock owner shows members, invite link and End channel", () => {
+  const html = app.renderSessionBlock(ownerSession(), "1");
+  assert.ok(html.includes('id="invite"'), html);
+  assert.ok(html.includes('id="end"'), html);
+  assert.ok(html.includes('id="leave"'), html);
+  assert.ok(html.includes('id="members"'), html);
+  assert.ok(html.includes("Halvard"), html);
+  assert.ok(html.includes("You own this channel"), html);
+  assert.match(html, /<input[^>]*id="share-url"[^>]*value="https:\/\/threat\.example\.com\/s\/tok123"/);
+  assert.match(html, /<input[^>]*id="share-url"[^>]*readonly/);
+  assert.ok(html.includes('id="copy-share"'), html);
+  assert.match(html, /id="invite-panel"[^>]*hidden/, "the invite panel starts closed");
+});
+
+test("renderSessionBlock member sees the owner and count, not the names, and cannot end", () => {
+  const html = app.renderSessionBlock(ownerSession({ is_owner: false, owner_name: "Alice", member_count: 5, members: [] }), "2");
+  assert.ok(html.includes('id="invite"'), html);
+  assert.ok(html.includes('id="leave"'), html);
+  assert.ok(!html.includes('id="end"'), html);
+  assert.ok(!html.includes('id="members"'), html);
+  assert.ok(!html.includes("Halvard"), html);
+  assert.ok(html.includes("Owner: Alice"), html);
+  assert.ok(html.includes("5</b> members"), html);
+});
+
+test("renderSessionBlock escapes owner and member names", () => {
+  const owner = app.renderSessionBlock(ownerSession({
+    owner_name: "<b>boss</b>",
+    members: [{ user_id: "1", username: "<img src=x onerror=1>" }],
+    share_url: '"><script>x</script>',
+  }), "1");
+  for (const raw of ["<b>boss", "<img", "<script"]) assert.ok(!owner.includes(raw), raw + " in " + owner);
+  assert.ok(owner.includes("&lt;img src=x onerror=1&gt;"), owner);
+  const member = app.renderSessionBlock(ownerSession({ is_owner: false, owner_name: "<i>Al</i>", members: [] }), "2");
+  assert.ok(!member.includes("<i>"), member);
+  assert.ok(member.includes("Owner: &lt;i&gt;Al&lt;/i&gt;"), member);
+});
+
+test("desktopState is on when a token was used in the last 10 minutes", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const at = (min) => new Date(now - min * 60000).toISOString();
+  assert.strictEqual(app.desktopState([{ last_used_at: at(9) }], now), "on");
+  assert.strictEqual(app.desktopState([{ last_used_at: at(11) }], now), "off");
+  assert.strictEqual(app.desktopState([{ last_used_at: null }], now), "off");
+  assert.strictEqual(app.desktopState([{ last_used_at: null }, { last_used_at: at(11) }, { last_used_at: at(2) }], now), "on");
+  assert.strictEqual(app.desktopState([], now), "off");
+  assert.strictEqual(app.desktopState(null, now), "off");
+});
+
+// settingsDom is a stub page with the sidebar's radio groups, checkboxes and numbers.
+function settingsDom() {
+  const radio = (name, value) => ({ name, value, checked: false, type: "radio" });
+  const radios = [
+    ...["7d", "30d", "90d", "1y"].map((v) => radio("window", v)),
+    ...["all", "highsec", "lowsec", "nullsec", "wormhole"].map((v) => radio("space", v)),
+  ];
+  const els = {
+    structures: { checked: false }, deployables: { checked: false }, padding: { checked: false },
+    kills: { value: "" }, ganks: { value: "" }, sound: { checked: false },
+  };
+  return {
+    body: { dataset: {} },
+    addEventListener() {},
+    getElementById: (id) => els[id] || null,
+    querySelectorAll(sel) {
+      const m = /^input\[name="([a-z_]+)"\]$/.exec(sel);
+      return m ? radios.filter((r) => r.name === m[1]) : [];
+    },
+    radios,
+  };
+}
+
+test("readSettingsForm and fillSettingsForm round-trip through radio groups", () => {
+  const ctx = loadApp();
+  const dom = settingsDom();
+  ctx.document = dom;
+  const s = {
+    window: "30d", space_filter: "lowsec", include_structures: false, include_deployables: true, include_padding: false,
+    high_threat_kills: 5, high_threat_ganks: 2, alert_sound: true,
+  };
+  ctx.fillSettingsForm(s);
+  assert.deepStrictEqual(dom.radios.filter((r) => r.checked).map((r) => r.name + "=" + r.value), ["window=30d", "space=lowsec"]);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.readSettingsForm())), s);
+  ctx.fillSettingsForm({ ...s, window: "1y", space_filter: "wormhole" });
+  assert.deepStrictEqual(dom.radios.filter((r) => r.checked).map((r) => r.value), ["1y", "wormhole"]);
+});

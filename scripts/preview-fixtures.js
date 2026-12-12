@@ -5,7 +5,8 @@
 // viewed and screenshotted without Discord login or a database.
 //
 // Query switches: ?members=14 (a 14-member channel), ?personal=1 (personal
-// session, no channel), ?empty=1 (no cards, tokens, channels or gaps).
+// session, no channel), ?member=1 (in Halvard's channel, not the owner: no
+// member names), ?empty=1 (no cards, tokens, channels or gaps).
 // Never served by the Go binary.
 (function () {
   "use strict";
@@ -259,6 +260,14 @@
   function currentSession() {
     if (!sessionState.shared) return { session: sessionState.personalId, shared: false, is_owner: true, members: [] };
     const members = USERS.slice(0, MEMBERS);
+    if (params.get("member") === "1") {
+      // The server sends member names only to the owner.
+      return {
+        session: sessionState.channelId, shared: true, is_owner: false,
+        owner_name: USERS[1].username, member_count: members.length,
+        share_url: location.origin + "/s/" + sessionState.token, members: [],
+      };
+    }
     return {
       session: sessionState.channelId, shared: true, is_owner: true,
       owner_name: ME.username, member_count: members.length,
