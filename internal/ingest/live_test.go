@@ -111,6 +111,7 @@ type harness struct {
 	src    *fakeSource
 	clk    *fakeClock
 	cancel context.CancelFunc
+	t      *testing.T
 	ctx    context.Context
 	kills  []killmail.Killmail
 	live   *Live
@@ -118,7 +119,7 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{st: store.NewTestStore(t), src: newSource(), clk: &fakeClock{t: t0}}
+	h := &harness{t: t, st: store.NewTestStore(t), src: newSource(), clk: &fakeClock{t: t0}}
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	t.Cleanup(h.cancel)
 	h.src.onMissing = h.cancel
@@ -396,5 +397,153 @@ func TestPointerTooSoonWaits(t *testing.T) {
 	_ = h.run(t)
 	if h.clk.sleeps[0] != pointerRetry || h.src.requested[0] != 40 {
 		t.Fatalf("sleeps %v requested %v", h.clk.sleeps, h.src.requested)
+	}
+}
+
+func (h *harness) pendingDays(t *testing.T) []string {
+	t.Helper()
+	rows, err := h.st.Pool().Query(context.Background(), `SELECT to_char(day,'YYYY-MM-DD') FROM backfill_days ORDER BY day`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var days []string
+	for rows.Next() {
+		var d string
+		_ = rows.Scan(&d)
+		days = append(days, d)
+	}
+	return days
+}
+
+func manyNotFound(n int) []result {
+	rs := make([]result, n)
+	for i := range rs {
+		rs[i] = notFound()
+	}
+	return rs
+}
+
+func refreshScenario(h *harness, refreshRes ...result) {
+	h.seed(h.t, 20, t0)
+	h.src.on(20, ok(1, "a", i64(5)))
+	for s := int64(21); s <= 24; s++ {
+		h.src.on(s, ok(s, "x", nil))
+	}
+	h.src.on(5, refreshRes...)
+}
+
+func TestRefresh404SleepsBeforeNextRequest(t *testing.T) {
+	h := newHarness(t)
+	refreshScenario(h, notFound())
+	_ = h.run(t)
+	if !slices.Contains(h.src.requested, 5) {
+		t.Fatalf("refresh never requested: %v", h.src.requested)
+	}
+	if !slices.Equal(h.clk.sleeps, []time.Duration{minWait}) {
+		t.Fatalf("sleeps %v, want one 6s sleep after the refresh 404", h.clk.sleeps)
+	}
+}
+
+func TestRefreshKeptOnTransientError(t *testing.T) {
+	h := newHarness(t)
+	refreshScenario(h, result{err: errors.New("boom")}, ok(5, "r", nil))
+	_ = h.run(t)
+	var got bool
+	for _, k := range h.kills {
+		if k.ID == 5 && k.Hash == "r" {
+			got = true
+		}
+	}
+	if !got || len(h.src.requested) < 2 || h.clk.sleeps[0] != minWait {
+		t.Fatalf("refresh not retried: kills %d requested %v sleeps %v", len(h.kills), h.src.requested, h.clk.sleeps)
+	}
+}
+
+func TestRefreshDroppedAfterAttemptCap(t *testing.T) {
+	h := newHarness(t)
+	refreshScenario(h, result{err: errors.New("boom")})
+	_ = h.run(t)
+	n := 0
+	for _, s := range h.src.requested {
+		if s == 5 {
+			n++
+		}
+	}
+	if n != maxRefreshAttempts || len(h.live.refreshQ) != 0 {
+		t.Fatalf("attempts %d queue %v", n, h.live.refreshQ)
+	}
+	if st, _ := h.st.IngestStatus(context.Background()); st.LastError == "" {
+		t.Fatal("dropped refresh not recorded as an error")
+	}
+}
+
+func TestGapRecoveryIsNotRepeatedAfterRestart(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0.Add(-30*time.Hour))
+	h.src.pointers = []result{ptr(900)}
+	h.src.on(10, manyNotFound(5)...)
+	h.src.on(900, notFound())
+	// Crash right after recovery: stop at the first 404 slept after the jump.
+	h.clk.onSleep = func(n int) {
+		if n == 6 {
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if len(h.pendingDays(t)) != 2 {
+		t.Fatalf("days %v", h.pendingDays(t))
+	}
+	if _, err := h.st.Pool().Exec(context.Background(), `UPDATE backfill_days SET status='done'`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Restart: new ingester and source, same store, many 404s at the fresh pointer.
+	src := newSource()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src.onMissing = cancel
+	src.pointers = []result{ptr(5000)}
+	src.on(900, append(manyNotFound(8), ok(2, "b", nil))...)
+	live := NewLive(src, h.st, nil, h.clk.clock())
+	_ = live.Run(ctx)
+	gaps, _ := h.st.OpenGaps(context.Background())
+	if len(gaps) != 1 {
+		t.Fatalf("gaps %+v", gaps)
+	}
+	var pending int
+	_ = h.st.Pool().QueryRow(context.Background(), `SELECT count(*) FROM backfill_days WHERE status='pending'`).Scan(&pending)
+	if pending != 0 || src.pointerN != 0 {
+		t.Fatalf("recovery repeated: pending=%d pointer reads=%d", pending, src.pointerN)
+	}
+}
+
+func TestLaterOutageRecordsNewGap(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0.Add(-30*time.Hour))
+	h.src.pointers = []result{ptr(900), ptr(2000)}
+	h.src.on(10, manyNotFound(5)...)
+	h.src.on(900, ok(1, "a", nil))
+	h.src.on(901, append(manyNotFound(1600), ok(2, "b", nil))...)
+	h.src.on(2000, ok(3, "c", nil))
+	_ = h.run(t)
+	gaps, _ := h.st.OpenGaps(context.Background())
+	if len(gaps) != 2 || !slices.Contains(h.src.requested, 2000) {
+		t.Fatalf("gaps %+v requested tail %v", gaps, h.src.requested[max(0, len(h.src.requested)-3):])
+	}
+}
+
+func TestGapCoversDaysCrossedWhileWaitingForPointer(t *testing.T) {
+	h := newHarness(t)
+	// 5 404s sleep 96s; the pointer wait is 30s: 23:58:04 -> 23:59:40 -> 00:00:10.
+	h.clk.t = time.Date(2026, 3, 10, 23, 58, 4, 0, time.UTC)
+	h.seed(t, 10, time.Date(2026, 3, 8, 12, 0, 0, 0, time.UTC))
+	h.src.pointers = []result{{err: zkill.ErrPointerTooSoon}, ptr(900)}
+	h.src.on(10, manyNotFound(5)...)
+	h.src.on(900, ok(1, "a", nil))
+	_ = h.run(t)
+	days := h.pendingDays(t)
+	if !slices.Contains(days, "2026-03-11") {
+		t.Fatalf("days %v", days)
 	}
 }

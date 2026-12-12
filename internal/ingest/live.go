@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	minWait        = 6 * time.Second  // R2Z2: wait at least 6s after a 404
-	maxWait        = 60 * time.Second // backoff cap
-	pointerRetry   = 30 * time.Second // wait for the pointer's 5 minute limit
-	gapAfter       = 24 * time.Hour   // feed files are kept at least this long
-	gapAfter404s   = 5
-	refreshEvery   = 5 // forward items between refreshes
-	fullBackoffAt  = 3 // the third consecutive 404 starts doubling
-	maxLogErrBytes = 300
+	minWait            = 6 * time.Second  // R2Z2: wait at least 6s after a 404
+	maxWait            = 60 * time.Second // backoff cap
+	pointerRetry       = 30 * time.Second // wait for the pointer's 5 minute limit
+	gapAfter           = 24 * time.Hour   // feed files are kept at least this long
+	gapAfter404s       = 5
+	refreshEvery       = 5 // forward items between refreshes
+	fullBackoffAt      = 3
+	maxRefreshAttempts = 5 // the third consecutive 404 starts doubling
+	maxLogErrBytes     = 300
 )
 
 // Source is the part of zkill.Client the live ingester uses.
@@ -57,17 +58,17 @@ type Live struct {
 	lastSuccess time.Time // last committed item (zero if none yet)
 	n404        int       // consecutive 404s on the forward sequence
 	failures    int       // consecutive bad items or transient errors
-	gapHandled  bool      // a gap was recorded since the last success
 
 	sinceRefresh int
 	refreshQ     []int64
 	refreshSet   map[int64]struct{}
+	refreshTries map[int64]int
 }
 
 // NewLive builds a live ingester. onKill (optional) is called for every
 // killmail that a commit or refresh actually inserted or changed.
 func NewLive(src Source, st LiveStore, onKill func(killmail.Killmail), clock Clock) *Live {
-	return &Live{src: src, st: st, onKill: onKill, clock: clock, refreshSet: map[int64]struct{}{}}
+	return &Live{src: src, st: st, onKill: onKill, clock: clock, refreshSet: map[int64]struct{}{}, refreshTries: map[int64]int{}}
 }
 
 // Run ingests until ctx is cancelled (returning ctx.Err()) or the source
@@ -141,7 +142,6 @@ func (l *Live) forward(ctx context.Context) error {
 	l.next = seq + 1
 	l.failures = 0
 	l.lastSuccess = l.clock.Now()
-	l.gapHandled = false
 	l.sinceRefresh++
 	if env.SequenceUpdated != nil {
 		l.enqueueRefresh(*env.SequenceUpdated, seq)
@@ -183,43 +183,39 @@ func (l *Live) enqueueRefresh(updated, current int64) {
 }
 
 // refreshOne re-fetches the oldest queued earlier sequence. It never touches
-// the checkpoint. A 404 or any other failure drops the entry; a 429 keeps it.
+// the checkpoint. Only a 404 drops an entry outright; a 429 keeps it, and any
+// other failure keeps it with backoff until maxRefreshAttempts, then drops it
+// with a recorded error.
 func (l *Live) refreshOne(ctx context.Context) error {
 	seq := l.refreshQ[0]
-	drop := func() {
-		l.refreshQ = l.refreshQ[1:]
-		delete(l.refreshSet, seq)
-	}
 	env, err := l.src.Sequence(ctx, seq)
 	var ra *zkill.RetryAfterError
 	switch {
 	case err == nil:
 	case errors.Is(err, zkill.ErrNotFound):
 		slog.Info("live: refresh sequence gone, dropping", "seq", seq)
-		drop()
-		return nil
+		l.dropRefresh(seq)
+		// Refresh 404s count toward the IP's 404 budget like any other.
+		return l.clock.Sleep(ctx, minWait)
 	case errors.Is(err, zkill.ErrBanned):
 		return l.ban(ctx, err)
 	case errors.As(err, &ra):
+		l.sinceRefresh = refreshEvery
 		return l.clock.Sleep(ctx, ra.Wait)
 	case ctx.Err() != nil:
 		return ctx.Err()
 	default:
-		slog.Warn("live: refresh failed, dropping", "seq", seq, "err", err)
-		drop()
-		return nil
+		return l.refreshFailed(ctx, seq, err)
 	}
-	drop()
 	km, err := normalize(env)
 	if err != nil {
-		slog.Warn("live: refresh item unusable, dropping", "seq", seq, "err", err)
-		return nil
+		return l.refreshFailed(ctx, seq, err)
 	}
 	ids, err := l.st.UpsertKillmails(ctx, []killmail.Killmail{km})
 	if err != nil {
-		slog.Warn("live: refresh upsert failed", "seq", seq, "err", err)
-		return nil
+		return l.refreshFailed(ctx, seq, err)
 	}
+	l.dropRefresh(seq)
 	for _, id := range ids {
 		if id == km.ID {
 			l.notify(km)
@@ -228,12 +224,35 @@ func (l *Live) refreshOne(ctx context.Context) error {
 	return nil
 }
 
+func (l *Live) dropRefresh(seq int64) {
+	l.refreshQ = l.refreshQ[1:]
+	delete(l.refreshSet, seq)
+	delete(l.refreshTries, seq)
+}
+
+// refreshFailed keeps the entry and retries it next loop after a backoff,
+// unless it has used up its attempts.
+func (l *Live) refreshFailed(ctx context.Context, seq int64, err error) error {
+	l.refreshTries[seq]++
+	if l.refreshTries[seq] >= maxRefreshAttempts {
+		msg := fmt.Sprintf("refresh of sequence %d dropped after %d failures: %v", seq, maxRefreshAttempts, err)
+		slog.Error("live: " + msg)
+		if serr := l.st.SetIngestError(ctx, msg, false); serr != nil {
+			slog.Error("live: could not record error", "err", serr)
+		}
+		l.dropRefresh(seq)
+		return nil
+	}
+	l.sinceRefresh = refreshEvery // retry the same entry right after the backoff
+	return l.backoff(ctx, fmt.Sprintf("refresh sequence %d: %v", seq, err))
+}
+
 func (l *Live) handle404(ctx context.Context) error {
 	l.n404++
 	if err := l.clock.Sleep(ctx, wait404(l.n404)); err != nil {
 		return err
 	}
-	if l.n404 >= gapAfter404s && !l.gapHandled && !l.lastSuccess.IsZero() &&
+	if l.n404 >= gapAfter404s && !l.lastSuccess.IsZero() &&
 		l.clock.Now().Sub(l.lastSuccess) > gapAfter {
 		return l.recoverGap(ctx)
 	}
@@ -249,27 +268,29 @@ func wait404(n int) time.Duration {
 	return min(d, maxWait)
 }
 
-// recoverGap records the outage, queues every UTC day it touches for backfill
-// and jumps to a fresh pointer. The stored last-success time is kept as is.
+// recoverGap jumps to a fresh pointer, records the outage up to the moment the
+// pointer was read, queues every UTC day it touches for backfill and moves the
+// checkpoint and last-success baseline to that moment. A restart or a later
+// outage therefore starts from the new baseline instead of the old one.
 func (l *Live) recoverGap(ctx context.Context) error {
+	p, err := l.fetchPointer(ctx)
+	if err != nil {
+		return err
+	}
 	from, to := l.lastSuccess, l.clock.Now()
 	slog.Warn("live: feed outage longer than retention, recording gap", "from", from, "to", to)
 	if err := l.retry(ctx, "record gap", func() error {
 		if err := l.st.RecordGap(ctx, from, to); err != nil {
 			return err
 		}
-		return l.st.QueueBackfillDays(ctx, utcDays(from, to))
+		if err := l.st.QueueBackfillDays(ctx, utcDays(from, to)); err != nil {
+			return err
+		}
+		return l.st.SaveCheckpoint(ctx, p, to)
 	}); err != nil {
 		return err
 	}
-	p, err := l.fetchPointer(ctx)
-	if err != nil {
-		return err
-	}
-	if err := l.retry(ctx, "save checkpoint", func() error { return l.st.SaveCheckpoint(ctx, p, from) }); err != nil {
-		return err
-	}
-	l.next, l.n404, l.gapHandled = p, 0, true
+	l.next, l.n404, l.lastSuccess = p, 0, to
 	return nil
 }
 
