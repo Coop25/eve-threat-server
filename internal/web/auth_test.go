@@ -37,6 +37,7 @@ type env struct {
 	mu      sync.Mutex
 	deps    Deps
 	hub     *live.Hub
+	cards   *fakeCards // the hub's card source
 	// beforeSubscribe, when set, runs once in the stream handler's last
 	// store read, just before it subscribes.
 	beforeSubscribe func()
@@ -105,7 +106,8 @@ func newEnv(t *testing.T) *env {
 	}))
 	t.Cleanup(discord.Close)
 	snap := testSnapshot(t, e.st)
-	e.hub = live.NewHub(fakeCards{}, 2*time.Second, 15*time.Minute, live.Clock{})
+	e.cards = &fakeCards{}
+	e.hub = live.NewHub(e.cards, 2*time.Second, 15*time.Minute, live.Clock{})
 	t.Cleanup(e.hub.Close)
 	e.deps = Deps{
 		DB: e.st, Users: e.st,

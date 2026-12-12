@@ -60,8 +60,10 @@ func (s *Server) resolveSystem(raw json.RawMessage) (int32, error) {
 	return 0, errUnknownSystem
 }
 
-// submitScan parses text, stores the scan in the user's current session and
-// publishes it to the session's open pages.
+// submitScan parses text, stores the scan in the user's current session,
+// makes it the session's card for its system and scores and publishes it to
+// the session's open pages in the background: a big local takes seconds to
+// score, and the pages follow it through scan_progress events.
 func (s *Server) submitScan(ctx context.Context, userID, text string, systemID int32, character, source string) (store.Session, error) {
 	names, err := scan.ParseNamesWithin(text, s.deps.ScanLimits)
 	if err != nil {
@@ -78,10 +80,13 @@ func (s *Server) submitScan(ctx context.Context, userID, text string, systemID i
 	if err != nil {
 		return store.Session{}, err
 	}
-	// Other pages must get the card even if this request goes away.
+	// The pages must get the card after this request has answered.
+	publish := s.deps.Hub.BeginScan(sc)
 	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), publishTimeout)
-	defer cancel()
-	s.deps.Hub.PublishScan(pctx, sc)
+	go func() {
+		defer cancel()
+		publish(pctx)
+	}()
 	return cur, nil
 }
 

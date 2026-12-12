@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -102,14 +103,56 @@ func (f *fakeClock) clock() Clock { return Clock{Now: f.Now, Sleep: f.Sleep} }
 
 // fakeSource scores a card from a per-system verdict level. Each name maps
 // to a character ID ("pilotN" -> N); the hash covers names and level.
+// QuickCard scores a partial card the same way (quickLevels overrides the
+// level) and is counted apart in quickCalls; CardWithProgress reports steps
+// (default: all names at once) and then "history" before scoring.
 type fakeSource struct {
-	mu     sync.Mutex
-	levels map[int32]threat.VerdictLevel
-	calls  int
+	mu          sync.Mutex
+	levels      map[int32]threat.VerdictLevel
+	quickLevels map[int32]threat.VerdictLevel
+	steps       [][2]int // names progress reports (done, total)
+	calls       int
+	quickCalls  int
 }
 
 func newFakeSource() *fakeSource {
-	return &fakeSource{levels: map[int32]threat.VerdictLevel{}}
+	return &fakeSource{levels: map[int32]threat.VerdictLevel{}, quickLevels: map[int32]threat.VerdictLevel{}}
+}
+
+func (f *fakeSource) QuickCard(ctx context.Context, names []string, systemID int32, s threat.Settings) (scan.Card, error) {
+	c, err := f.Card(ctx, names, systemID, s)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls--
+	f.quickCalls++
+	if l := f.quickLevels[systemID]; l != "" {
+		c.Result.Verdict.Level = l
+	}
+	c.Partial, c.Pending = true, names
+	c.Hash = "partial|" + c.Hash
+	return c, err
+}
+
+func (f *fakeSource) CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+	f.mu.Lock()
+	steps := f.steps
+	f.mu.Unlock()
+	if steps == nil {
+		steps = [][2]int{{len(names), len(names)}}
+	}
+	if onProgress != nil {
+		for _, st := range steps {
+			onProgress(scan.StageNames, st[0], st[1])
+		}
+		onProgress(scan.StageHistory, 0, 0)
+	}
+	return f.Card(ctx, names, systemID, s)
+}
+
+func (f *fakeSource) quickCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.quickCalls
 }
 
 func (f *fakeSource) setLevel(sys int32, l threat.VerdictLevel) {
@@ -162,7 +205,21 @@ func scanOf(session string, sys int32, at time.Time, names ...string) store.Scan
 	return store.Scan{SessionID: session, SubmittedBy: "u", SystemID: sys, PilotNames: names, Source: "paste", CreatedAt: at}
 }
 
+// next returns the next event that is not scan progress or a partial card
+// (a new scan sends those before its final card; see nextAny).
 func next(t *testing.T, s *Subscription) Event {
+	t.Helper()
+	for {
+		ev := nextAny(t, s)
+		if ev.Type == EventScanProgress || ev.Card != nil && ev.Card.Partial {
+			continue
+		}
+		return ev
+	}
+}
+
+// nextAny returns the next event of any kind.
+func nextAny(t *testing.T, s *Subscription) Event {
 	t.Helper()
 	select {
 	case ev, ok := <-s.Events():
@@ -493,10 +550,8 @@ func TestSlowSubscriberIsDropped(t *testing.T) {
 		h.PublishScan(context.Background(), scanOf("S", int32(i+1), t0, "Bob"))
 		// Read fast's event right away (not from a goroutine the scheduler may
 		// leave behind), so only slow ever fills its buffer.
-		select {
-		case <-fast.Events():
-		case <-time.After(2 * time.Second):
-			t.Fatalf("fast subscriber got no event for scan %d", i+1)
+		if ev := next(t, fast); ev.Type != EventCard {
+			t.Fatalf("fast subscriber got %+v for scan %d", ev, i+1)
 		}
 	}
 	n := 0
@@ -555,6 +610,13 @@ type gatedSource struct {
 	mu    sync.Mutex
 	n     int
 	gates map[int]chan struct{}
+}
+
+func (g *gatedSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+	if onProgress != nil {
+		onProgress(scan.StageHistory, 0, 0)
+	}
+	return g.Card(ctx, names, sys, s)
 }
 
 func (g *gatedSource) Card(ctx context.Context, names []string, sys int32, s threat.Settings) (scan.Card, error) {
@@ -647,4 +709,157 @@ func TestOnCardBuiltFiresWithoutSubscribers(t *testing.T) {
 	if len(got) != 0 || src.count() != 1 {
 		t.Fatalf("extra hook calls or scorings: %d, %d", len(got), src.count())
 	}
+}
+
+func progressOf(t *testing.T, ev Event) string {
+	t.Helper()
+	if ev.Type != EventScanProgress {
+		t.Fatalf("event = %+v, want scan_progress", ev)
+	}
+	return fmt.Sprintf("%d %s %d/%d", ev.SystemID, ev.Stage, ev.Done, ev.Total)
+}
+
+func TestPublishScanSendsProgressThenPartialThenFinal(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+
+	if got := progressOf(t, nextAny(t, s)); got != fmt.Sprintf("%d names 0/2", sysTama) {
+		t.Fatalf("first progress = %s", got)
+	}
+	partial := nextAny(t, s)
+	if partial.Type != EventCard || partial.Card == nil || !partial.Card.Partial || partial.Raised || partial.Scan == nil {
+		t.Fatalf("partial = %+v", partial)
+	}
+	if got := progressOf(t, nextAny(t, s)); got != fmt.Sprintf("%d names 2/2", sysTama) {
+		t.Fatalf("names progress = %s", got)
+	}
+	if got := progressOf(t, nextAny(t, s)); got != fmt.Sprintf("%d history 0/0", sysTama) {
+		t.Fatalf("history progress = %s", got)
+	}
+	final := nextAny(t, s)
+	if final.Type != EventCard || final.Card == nil || final.Card.Partial || final.Raised {
+		t.Fatalf("final = %+v", final)
+	}
+	none(t, s)
+	if src.quickCount() != 1 || src.count() != 1 {
+		t.Fatalf("quick %d full %d scorings, want 1 and 1", src.quickCount(), src.count())
+	}
+}
+
+func TestProgressThrottledKeepsLastOfStage(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	src.steps = [][2]int{{500, 1500}, {1000, 1500}, {1500, 1500}}
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	var got []string
+	for {
+		ev := nextAny(t, s)
+		if ev.Type == EventCard && !ev.Card.Partial {
+			break
+		}
+		if ev.Type == EventScanProgress {
+			got = append(got, progressOf(t, ev))
+		}
+	}
+	// The clock never moved: 500 and 1000 fall inside 250 ms of the first
+	// report and are dropped; the stage's last report and a new stage are not.
+	want := fmt.Sprintf("[%[1]d names 0/1 %[1]d names 1500/1500 %[1]d history 0/0]", sysTama)
+	if fmt.Sprint(got) != want {
+		t.Fatalf("progress %v, want %s", got, want)
+	}
+}
+
+func TestPartialCardDoesNotSwallowRaised(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	if ev := next(t, s); ev.Raised || ev.Card.Result.Verdict.Level != threat.VerdictQuiet {
+		t.Fatalf("first final = %+v", ev)
+	}
+
+	// The next scan is danger on the partial card and on the final one.
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Bob", "Alice"))
+	var partial, final *Event
+	for final == nil {
+		ev := nextAny(t, s)
+		switch {
+		case ev.Type != EventCard:
+		case ev.Card.Partial:
+			partial = &ev
+		default:
+			final = &ev
+		}
+	}
+	if partial == nil || partial.Raised || partial.Card.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("partial = %+v (a partial card is never raised)", partial)
+	}
+	if !final.Raised {
+		t.Fatal("final danger after a quiet final not raised: the partial swallowed it")
+	}
+}
+
+func TestPartialCardDoesNotSetRaisedBaseline(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	// The very first card of a system is never raised, even when its
+	// partial card was quieter.
+	src.quickLevels[sysTama] = threat.VerdictQuiet
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	if ev := next(t, s); ev.Raised {
+		t.Fatalf("first final raised against its own partial: %+v", ev)
+	}
+}
+
+// blockingSource holds the first CardWithProgress call until release closes.
+type blockingSource struct {
+	*fakeSource
+	once    sync.Once
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+	first := false
+	b.once.Do(func() { first = true })
+	if first {
+		close(b.started)
+		<-b.release
+	}
+	return b.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress)
+}
+
+func TestReplacedScanStopsSendingProgress(t *testing.T) {
+	src := &blockingSource{fakeSource: newFakeSource(), started: make(chan struct{}), release: make(chan struct{})}
+	fc := newFakeClock()
+	h := NewHub(src, 2*time.Second, 15*time.Minute, fc.clock())
+	t.Cleanup(h.Close)
+	fc.blockUntil(t, 1)
+	s := h.Subscribe("S", viewer("ua"), nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	}()
+	<-src.started
+	nextAny(t, s) // progress
+	nextAny(t, s) // partial
+
+	// A newer scan of the same system replaces it while it is scoring.
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Alice"))
+	for {
+		ev := nextAny(t, s)
+		if ev.Type == EventCard && !ev.Card.Partial {
+			if ev.Scan.PilotNames[0] != "Alice" {
+				t.Fatalf("final card of the old scan: %+v", ev)
+			}
+			break
+		}
+	}
+	close(src.release)
+	<-done
+	none(t, s)
 }
