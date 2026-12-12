@@ -167,3 +167,10 @@ test("pages use no inline handlers and load scripts from /static", () => {
     assert.ok(/<script src="\/static\/common\.js">/.test(src), f + " must load common.js");
   }
 });
+
+test("admin health shows computing while label stats are being computed", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const base = { live: { banned: false }, backfill: { done: 0, total: 0 }, gaps: [], enrichment: { queued: 0 } };
+  assert.ok(ctx.renderHealth({ ...base, labels: null, labels_computing: true }).includes("computing…"));
+  assert.ok(!ctx.renderHealth({ ...base, labels: null, labels_computing: false }).includes("computing…"));
+});

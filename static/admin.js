@@ -166,7 +166,7 @@ function renderHealth(h) {
     html += "ganked " + escapeHtml(percent(lb.ganked_match)) + ' <span class="tag">(' + escapeHtml(lb.ganked_sample) + " kills)</span>, padding " +
       escapeHtml(percent(lb.padding_match)) + ' <span class="tag">(' + escapeHtml(lb.padding_sample) + " kills)</span>";
   } else {
-    html += '<span class="tag">not available yet</span>';
+    html += '<span class="tag">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</span>";
   }
   html += "</dd>";
 

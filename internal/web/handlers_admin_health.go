@@ -59,32 +59,41 @@ type labelStats struct {
 	Sample        int     `json:"sample"`
 }
 
-// labelCache holds the last label stats. The lock is held while computing,
-// so concurrent requests share one computation.
+// labelCache holds the last label stats and refreshes them in the
+// background (stale-while-revalidate), so a slow aggregate never delays the
+// health response. At most one refresh runs at a time.
 type labelCache struct {
-	mu    sync.Mutex
-	at    time.Time
-	stats *labelStats
+	mu       sync.Mutex
+	at       time.Time
+	stats    *labelStats
+	inflight bool
 }
 
-func (c *labelCache) get(ctx context.Context, src HealthSource, now time.Time) *labelStats {
+// get returns the cached stats (nil before the first computation finishes)
+// and whether a refresh is running. It never blocks on the computation.
+func (c *labelCache) get(src HealthSource, now time.Time) (stats *labelStats, computing bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stats != nil && now.Sub(c.at) < labelStatsTTL {
-		return c.stats
+	if !c.inflight && (c.stats == nil || now.Sub(c.at) >= labelStatsTTL) {
+		c.inflight = true
+		go c.refresh(src, now)
 	}
-	// A request that gives up must not abandon the computation for the
-	// requests waiting on the lock.
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), labelStatsTimeout)
+	return c.stats, c.inflight
+}
+
+func (c *labelCache) refresh(src HealthSource, now time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), labelStatsTimeout)
 	defer cancel()
-	g, p, ng, np, err := src.LabelMatchRate(cctx, now.Add(-labelStatsWindow))
+	g, p, ng, np, err := src.LabelMatchRate(ctx, now.Add(-labelStatsWindow))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.inflight = false
 	if err != nil {
 		log.Printf("health: label match rate: %v", err)
-		return c.stats // stale or nil; retried on the next refresh
+		return // keep any stale value; retried on a later request
 	}
 	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np}
 	c.at = now
-	return c.stats
 }
 
 type liveHealth struct {
@@ -111,11 +120,14 @@ type gapJSON struct {
 }
 
 type healthJSON struct {
-	Live       liveHealth     `json:"live"`
-	Backfill   backfillHealth `json:"backfill"`
-	Gaps       []gapJSON      `json:"gaps"`
-	Labels     *labelStats    `json:"labels"`
-	Enrichment struct {
+	Live     liveHealth     `json:"live"`
+	Backfill backfillHealth `json:"backfill"`
+	Gaps     []gapJSON      `json:"gaps"`
+	Labels   *labelStats    `json:"labels"`
+	// LabelsComputing is true while the label stats are being (re)computed;
+	// with Labels null it means the first computation has not finished.
+	LabelsComputing bool `json:"labels_computing"`
+	Enrichment      struct {
 		Queued int `json:"queued"`
 	} `json:"enrichment"`
 }
@@ -180,7 +192,7 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 		out.Gaps = append(out.Gaps, gapJSON{From: g.Start, To: g.End})
 	}
 
-	out.Labels = s.labels.get(ctx, src, now)
+	out.Labels, out.LabelsComputing = s.labels.get(src, now)
 	if !isNil(s.deps.Enricher) {
 		out.Enrichment.Queued = s.deps.Enricher.QueueLen()
 	}

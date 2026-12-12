@@ -74,6 +74,7 @@ type healthEnv struct {
 	now    *time.Time
 	health *fakeHealth
 	admin  *client
+	srv2   *Server
 }
 
 // newHealthEnv serves the app with a fake health source and a controllable clock.
@@ -89,7 +90,8 @@ func newHealthEnv(t *testing.T, enr QueueLener, zk BanReporter) *healthEnv {
 		"index.html": {Data: []byte("<title>index</title>")}, "admin.html": {Data: []byte("<title>admin</title>")},
 		"profile.html": {Data: []byte("<title>profile</title>")},
 	}
-	ts := httptest.NewServer(NewServer(d))
+	h.srv2 = NewServer(d)
+	ts := httptest.NewServer(h.srv2)
 	t.Cleanup(ts.Close)
 	e.app = ts
 	h.admin = e.newClient()
@@ -106,6 +108,22 @@ func (h *healthEnv) get() map[string]any {
 	return out
 }
 
+// waitLabels polls until the background label computation has landed.
+func (h *healthEnv) waitLabels() map[string]any {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := h.get()
+		if got["labels"] != nil {
+			return got
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatal("label stats never computed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestAdminHealthShape(t *testing.T) {
 	h := newHealthEnv(t, fakeQueue(7), nil)
 	newest := h.now.Add(-90 * time.Second)
@@ -116,7 +134,11 @@ func TestAdminHealthShape(t *testing.T) {
 	h.health.counts = map[string]int{"partial": 2, "unavailable": 1, "failed": 3}
 	h.health.gaps = []store.Gap{{Start: h.now.Add(-48 * time.Hour), End: h.now.Add(-30 * time.Hour)}}
 
-	got := h.get()
+	first := h.get()
+	if first["labels"] != nil || first["labels_computing"] != true {
+		t.Fatalf("cold labels = %v computing=%v, want null and computing", first["labels"], first["labels_computing"])
+	}
+	got := h.waitLabels()
 	live := got["live"].(map[string]any)
 	if live["checkpoint"] != float64(12345) || live["lag_seconds"] != float64(90) || live["error"] != "boom" ||
 		live["banned"] != false || live["last_kill_time"] == nil || live["ban_reason"] != "" {
@@ -182,28 +204,56 @@ func TestAdminHealthShowsBan(t *testing.T) {
 	h.newClient().mustStatus(401, "GET", "/api/admin/health", "")
 }
 
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestAdminHealthCachesLabelStats(t *testing.T) {
 	h := newHealthEnv(t, nil, nil)
-	h.get()
+	h.waitLabels()
 	h.get()
 	if n := h.health.calls(); n != 1 {
 		t.Fatalf("label computations = %d, want 1 within the TTL", n)
 	}
+	// Expired: the stale stats are served at once while one refresh runs.
 	*h.now = h.now.Add(labelStatsTTL + time.Second)
-	h.get()
-	if n := h.health.calls(); n != 2 {
-		t.Fatalf("label computations after TTL = %d, want 2", n)
+	if got := h.get(); got["labels"] == nil {
+		t.Fatal("stale labels dropped while refreshing")
 	}
-	// A failing recompute keeps serving the stale stats.
+	waitFor(t, "refresh", func() bool { return h.health.calls() == 2 })
+	// A failing refresh keeps serving the stale stats.
+	waitFor(t, "refresh to finish", func() bool { return !h.labelsInflight() })
 	*h.now = h.now.Add(labelStatsTTL + time.Second)
+	h.health.mu.Lock()
 	h.health.labelErr = errors.New("db down")
+	h.health.mu.Unlock()
 	if lb := h.get()["labels"]; lb == nil {
 		t.Fatal("stale labels dropped on error")
 	}
+	waitFor(t, "failing refresh", func() bool { return h.health.calls() == 3 })
+	waitFor(t, "failing refresh to finish", func() bool { return !h.labelsInflight() })
+	if lb := h.get()["labels"]; lb == nil {
+		t.Fatal("stale labels dropped after failed refresh")
+	}
 }
 
-func TestAdminHealthLabelStatsNeverConcurrent(t *testing.T) {
-	h := newHealthEnv(t, nil, nil)
+// labelsInflight reports whether a background label refresh is running.
+func (h *healthEnv) labelsInflight() bool {
+	c := &h.srv2.labels
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inflight
+}
+
+func TestAdminHealthSlowLabelStatsDoNotBlock(t *testing.T) {
+	h := newHealthEnv(t, nil, fakeBan{banned: true, reason: "blocked"})
 	h.health.labelHold = make(chan struct{})
 	var wg sync.WaitGroup
 	for range 4 {
@@ -212,14 +262,35 @@ func TestAdminHealthLabelStatsNeverConcurrent(t *testing.T) {
 			defer wg.Done()
 			c := h.newClient()
 			c.login(adminID)
-			c.mustStatus(200, "GET", "/api/admin/health", "")
+			var out map[string]any
+			if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/admin/health", "")), &out); err != nil {
+				t.Error(err)
+				return
+			}
+			if out["labels"] != nil || out["labels_computing"] != true || out["live"].(map[string]any)["banned"] != true {
+				t.Errorf("response while computing = %v", out)
+			}
 		}()
 	}
-	time.Sleep(300 * time.Millisecond)
-	close(h.health.labelHold)
-	wg.Wait()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done: // answered while LabelMatchRate is still blocked
+	case <-time.After(5 * time.Second):
+		close(h.health.labelHold)
+		t.Fatal("health responses waited on the label computation")
+	}
+	waitFor(t, "refresh start", func() bool { return h.health.calls() >= 1 })
 	if n := h.health.calls(); n != 1 {
-		t.Fatalf("label computations = %d, want 1 shared by concurrent requests", n)
+		t.Fatalf("label computations in flight = %d, want 1", n)
+	}
+	close(h.health.labelHold)
+	got := h.waitLabels()
+	if got["labels_computing"] != false || got["labels"].(map[string]any)["ganked_match"] != 0.97 {
+		t.Fatalf("after compute = %v", got)
+	}
+	if n := h.health.calls(); n != 1 {
+		t.Fatalf("label computations = %d, want 1", n)
 	}
 }
 
