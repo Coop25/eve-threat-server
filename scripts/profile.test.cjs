@@ -81,3 +81,14 @@ test("readSettingsForm no longer falls back to select fields", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "static", "common.js"), "utf8");
   assert.ok(!/byId\(name\)/.test(src), "choiceValue/setChoice keep only the radio path");
 });
+
+test("the new-token panel offers the desktop app's connection string", () => {
+  const ctx = loadPage(["common.js", "profile.js"]);
+  // The app parses exactly this (Connection.TryParse in eve-threat-tray).
+  assert.strictEqual(
+    ctx.desktopConnectionString("https://threat.example.com/api/v1/scans", "ets_abc-DEF"),
+    "local-threat:v1:https://threat.example.com/api/v1/scans#ets_abc-DEF",
+  );
+  const panel = html.slice(html.indexOf('id="new-token-panel"'), html.indexOf('class="pf-tbl-bar"'));
+  assert.ok(/id="copy-desktop"[^>]*>Copy for desktop app</.test(panel));
+});

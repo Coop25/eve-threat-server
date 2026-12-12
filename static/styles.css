@@ -815,6 +815,7 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
   overflow-x: auto; white-space: nowrap; user-select: all;
 }
 .secret .copy-row .btn { height: 36px; }
+.secret .btn-block { margin-top: 8px; }
 .pf-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 16px 0 8px; }
 .pf-tbl-bar h3 { margin: 0; font: 700 13px/1 var(--ui); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .pf-tbl-bar h3 span { color: var(--faint); letter-spacing: .04em; text-transform: none; font-weight: 500; margin-left: 6px; }
