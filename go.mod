@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/kelseyhightower/envconfig v1.4.0
+	github.com/ulikunitz/xz v0.5.18
 )
 
 require (
