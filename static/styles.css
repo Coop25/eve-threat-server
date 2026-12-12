@@ -277,7 +277,7 @@ body:has(> .scan-form) { padding-bottom: 11rem; }
 .session-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .conn.ok { color: var(--quiet); }
 .conn.bad { color: var(--danger); }
-.who { color: var(--muted); }
+:is(.session-bar, .page-bar) .who { color: var(--muted); }
 .share-panel { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .share-panel input { flex: 1 1 18rem; min-width: 0; }
 
@@ -386,8 +386,8 @@ table.grid { width: 100%; border-collapse: collapse; }
 dl.health { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.5rem; margin: 0; }
 dl.health dt { color: var(--muted); }
 dl.health dd { margin: 0; }
-.good { color: var(--quiet); }
-.bad { color: var(--danger); font-weight: 700; }
+dl.health .good { color: var(--quiet); }
+dl.health .bad { color: var(--danger); font-weight: 700; }
 .bar { display: inline-block; vertical-align: middle; width: 14rem; max-width: 100%; height: .9rem; border: 1px solid var(--line-2); overflow: hidden; background: #070b10; }
 .bar-fill { height: 100%; background: var(--quiet-edge); }
 .gaps { margin: 0; padding-left: 1.2rem; }
