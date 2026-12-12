@@ -49,6 +49,48 @@ function percent(x) {
   return (x * 100).toFixed(1) + "%";
 }
 
+/** Used within this many seconds counts as "recent" (green) in the users table. */
+const RECENT_SECONDS = 3600;
+
+/**
+ * Seconds since an ISO time, or null when unknown.
+ * @param {string | null | undefined} iso
+ * @param {number} [now]
+ * @returns {number | null}
+ */
+function ageSeconds(iso, now) {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, ((now == null ? Date.now() : now) - t) / 1000);
+}
+
+/**
+ * Initials avatar; the colour comes from the id so a user keeps theirs.
+ * @param {string} id
+ * @param {string} name
+ * @param {string} [size] extra class
+ * @returns {string}
+ */
+function avatar(id, name, size) {
+  const cls = "av ad-av" + (size ? " " + size : "");
+  if (!name) return '<span class="' + cls + ' none" aria-hidden="true">?</span>';
+  let h = 0;
+  for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 8;
+  return '<span class="' + cls + " av-" + h + '" aria-hidden="true">' + escapeHtml(Array.from(name).slice(0, 2).join("").toUpperCase()) + "</span>";
+}
+
+/**
+ * The "6 users · 5 can look up" line above the users table.
+ * @param {any[]} users
+ * @returns {string}
+ */
+function usersSummary(users) {
+  const list = users || [];
+  const look = list.filter((u) => u.can_lookup || u.is_super_admin).length;
+  return list.length + (list.length === 1 ? " user" : " users") + " · " + look + " can look up · changing access signs the user out";
+}
+
 /**
  * @param {any[]} users
  * @param {Record<string, any[]>} tokensByUser
@@ -60,35 +102,42 @@ function renderUsers(users, tokensByUser, meId, now) {
   return (users || [])
     .map((u) => {
       const id = escapeHtml(u.user_id);
-      const who = escapeHtml(u.username || "(not signed in yet)") + ' <span class="tag">' + id + "</span>";
+      const name = u.username || "";
+      const label = name || u.user_id;
+      const you = u.user_id === meId;
+      const who =
+        '<div class="ad-user">' + avatar(u.user_id, name) + "<div>" +
+        '<div class="ad-uname">' + (name ? escapeHtml(name) : '<span class="ad-pending">not signed in yet</span>') +
+        (u.is_super_admin ? ' <span class="ad-badge-super">super-admin</span>' : "") +
+        (you ? ' <span class="ad-badge-you">you</span>' : "") +
+        (!u.can_lookup && !u.is_super_admin ? ' <span class="ad-badge-you">no lookup</span>' : "") +
+        '</div><div class="ad-uid">' + id + "</div></div></div>";
       const toks = (tokensByUser && tokensByUser[u.user_id]) || [];
       const tokenCell = toks.length
-        ? toks
-            .map(
-              (t) =>
-                '<span class="token-chip">' + escapeHtml(t.name) + " (" +
-                escapeHtml(t.last_used_at ? "used " + formatAge(t.last_used_at, now) : "never used") + ')' +
-                ' <button type="button" class="link" data-revoke-token="' + escapeHtml(t.id) + '">revoke</button></span>',
-            )
-            .join(" ")
-        : '<span class="tag">none</span>';
+        ? '<div class="ad-tokens">' + toks.map((t) => {
+          const used = ageSeconds(t.last_used_at, now);
+          return '<span class="ad-tok"><b>' + escapeHtml(t.name) + "</b><span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
+            escapeHtml(t.last_used_at ? "used " + formatAge(t.last_used_at, now) : "never used") + "</span>" +
+            '<button type="button" data-revoke-token="' + escapeHtml(t.id) + '" aria-label="Revoke token ' + escapeHtml(t.name) + " of " + escapeHtml(label) +
+            '" title="Revoke">×</button></span>';
+        }).join("") + "</div>"
+        : '<span class="ad-none">none</span>';
+      const last = ageSeconds(u.last_active_at, now);
+      const lastCell = '<td class="' + (last === null ? "last-none" : last < RECENT_SECONDS ? "last-recent" : "last-old") + '">' + escapeHtml(formatAge(u.last_active_at, now)) + "</td>";
       if (u.is_super_admin) {
         return (
-          "<tr><td>" + who + ' <span class="badge-super">super-admin</span></td>' +
-          '<td colspan="2" class="tag">Managed in the server configuration</td>' +
-          "<td>" + escapeHtml(formatAge(u.last_active_at, now)) + "</td><td>" + tokenCell + "</td><td></td></tr>"
+          '<tr class="row-super"><td>' + who + '</td><td colspan="2" class="c"><span class="ad-cfg">Managed in the server configuration</span></td>' +
+          lastCell + "<td>" + tokenCell + '</td><td class="c"></td></tr>'
         );
       }
-      const box = (/** @type {string} */ perm, /** @type {boolean} */ on, /** @type {string} */ label) =>
-        '<input type="checkbox" data-perm="' + perm + '" data-user="' + id + '"' + (on ? " checked" : "") +
-        ' aria-label="' + escapeHtml(label + " for " + (u.username || u.user_id)) + '">';
-      const remove = u.user_id === meId
-        ? ""
-        : '<button type="button" class="danger" data-remove="' + id + '" data-name="' + escapeHtml(u.username || u.user_id) + '">Remove</button>';
+      const sw = (/** @type {string} */ perm, /** @type {boolean} */ on, /** @type {string} */ what) =>
+        '<label class="switch"><input type="checkbox" data-perm="' + perm + '" data-user="' + id + '"' + (on ? " checked" : "") +
+        ' aria-label="' + escapeHtml(what + " for " + label) + '"><span class="tr" aria-hidden="true"></span></label>';
+      const remove = you ? "" : '<button type="button" class="btn btn-danger btn-sm" data-remove="' + id + '">Remove</button>';
       return (
-        "<tr><td>" + who + "</td><td>" + box("can_lookup", u.can_lookup, "Can look up") + "</td><td>" +
-        box("can_manage_users", u.can_manage_users, "Can manage users") + "</td><td>" +
-        escapeHtml(formatAge(u.last_active_at, now)) + "</td><td>" + tokenCell + "</td><td>" + remove + "</td></tr>"
+        '<tr class="' + (u.can_lookup ? "" : "row-nolook") + '"><td>' + who + '</td><td class="c">' + sw("can_lookup", u.can_lookup, "Can look up") +
+        '</td><td class="c">' + sw("can_manage_users", u.can_manage_users, "Can manage users") + "</td>" +
+        lastCell + "<td>" + tokenCell + '</td><td class="c">' + remove + "</td></tr>"
       );
     })
     .join("");
@@ -102,77 +151,187 @@ function renderUsers(users, tokensByUser, meId, now) {
 function renderChannels(channels, now) {
   return (channels || [])
     .map((c) => {
-      const names = (c.members || []).map((/** @type {any} */ m) => escapeHtml(m.username || m.user_id)).join(", ");
+      const owner = c.owner_name || c.owner_id;
+      const members = (c.members || [])
+        .map((/** @type {any} */ m) => {
+          const n = m.username || m.user_id;
+          return "<li>" + avatar(m.user_id, m.username || "", "ad-av-sm") + escapeHtml(n) +
+            (m.user_id === c.owner_id ? ' <span class="ad-own">owner</span>' : "") + "</li>";
+        })
+        .join("");
       return (
-        "<tr><td>" + escapeHtml(c.owner_name || c.owner_id) + "</td><td>" + escapeHtml(c.member_count) +
-        (names ? ' <span class="tag">' + names + "</span>" : "") + "</td><td>" + escapeHtml(formatAge(c.created_at, now)) +
-        '</td><td><button type="button" class="danger" data-end-channel="' + escapeHtml(c.id) + '">End</button></td></tr>'
+        '<div class="ad-chan"><div class="ad-chan-top">' + avatar(c.owner_id, c.owner_name || "") +
+        '<div class="ad-chan-who"><b>' + escapeHtml(owner) + "'s channel</b><span>" + escapeHtml(c.member_count) +
+        (c.member_count === 1 ? " member" : " members") + " · started " + escapeHtml(formatAge(c.created_at, now)) + "</span></div>" +
+        '<button type="button" class="btn btn-danger btn-sm" data-end-channel="' + escapeHtml(c.id) + '">End</button></div>' +
+        (members ? '<ul class="ad-members" aria-label="Members">' + members + "</ul>" : "") + "</div>"
       );
     })
     .join("");
 }
 
+const ADMIN_WARN_ICON =
+  '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5L15 14H1z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v4M8 11.5v1.2" stroke="currentColor" stroke-width="1.6"/></svg>';
+
 /**
- * The data health panel.
- * @param {any} h the /api/admin/health response
+ * One health tile. `level` is quiet | caution | danger | unknown.
+ * @param {string} level
+ * @param {string} name
+ * @param {string} chip status word shown next to the name
+ * @param {string} body inner HTML
+ * @param {string} foot
  * @returns {string}
  */
-function renderHealth(h) {
+function healthTile(level, name, chip, body, foot) {
+  return (
+    '<li class="htile v-' + level + (level === "caution" || level === "danger" ? " warn" : "") + '">' +
+    '<div class="ht-top"><span class="ad-lbl">' + escapeHtml(name) + '</span><span class="ad-chip">' + escapeHtml(chip) + "</span></div>" +
+    body + '<div class="ht-foot">' + foot + "</div></li>"
+  );
+}
+
+/**
+ * @param {string} k
+ * @param {string} v already-escaped HTML
+ * @param {string} [cls]
+ */
+function healthRow(k, v, cls) {
+  return "<div><dt>" + escapeHtml(k) + "</dt><dd" + (cls ? ' class="' + cls + '"' : "") + ">" + v + "</dd></div>";
+}
+
+/**
+ * The data health block: summary bar, one alert line per problem, five tiles.
+ * Warning rules are the ones the page always had (LAG_WARN_SECONDS, an ingest
+ * error, a ban, open coverage gaps, backfill partial/unavailable/failed).
+ * @param {any} h the /api/admin/health response
+ * @param {string} [updatedAt] time of the refresh, shown in the summary
+ * @returns {string}
+ */
+function renderHealth(h, updatedAt) {
   const live = (h && h.live) || {};
   const bf = (h && h.backfill) || { done: 0, total: 0 };
   const gaps = (h && h.gaps) || [];
-  let html = "";
-
-  if (live.banned) {
-    html += '<div class="alert-banner" role="alert"><strong>Ingest is STOPPED: zKillboard has banned this server.</strong> ' +
-      "Reason: " + escapeHtml(live.ban_reason || "unknown") + ". No new kills arrive until this is resolved.</div>";
-  }
-  if (live.error) {
-    html += '<div class="alert-banner warn" role="alert"><strong>Last ingest error:</strong> ' + escapeHtml(live.error) + "</div>";
-  }
-
   const lag = live.lag_seconds;
   const lagBad = lag == null || lag > LAG_WARN_SECONDS;
-  html += '<dl class="health">';
-  html += "<dt>Live feed lag</dt><dd" + (lagBad ? ' class="bad"' : ' class="good"') + ">" +
-    (lag == null ? "no kills ingested yet" : escapeHtml(formatDuration(lag)) + " behind (newest kill " + escapeHtml(formatWhen(live.last_kill_time)) + ")") + "</dd>";
-  html += "<dt>Checkpoint</dt><dd>" + (live.checkpoint == null ? "none yet" : escapeHtml(live.checkpoint)) +
-    (live.last_success ? ' <span class="tag">last success ' + escapeHtml(formatWhen(live.last_success)) + "</span>" : "") + "</dd>";
+  const bfBad = Boolean(bf.partial || bf.unavailable || bf.failed);
 
-  const pct = bf.total > 0 ? Math.round((bf.done / bf.total) * 100) : 0;
-  html += "<dt>Backfill</dt><dd>" +
-    '<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + escapeHtml(bf.total) + '" aria-valuenow="' + escapeHtml(bf.done) +
-    '" aria-label="Backfill days done"><div class="bar-fill" style="width:' + pct + '%"></div></div> ' +
-    escapeHtml(bf.done) + " of " + escapeHtml(bf.total) + " days done";
-  const extra = [];
-  if (bf.partial) extra.push(escapeHtml(bf.partial) + " partial");
-  if (bf.unavailable) extra.push(escapeHtml(bf.unavailable) + " unavailable");
-  if (bf.failed) extra.push(escapeHtml(bf.failed) + " failed");
-  if (extra.length) html += ' <span class="bad">(' + extra.join(", ") + ")</span>";
-  html += "</dd>";
-
-  html += "<dt>Open gaps</dt><dd>";
-  if (gaps.length) {
-    html += '<ul class="gaps">' + gaps.map((/** @type {any} */ g) =>
-      "<li>" + escapeHtml(formatWhen(g.from)) + " to " + escapeHtml(formatWhen(g.to)) + "</li>").join("") + "</ul>";
-  } else {
-    html += '<span class="good">none</span>';
+  /** @type {{level: string, title: string, html: string}[]} */
+  const problems = [];
+  if (live.banned) {
+    problems.push({
+      level: "danger", title: "zKillboard has banned this server",
+      html: "<b>Ingest is STOPPED: zKillboard has banned this server.</b> Reason: " + escapeHtml(live.ban_reason || "unknown") + ". No new kills arrive until this is resolved.",
+    });
   }
-  html += "</dd>";
+  if (live.error) {
+    problems.push({ level: "caution", title: "The last ingest run failed", html: "<b>Last ingest error:</b> " + escapeHtml(live.error) });
+  }
+  if (lag == null) {
+    problems.push({ level: "caution", title: "No kills ingested yet", html: "<b>No kills ingested yet.</b> The live feed has not delivered anything." });
+  } else if (lag > LAG_WARN_SECONDS) {
+    problems.push({
+      level: "caution", title: "The live feed is behind",
+      html: "<b>Live feed is " + escapeHtml(formatDuration(lag)) + " behind</b> (newest kill " + escapeHtml(formatWhen(live.last_kill_time)) +
+        "). It warns above " + Math.round(LAG_WARN_SECONDS / 60) + "m.",
+    });
+  }
+  let missing = 0;
+  for (const g of gaps) {
+    const secs = Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0;
+    missing += secs;
+    problems.push({
+      level: "caution", title: "Killmail history has a coverage gap",
+      html: "<b>Coverage gap: " + escapeHtml(formatWhen(g.from)) + " to " + escapeHtml(formatWhen(g.to)) + ".</b> No killmails were stored for those " +
+        escapeHtml(formatDuration(secs)) + ". Verdicts on capsuleers active then may be too low until the gap is refilled.",
+    });
+  }
+  /** @type {string[]} */
+  const bfExtra = [];
+  if (bf.partial) bfExtra.push(escapeHtml(bf.partial) + " partial");
+  if (bf.unavailable) bfExtra.push(escapeHtml(bf.unavailable) + " unavailable");
+  if (bf.failed) bfExtra.push(escapeHtml(bf.failed) + " failed");
+  if (bfBad) {
+    problems.push({ level: "caution", title: "Backfill needs attention", html: "<b>Backfill needs attention:</b> " + bfExtra.join(", ") + " days." });
+  }
+
+  const worst = problems.some((p) => p.level === "danger") ? "danger" : problems.length ? "caution" : "quiet";
+  const n = problems.length;
+  const levelText = worst === "danger" ? "Ingest stopped" : worst === "caution" ? n + (n === 1 ? " warning" : " warnings") : "Healthy";
+  const head = worst === "danger" ? problems[0].title : n === 0 ? "Ingest is running and killmail history is complete" : n === 1 ? problems[0].title : n + " things need attention";
+  const sub =
+    "Live feed <b>" + (lag == null ? "no kills yet" : escapeHtml(formatDuration(lag))) + "</b> behind · backfill <b>" + escapeHtml(bf.done) + " / " + escapeHtml(bf.total) +
+    "</b> days · <b>" + gaps.length + "</b> open coverage " + (gaps.length === 1 ? "gap" : "gaps");
+
+  let html =
+    '<div class="ad-overall v-' + worst + '" role="status"><div class="ad-level">' + escapeHtml(levelText) + '</div><div><div class="ad-head">' + escapeHtml(head) +
+    '</div><div class="ad-sub">' + sub + '</div></div><div class="ad-refresh"><span class="live' + (worst === "quiet" ? "" : " bad") + '">Live</span>' +
+    (updatedAt ? "<span>updated " + escapeHtml(updatedAt) + "</span>" : "") + "</div></div>";
+  for (const p of problems) {
+    html += '<p class="ad-alert' + (p.level === "danger" ? ' ad-alert-danger" role="alert' : "") + '">' + ADMIN_WARN_ICON + "<span>" + p.html + "</span></p>";
+  }
+
+  // Tiles.
+  const liveLevel = live.banned ? "danger" : lagBad || live.error ? "caution" : "quiet";
+  const liveChip = live.banned ? "Banned" : lag == null ? "No data" : lagBad ? "Lagging" : live.error ? "Error" : "Healthy";
+  const liveTile = healthTile(
+    liveLevel, "Live feed", liveChip,
+    '<div class="ht-val">' + (lag == null ? "—" : escapeHtml(formatDuration(lag))) + "<small>" + (lag == null ? "no kills yet" : "behind") + "</small></div>" +
+      '<dl class="ht-rows">' +
+      healthRow("Newest kill", live.last_kill_time ? escapeHtml(formatWhen(live.last_kill_time)) : "none yet") +
+      healthRow("Last success", live.last_success ? escapeHtml(formatWhen(live.last_success)) : "none yet") +
+      healthRow("Checkpoint", live.checkpoint == null ? "none yet" : escapeHtml(live.checkpoint), "ad-mono") +
+      healthRow("Last error", live.error ? escapeHtml(live.error) : "none", live.error ? "bad" : "ok") +
+      healthRow("zKillboard", live.banned ? "banned" : "not banned", live.banned ? "bad" : "ok") +
+      "</dl>",
+    "Warns when lag exceeds " + Math.round(LAG_WARN_SECONDS / 60) + "m.",
+  );
+
+  const done = Number(bf.done) || 0;
+  const total = Number(bf.total) || 0;
+  const bfChip = total === 0 ? "Not started" : bfBad ? "Needs attention" : done >= total ? "Complete" : "In progress";
+  const backfillTile = healthTile(
+    total === 0 ? "unknown" : bfBad ? "caution" : "quiet", "Backfill", bfChip,
+    '<div class="ht-val">' + escapeHtml(done) + "<small>of " + escapeHtml(total) + " days</small></div>" +
+      '<div class="ad-bar" role="progressbar" aria-label="Backfill days done" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
+      '" aria-valuenow="' + escapeHtml(done) + '"><i style="flex:' + Math.min(done, total) + '"></i></div>' +
+      '<dl class="ht-rows">' +
+      healthRow("Partial", escapeHtml(bf.partial || 0) + " partial", bf.partial ? "bad" : "ok") +
+      healthRow("Unavailable", escapeHtml(bf.unavailable || 0) + " unavailable", bf.unavailable ? "bad" : "ok") +
+      healthRow("Failed", escapeHtml(bf.failed || 0) + " failed", bf.failed ? "bad" : "ok") +
+      "</dl>",
+    "One year of daily zKillboard history.",
+  );
+
+  const gapTile = healthTile(
+    gaps.length ? "caution" : "quiet", "Coverage gaps", gaps.length ? gaps.length + " open" : "None",
+    gaps.length
+      ? '<div class="ht-val vc">' + escapeHtml(formatDuration(missing)) + "<small>missing</small></div>" +
+        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g) =>
+          "<li><span>" + escapeHtml(formatWhen(g.from)) + " → " + escapeHtml(formatWhen(g.to)) + "</span><b>" +
+          escapeHtml(formatDuration(Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0)) + "</b></li>").join("") + "</ul>"
+      : '<div class="ht-val">0<small>gaps</small></div>',
+    gaps.length ? "Verdicts on capsuleers active then may be too low." : "Every stretch of history has killmails.",
+  );
 
   const lb = h && h.labels;
-  html += "<dt>Approximate label match</dt><dd>";
-  if (lb) {
-    html += "ganked " + escapeHtml(percent(lb.ganked_match)) + ' <span class="tag">(' + escapeHtml(lb.ganked_sample) + " kills)</span>, padding " +
-      escapeHtml(percent(lb.padding_match)) + ' <span class="tag">(' + escapeHtml(lb.padding_sample) + " kills)</span>";
-  } else {
-    html += '<span class="tag">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</span>";
-  }
-  html += "</dd>";
+  const meter = (/** @type {string} */ name, /** @type {number} */ frac, /** @type {number} */ sample) =>
+    '<div class="ad-meter"><span class="ad-dim ad-m-name">' + name + '</span><span class="track"><i style="width:' +
+    Math.max(0, Math.min(100, frac * 100)).toFixed(1) + '%"></i></span><b>' + escapeHtml(percent(frac)) + '</b><span class="ad-dim ad-m-n">' +
+    escapeHtml(sample) + " kills</span></div>";
+  const labelsTile = lb
+    ? healthTile("quiet", "Label match", "Measured", meter("Ganked", lb.ganked_match, lb.ganked_sample) + meter("Padding", lb.padding_match, lb.padding_sample), "Approximate, over recent kills.")
+    : healthTile(
+      "unknown", "Label match", h && h.labels_computing ? "Computing" : "Pending",
+      '<div class="ht-val ad-soft">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</div>", "Approximate, recomputed periodically.",
+    );
 
-  html += "<dt>Enrichment queue</dt><dd>" + escapeHtml((h && h.enrichment && h.enrichment.queued) || 0) + " pilots waiting</dd>";
-  html += "</dl>";
-  return html;
+  const queued = (h && h.enrichment && h.enrichment.queued) || 0;
+  const enrichTile = healthTile(
+    "quiet", "Enrichment queue", queued ? "Draining" : "Idle",
+    '<div class="ht-val">' + escapeHtml(queued) + "<small>capsuleers waiting</small></div>", "Names, corps and alliances being looked up from ESI.",
+  );
+
+  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + "</ul>";
 }
 
 // ---------------------------------------------------------------------------
@@ -188,11 +347,10 @@ const adminState = {
 async function loadHealth() {
   try {
     const h = await api("/api/admin/health");
-    byId("health").innerHTML = renderHealth(h);
-    byId("health-updated").textContent = "(updated " + new Date().toLocaleTimeString() + ")";
+    byId("health").innerHTML = renderHealth(h, new Date().toLocaleTimeString());
   } catch (e) {
-    byId("health").innerHTML = '<div class="alert-banner warn" role="alert">Could not load data health: ' +
-      escapeHtml(/** @type {Error} */ (e).message) + "</div>";
+    byId("health").innerHTML = '<p class="ad-alert ad-alert-danger" role="alert">' + ADMIN_WARN_ICON + "<span><b>Could not load data health:</b> " +
+      escapeHtml(/** @type {Error} */ (e).message) + "</span></p>";
   }
 }
 
@@ -210,21 +368,32 @@ async function loadUsers() {
       }
     }),
   );
-  byId("user-rows").innerHTML = renderUsers(users, tokensByUser, adminState.me && adminState.me.user.id);
+  const rows = byId("user-rows");
+  rows.innerHTML = renderUsers(users, tokensByUser, adminState.me && adminState.me.user.id);
+  byId("user-meta").textContent = usersSummary(users);
+  wireUserActions(rows);
 }
 
 async function loadChannels() {
   const data = await api("/api/admin/channels");
   const channels = (data && data.channels) || [];
-  byId("channel-rows").innerHTML = renderChannels(channels);
+  const rows = byId("channel-rows");
+  rows.innerHTML = renderChannels(channels);
   byId("channel-empty").hidden = channels.length > 0;
+  byId("ch-count").textContent = channels.length + " open";
+  wireChannelActions(rows);
 }
 
 async function submitAddUser() {
   const id = byId("add-id").value.trim();
   const err = addUserError(id);
   byId("add-error").textContent = err;
-  if (err) return;
+  if (err) {
+    byId("add-id").setAttribute("aria-invalid", "true");
+    byId("add-id").focus();
+    return;
+  }
+  byId("add-id").removeAttribute("aria-invalid");
   byId("add-submit").disabled = true;
   try {
     await api("/api/admin/users", {
@@ -232,7 +401,7 @@ async function submitAddUser() {
       body: JSON.stringify({ user_id: id, can_lookup: byId("add-lookup").checked, can_manage_users: byId("add-manage").checked }),
     });
     byId("add-id").value = "";
-    notify("User added.");
+    notify("User added. They appear by name after their first sign-in.");
     await loadUsers();
   } catch (e) {
     byId("add-error").textContent = "Could not add the user: " + /** @type {Error} */ (e).message;
@@ -254,9 +423,8 @@ async function togglePermission(box) {
   await loadUsers();
 }
 
-/** @param {string} id @param {string} name */
-async function removeUser(id, name) {
-  if (!window.confirm("Remove " + name + "? Their tokens stop working and their channels end.")) return;
+/** @param {string} id */
+async function removeUser(id) {
   try {
     await api("/api/admin/users/" + encodeURIComponent(id), { method: "DELETE" });
     notify("User removed.");
@@ -268,7 +436,6 @@ async function removeUser(id, name) {
 
 /** @param {string} id */
 async function revokeUserToken(id) {
-  if (!window.confirm("Revoke this token?")) return;
   try {
     await api("/api/admin/tokens/" + encodeURIComponent(id), { method: "DELETE" });
     notify("Token revoked.");
@@ -280,7 +447,6 @@ async function revokeUserToken(id) {
 
 /** @param {string} id */
 async function endAnyChannel(id) {
-  if (!window.confirm("End this channel? Everyone in it goes back to their personal session.")) return;
   try {
     await api("/api/admin/channels/" + encodeURIComponent(id) + "/end", { method: "POST", body: "{}" });
     notify("Channel ended.");
@@ -288,6 +454,27 @@ async function endAnyChannel(id) {
     notify("Could not end the channel: " + /** @type {Error} */ (e).message, true);
   }
   await loadChannels();
+}
+
+/**
+ * Puts the two-click confirmation on the Remove and revoke buttons that were
+ * just rendered into root (the buttons are replaced on every render).
+ * @param {{querySelectorAll: (sel: string) => ArrayLike<any>}} root
+ */
+function wireUserActions(root) {
+  for (const btn of Array.from(root.querySelectorAll("[data-remove]"))) {
+    confirmButton(btn, "Click again to remove", () => void removeUser(btn.dataset.remove || ""));
+  }
+  for (const btn of Array.from(root.querySelectorAll("[data-revoke-token]"))) {
+    confirmButton(btn, "Click again to revoke", () => void revokeUserToken(btn.dataset.revokeToken || ""));
+  }
+}
+
+/** @param {{querySelectorAll: (sel: string) => ArrayLike<any>}} root */
+function wireChannelActions(root) {
+  for (const btn of Array.from(root.querySelectorAll("[data-end-channel]"))) {
+    confirmButton(btn, "Click again to end", () => void endAnyChannel(btn.dataset.endChannel || ""));
+  }
 }
 
 async function startAdmin() {
@@ -299,21 +486,12 @@ async function startAdmin() {
     const box = /** @type {HTMLInputElement} */ (e.target);
     if (box.matches && box.matches("input[data-perm]")) void togglePermission(box);
   });
-  byId("user-rows").addEventListener("click", (/** @type {MouseEvent} */ e) => {
-    const el = /** @type {HTMLElement} */ (e.target);
-    const rm = el.closest("[data-remove]");
-    if (rm) return void removeUser(rm.getAttribute("data-remove") || "", rm.getAttribute("data-name") || "");
-    const tok = el.closest("[data-revoke-token]");
-    if (tok) void revokeUserToken(tok.getAttribute("data-revoke-token") || "");
-  });
-  byId("channel-rows").addEventListener("click", (/** @type {MouseEvent} */ e) => {
-    const btn = /** @type {HTMLElement} */ (e.target).closest("[data-end-channel]");
-    if (btn) void endAnyChannel(btn.getAttribute("data-end-channel") || "");
-  });
 
   try {
     adminState.me = await api("/api/me");
-    byId("who").textContent = adminState.me.user.username;
+    const name = String(adminState.me.user.username || "");
+    byId("who").textContent = name;
+    byId("top-av").textContent = name.slice(0, 1).toUpperCase();
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }

@@ -2,60 +2,75 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title>Admin - eve-threat-server</title>
+  <title>Admin - Local Threat</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-page="admin">
-  <header class="page-bar">
-    <a href="/" class="nav">&larr; Back to scans</a>
-    <h1>Admin</h1>
-    <span id="who" class="who"></span>
+  <header class="topbar">
+    <a class="brand-mark" href="/">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 0v4M9 14v4M0 9h4M14 9h4" stroke="currentColor" stroke-width="1.5"/></svg>
+      Local Threat
+    </a>
+    <nav class="tabs" aria-label="Main">
+      <a href="/">Scan</a>
+      <a href="/profile">Profile</a>
+      <a id="admin-link" href="/admin" aria-current="page">Admin</a>
+    </nav>
+    <div class="who">
+      <span class="av" id="top-av" aria-hidden="true"></span>
+      <span class="uname">Signed in as <b id="who"></b></span>
+      <form method="post" action="/auth/logout" class="inline"><button type="submit" class="linkbtn">Sign out</button></form>
+    </div>
   </header>
 
-  <main class="page">
-    <p id="notice" class="notice" role="status" aria-live="polite"></p>
-
-    <section class="panel" aria-labelledby="health-h">
-      <h2 id="health-h">Data health <span id="health-updated" class="hint"></span></h2>
-      <div id="health" aria-live="polite">Loading…</div>
+  <main class="page ad">
+    <section class="ad-health" aria-labelledby="health-h">
+      <div class="ad-sec-h"><h1 id="health-h">Data health</h1><small>Refreshes every 30s</small></div>
+      <div id="health" class="ad-health-body" aria-live="polite"><p class="ad-loading">Loading…</p></div>
     </section>
 
-    <section class="panel" aria-labelledby="add-h">
-      <h2 id="add-h">Add a user</h2>
-      <form id="add-user" class="row" autocomplete="off" novalidate>
-        <label>Discord user ID
-          <input id="add-id" type="text" inputmode="numeric" maxlength="20" placeholder="17 to 20 digits" required>
-        </label>
-        <label class="check"><input id="add-lookup" type="checkbox" checked> Can look up</label>
-        <label class="check"><input id="add-manage" type="checkbox"> Can manage users</label>
-        <button id="add-submit" type="submit">Add user</button>
-      </form>
-      <p id="add-error" class="field-error" role="alert"></p>
-    </section>
+    <div class="ad-main">
+      <section class="block ad-users" aria-labelledby="users-h">
+        <div class="block-h"><h2 id="users-h">Users</h2><span id="user-meta"></span></div>
+        <div class="ad-tbl-wrap">
+          <table class="ad-table">
+            <thead><tr><th>User</th><th class="c">Look up</th><th class="c">Manage users</th><th>Last active</th><th>Tokens</th><th><span class="sr">Actions</span></th></tr></thead>
+            <tbody id="user-rows"></tbody>
+          </table>
+        </div>
+        <div class="ad-tbl-foot"><span>Super-admins are set in the server configuration and cannot be changed here.</span><span>You cannot remove yourself.</span></div>
+      </section>
 
-    <section class="panel" aria-labelledby="users-h">
-      <h2 id="users-h">Users</h2>
-      <div class="table-wrap">
-        <table class="grid">
-          <thead><tr><th>User</th><th>Look up</th><th>Manage users</th><th>Last active</th><th>Tokens</th><th></th></tr></thead>
-          <tbody id="user-rows"></tbody>
-        </table>
+      <div class="ad-side">
+        <form class="block ad-add" id="add-user" aria-labelledby="add-h" novalidate autocomplete="off">
+          <div class="block-h"><h2 id="add-h">Add a user</h2><span>by Discord ID</span></div>
+          <div class="block-b">
+            <div class="field">
+              <label for="add-id">Discord user ID</label>
+              <input id="add-id" type="text" inputmode="numeric" maxlength="20" placeholder="17 to 20 digits" aria-describedby="add-help add-error">
+              <span class="ad-help" id="add-help">Discord: Settings → Advanced → Developer Mode, then right-click the user → Copy User ID.</span>
+              <span class="ad-err" id="add-error" role="alert"></span>
+            </div>
+            <div class="ad-perm-row">
+              <label class="switch"><input id="add-lookup" type="checkbox" checked><span class="tr" aria-hidden="true"></span><span>Can look up<small>Scan local and join channels</small></span></label>
+              <label class="switch"><input id="add-manage" type="checkbox"><span class="tr" aria-hidden="true"></span><span>Can manage users<small>Open this Admin page</small></span></label>
+            </div>
+            <button class="btn btn-primary" type="submit" id="add-submit">Add user</button>
+          </div>
+        </form>
+
+        <section class="block" aria-labelledby="ch-h">
+          <div class="block-h"><h2 id="ch-h">Open channels</h2><span id="ch-count"></span></div>
+          <div id="channel-rows"></div>
+          <p class="ad-empty" id="channel-empty" hidden>No open channels.</p>
+        </section>
       </div>
-    </section>
-
-    <section class="panel" aria-labelledby="channels-h">
-      <h2 id="channels-h">Open channels</h2>
-      <div class="table-wrap">
-        <table class="grid">
-          <thead><tr><th>Owner</th><th>Members</th><th>Started</th><th></th></tr></thead>
-          <tbody id="channel-rows"></tbody>
-        </table>
-      </div>
-      <p id="channel-empty" class="empty" hidden>No open channels.</p>
-    </section>
+    </div>
   </main>
+
+  <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
   <script src="/static/common.js"></script>
   <script src="/static/admin.js"></script>
 </body>
