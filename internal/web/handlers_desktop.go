@@ -15,13 +15,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
+// The request body may be twice the scan's byte limit (Deps.ScanLimits), for
+// JSON escaping.
 const (
-	// maxDesktopBody is twice the scan text limit: room for JSON escaping.
-	maxDesktopBody = 2 * scan.MaxBytes
 	// maxCharacterLen caps the scanner character name.
 	maxCharacterLen = 64
 	// maxClientLen caps the logged client string.
@@ -138,10 +137,10 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDesktopBody))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2*int64(s.deps.ScanLimits.MaxBytes)))
 	if err != nil {
 		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
-			writeError(w, http.StatusRequestEntityTooLarge, "scan too large: at most 1000 lines and 64 KiB")
+			writeError(w, http.StatusRequestEntityTooLarge, s.deps.ScanLimits.TooLargeMessage())
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "unreadable request body")
@@ -168,7 +167,7 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 	character := truncateRunes(strings.TrimSpace(body.Character), maxCharacterLen)
 	cur, err := s.submitScan(ctx, userID, body.Text, systemID, character, "desktop")
 	if err != nil {
-		writeScanError(w, err)
+		s.writeScanError(w, err)
 		return
 	}
 	if c := strings.TrimSpace(body.Client); c != "" {

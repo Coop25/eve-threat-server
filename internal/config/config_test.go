@@ -27,6 +27,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.CardTTL != 15*time.Minute {
 		t.Errorf("CardTTL = %v", cfg.CardTTL)
 	}
+	if cfg.ScanMaxLines != 5000 || cfg.ScanMaxBytes != 256<<10 {
+		t.Errorf("scan limits = %d lines / %d bytes", cfg.ScanMaxLines, cfg.ScanMaxBytes)
+	}
 	if cfg.ZkillAPIInterval != 2*time.Second {
 		t.Errorf("ZkillAPIInterval = %v", cfg.ZkillAPIInterval)
 	}
@@ -74,6 +77,8 @@ func TestLoadRejectsNonPositiveNumbers(t *testing.T) {
 		{"ETS_BACKFILL_DAYS", "0"},
 		{"ETS_RETENTION_DAYS", "-1"},
 		{"ETS_CARD_TTL", "0s"},
+		{"ETS_SCAN_MAX_LINES", "0"},
+		{"ETS_SCAN_MAX_BYTES", "-1"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			t.Setenv("ETS_DATABASE_URL", "postgres://x")

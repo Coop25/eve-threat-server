@@ -269,9 +269,13 @@ func TestPostScanValidation(t *testing.T) {
 		return string(b)
 	}
 	admin.mustStatus(422, "POST", "/api/scans", body("  \n\t", ""))
-	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("Bob\n", 1001), ""))
-	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("x", 70*1024), ""))
+	if out := admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("Bob\n", 5001), "")); !strings.Contains(out, "at most 5000 lines and 256 KiB") {
+		t.Fatalf("too many lines body = %s", out)
+	}
+	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("x", 256*1024+1), ""))
 	admin.mustStatus(413, "POST", "/api/scans", body(strings.Repeat("x", 1<<20), ""))
+	// A big trade-hub local now fits.
+	admin.mustStatus(200, "POST", "/api/scans", body(strings.Repeat("Bob\n", 1500), ""))
 	if out := admin.mustStatus(422, "POST", "/api/scans", body("Bob", "Nowhere")); !strings.Contains(out, `"unknown system"`) {
 		t.Fatalf("unknown system body = %s", out)
 	}
