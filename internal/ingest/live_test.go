@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/store"
@@ -545,5 +547,100 @@ func TestGapCoversDaysCrossedWhileWaitingForPointer(t *testing.T) {
 	days := h.pendingDays(t)
 	if !slices.Contains(days, "2026-03-11") {
 		t.Fatalf("days %v", days)
+	}
+}
+
+// caughtUpAt reads the stored caught_up_at (nil when never stamped).
+func (h *harness) caughtUpAt(t *testing.T) *time.Time {
+	t.Helper()
+	var at *time.Time
+	err := h.st.Pool().QueryRow(context.Background(), `SELECT caught_up_at FROM ingest_state WHERE id = 1`).Scan(&at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func TestLiveMarksCaughtUpAtHeadOfFeed(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, ok(1, "a", nil))
+	h.src.on(11, notFound())
+	h.clk.onSleep = func(n int) {
+		if n == 1 {
+			// Still catching up must not count: nothing is stamped before the 404.
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if at := h.caughtUpAt(t); at == nil || !at.Equal(t0) {
+		t.Fatalf("caught_up_at = %v, want %v", at, t0)
+	}
+}
+
+func TestLiveCaughtUpStampsAreThrottled(t *testing.T) {
+	// 404s at +0s, 6, 12, 24, 48, 96, 156, 216: stamps at +0s and +216s only.
+	for _, tc := range []struct {
+		sleeps int
+		want   time.Duration
+	}{{7, 0}, {8, 216 * time.Second}} {
+		h := newHarness(t)
+		h.seed(t, 10, t0)
+		h.src.on(10, notFound())
+		h.clk.onSleep = func(n int) {
+			if n == tc.sleeps {
+				h.cancel()
+			}
+		}
+		_ = h.run(t)
+		if at, want := h.caughtUpAt(t), t0.Add(tc.want); at == nil || !at.Equal(want) {
+			t.Fatalf("after %d 404s caught_up_at = %v, want %v", tc.sleeps, at, want)
+		}
+	}
+}
+
+func TestLiveNotCaughtUpWhileCatchingUp(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	h.src.on(10, ok(1, "a", nil))
+	h.src.on(11, ok(2, "b", nil))
+	_ = h.run(t)
+	if at := h.caughtUpAt(t); at != nil {
+		t.Fatalf("caught_up_at = %v while catching up", at)
+	}
+}
+
+func TestLiveNotCaughtUpWhenCheckpointExpired(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0.Add(-25*time.Hour)) // older than the feed keeps files
+	h.src.on(10, notFound())
+	h.clk.onSleep = func(n int) {
+		if n == 1 {
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if at := h.caughtUpAt(t); at != nil {
+		t.Fatalf("caught_up_at = %v for a 404 on an expired sequence", at)
+	}
+}
+
+func TestLiveErrorTruncatedOnRuneBoundary(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, 10, t0)
+	// "request (sequence 10): " is 23 bytes; the 2-byte rune then spans bytes 299-300.
+	h.src.on(10, result{err: errors.New(strings.Repeat("a", 276) + "é" + strings.Repeat("b", 50))})
+	h.clk.onSleep = func(n int) {
+		if n == 1 {
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	st, err := h.st.IngestStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(st.LastError) || !strings.HasSuffix(st.LastError, "a") || len(st.LastError) != 299 {
+		t.Fatalf("last error %q (%d bytes)", st.LastError, len(st.LastError))
 	}
 }

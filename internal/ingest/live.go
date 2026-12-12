@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/zkill"
@@ -22,6 +23,9 @@ const (
 	fullBackoffAt      = 3
 	maxRefreshAttempts = 5 // the third consecutive 404 starts doubling
 	maxLogErrBytes     = 300
+	// caughtUpEvery throttles caught-up stamps. With 404s at most 60s apart
+	// the stored time stays well inside the store's 10 minute staleness limit.
+	caughtUpEvery = 3 * time.Minute
 )
 
 // Source is the part of zkill.Client the live ingester uses.
@@ -39,6 +43,7 @@ type LiveStore interface {
 	RecordGap(ctx context.Context, from, to time.Time) error
 	QueueBackfillDays(ctx context.Context, days []time.Time) error
 	SetIngestError(ctx context.Context, msg string, banned bool) error
+	MarkCaughtUp(ctx context.Context, at time.Time) error
 }
 
 // Clock makes time and waiting injectable.
@@ -57,6 +62,7 @@ type Live struct {
 	next        int64     // next forward sequence to fetch
 	lastSuccess time.Time // last committed item (zero if none yet)
 	n404        int       // consecutive 404s on the forward sequence
+	caughtUp    time.Time // last caught-up time stored (zero if none yet)
 	failures    int       // consecutive bad items or transient errors
 
 	sinceRefresh int
@@ -249,6 +255,16 @@ func (l *Live) refreshFailed(ctx context.Context, seq int64, err error) error {
 
 func (l *Live) handle404(ctx context.Context) error {
 	l.n404++
+	// A 404 on the next sequence means the ingester is at the head of the
+	// feed, unless the checkpoint is older than the feed keeps files (then the
+	// sequence may simply be gone and a gap is about to be recorded).
+	if now := l.clock.Now(); now.Sub(l.lastSuccess) <= gapAfter && now.Sub(l.caughtUp) >= caughtUpEvery {
+		if err := l.st.MarkCaughtUp(ctx, now); err == nil {
+			l.caughtUp = now
+		} else if ctx.Err() == nil {
+			slog.Error("live: could not record caught-up time", "err", err)
+		}
+	}
 	if err := l.clock.Sleep(ctx, wait404(l.n404)); err != nil {
 		return err
 	}
@@ -354,9 +370,7 @@ func (l *Live) ban(ctx context.Context, err error) error {
 func (l *Live) backoff(ctx context.Context, msg string) error {
 	l.failures++
 	slog.Warn("live: retrying after failure", "failures", l.failures, "err", msg)
-	if len(msg) > maxLogErrBytes {
-		msg = msg[:maxLogErrBytes]
-	}
+	msg = truncateUTF8(msg, maxLogErrBytes)
 	if err := l.st.SetIngestError(ctx, msg, false); err != nil {
 		slog.Error("live: could not record error", "err", err)
 	}
@@ -365,6 +379,17 @@ func (l *Live) backoff(ctx context.Context, msg string) error {
 		d *= 2
 	}
 	return l.clock.Sleep(ctx, min(d, maxWait))
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a rune.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // retry runs fn until it succeeds, backing off between attempts.

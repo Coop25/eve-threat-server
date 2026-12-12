@@ -65,6 +65,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err := st.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	// Without live ingest, recent kills are missing: coverage must say so.
+	st.SetLiveIngestEnabled(cfg.IngestLive)
 
 	ua := UserAgent(version)
 	staticdata.UserAgent = ua

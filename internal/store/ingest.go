@@ -28,11 +28,13 @@ type IngestStatus struct {
 }
 
 // Saving a checkpoint is a success: it clears any stored error and ban flag.
+// The first checkpoint ever saved also records when the live feed started.
 const saveCheckpointSQL = `
-INSERT INTO ingest_state (id, seq, last_success_at, last_error, banned, ban_reason, updated_at)
-VALUES (1, $1, $2, NULL, false, NULL, now())
+INSERT INTO ingest_state (id, seq, last_success_at, last_error, banned, ban_reason, first_checkpoint_at, updated_at)
+VALUES (1, $1, $2, NULL, false, NULL, $2, now())
 ON CONFLICT (id) DO UPDATE SET seq = EXCLUDED.seq, last_success_at = EXCLUDED.last_success_at,
-    last_error = NULL, banned = false, ban_reason = NULL, updated_at = now()`
+    last_error = NULL, banned = false, ban_reason = NULL,
+    first_checkpoint_at = COALESCE(ingest_state.first_checkpoint_at, EXCLUDED.first_checkpoint_at), updated_at = now()`
 
 // GetCheckpoint returns the next sequence to fetch and the last success time.
 // ok is false until a checkpoint has been saved.
@@ -93,6 +95,21 @@ func (s *Store) CommitLive(ctx context.Context, km killmail.Killmail, nextSeq in
 	}
 	return changed, nil
 }
+
+// MarkCaughtUp records that the live ingester reached the head of the feed at at.
+func (s *Store) MarkCaughtUp(ctx context.Context, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `
+INSERT INTO ingest_state (id, caught_up_at, updated_at) VALUES (1, $1, now())
+ON CONFLICT (id) DO UPDATE SET caught_up_at = EXCLUDED.caught_up_at, updated_at = now()`, at); err != nil {
+		return fmt.Errorf("mark caught up: %w", err)
+	}
+	return nil
+}
+
+// SetLiveIngestEnabled tells coverage checks whether this process runs the
+// live ingester. While it is off, everything since the feed was last current
+// is a coverage hole. The default is on.
+func (s *Store) SetLiveIngestEnabled(on bool) { s.liveOff.Store(!on) }
 
 // RecordGap records an open gap. A gap that is still open and starts at the
 // same instant is extended instead of duplicated, so re-detecting the same
@@ -201,19 +218,28 @@ func (s *Store) IngestStatus(ctx context.Context) (IngestStatus, error) {
 	return st, nil
 }
 
-// Retry delays for backfill days. An unavailable day waits unavailableRetry;
-// a failed day waits 1m doubling per attempt, capped at failedRetryCap.
+// Retry delays for backfill days. An unavailable day waits unavailableRetry,
+// or recentUnavailableRetry within recentDays of today (R2Z2 publishes a day's
+// file some time after it ends); a failed day waits 1m doubling per attempt,
+// capped at failedRetryCap.
 const (
-	unavailableRetry = 6 * time.Hour
-	failedRetryCap   = 30 * time.Minute
+	unavailableRetry       = 6 * time.Hour
+	recentUnavailableRetry = 45 * time.Minute
+	recentDays             = 2
+	failedRetryCap         = 30 * time.Minute
 )
 
-// Hole is a stretch of time the stored killmails may not cover: either an
-// open ingest gap or a UTC day that is not backfilled yet.
+// liveStaleAfter is how long the live feed may go without reaching the head
+// of the feed before the time since then counts as a coverage hole.
+const liveStaleAfter = 10 * time.Minute
+
+// Hole is a stretch of time the stored killmails may not cover: an open
+// ingest gap, a UTC day covered by neither the backfill nor the live feed, or
+// the time since the live feed was last current.
 type Hole struct {
-	Kind       string // "gap" or "day"
+	Kind       string // "gap", "day" or "live"
 	Start, End time.Time
-	Status     string // backfill status for "day" holes, empty for gaps
+	Status     string // backfill status for "day" holes, empty otherwise
 }
 
 // EnsureBackfillRange inserts every UTC day from..to (inclusive) that has no
@@ -234,18 +260,21 @@ func (s *Store) EnsureBackfillRange(ctx context.Context, from, to time.Time) err
 }
 
 // NextBackfillDay returns the next day to fetch: pending days newest first,
-// then unavailable and partial days last tried over 6h ago and failed days whose backoff
+// then unavailable and partial days last tried over 6h ago (45m for an
+// unavailable day within the last 2 days) and failed days whose backoff
 // (1m doubling per attempt, capped at 30m) has passed. ok is false when no
 // day is due.
 func (s *Store) NextBackfillDay(ctx context.Context) (day time.Time, ok bool, err error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT day FROM backfill_days
 WHERE status = 'pending'
-   OR (status IN ('unavailable', 'partial') AND (last_attempt_at IS NULL OR last_attempt_at < now() - $1::interval))
+   OR (status IN ('unavailable', 'partial') AND (last_attempt_at IS NULL OR last_attempt_at < now() -
+        CASE WHEN status = 'unavailable' AND day >= (now() AT TIME ZONE 'UTC')::date - $3::int
+             THEN $4::interval ELSE $1::interval END))
    OR (status = 'failed' AND (last_attempt_at IS NULL
         OR last_attempt_at < now() - LEAST($2::interval, interval '1 minute' * power(2, LEAST(attempts, 10) - 1))))
 ORDER BY (status = 'pending') DESC, day DESC
-LIMIT 1`, unavailableRetry, failedRetryCap)
+LIMIT 1`, unavailableRetry, failedRetryCap, recentDays, recentUnavailableRetry)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("next backfill day: %w", err)
 	}
@@ -307,16 +336,20 @@ func (s *Store) BackfillProgress(ctx context.Context) (done, total int, err erro
 	return done, total, nil
 }
 
-// CoverageHoles returns every open gap plus every UTC day from since through
-// yesterday that is not done, oldest gaps first. See CoverageHolesAt.
+// CoverageHoles returns the stretches of time inside since..now the stored
+// killmails may not cover. See CoverageHolesAt.
 func (s *Store) CoverageHoles(ctx context.Context, since time.Time) ([]Hole, error) {
 	return s.CoverageHolesAt(ctx, since, time.Now())
 }
 
-// CoverageHolesAt is CoverageHoles with an explicit current time. Days with no
-// backfill row are holes (status "missing") so unseen data never reads as
-// covered. Today (UTC) is the live feed's job and is a hole only when an open
-// gap covers it.
+// CoverageHolesAt is CoverageHoles with an explicit current time. It returns
+// every open gap, then a "live" hole when the live feed is not current (off,
+// banned, or not at the head of the feed within the last 10 minutes) from the
+// last time it was current (or its last success, or since) to now, then
+// every UTC day from since through today that is covered by neither a done
+// backfill nor the live feed. The live feed covers a day that lies wholly
+// after its first checkpoint and that no open gap overlaps. Days with no
+// backfill row have status "missing", so unseen data never reads as covered.
 func (s *Store) CoverageHolesAt(ctx context.Context, since, now time.Time) ([]Hole, error) {
 	gaps, err := s.OpenGaps(ctx)
 	if err != nil {
@@ -326,12 +359,31 @@ func (s *Store) CoverageHolesAt(ctx context.Context, since, now time.Time) ([]Ho
 	for _, g := range gaps {
 		out = append(out, Hole{Kind: "gap", Start: g.Start, End: g.End})
 	}
+
+	var lastSuccess, caughtUp, firstCP *time.Time
+	var banned bool
+	if err := s.pool.QueryRow(ctx, `
+SELECT st.last_success_at, st.caught_up_at, st.first_checkpoint_at, COALESCE(st.banned, false)
+FROM (SELECT 1) one LEFT JOIN ingest_state st ON st.id = 1`).Scan(&lastSuccess, &caughtUp, &firstCP, &banned); err != nil {
+		return nil, fmt.Errorf("coverage live state: %w", err)
+	}
+	if s.liveOff.Load() || banned || caughtUp == nil || now.Sub(*caughtUp) > liveStaleAfter {
+		start := since
+		switch {
+		case caughtUp != nil:
+			start = *caughtUp
+		case lastSuccess != nil:
+			start = *lastSuccess
+		}
+		out = append(out, Hole{Kind: "live", Start: start.UTC(), End: now})
+	}
+
 	utcDay := func(t time.Time) time.Time {
 		u := t.UTC()
 		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	}
-	from, yesterday := utcDay(since), utcDay(now).AddDate(0, 0, -1)
-	if yesterday.Before(from) {
+	from, today := utcDay(since), utcDay(now)
+	if today.Before(from) {
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
@@ -339,7 +391,7 @@ SELECT x::date, COALESCE(b.status, 'missing')
 FROM generate_series($1::date, $2::date, interval '1 day') x
 LEFT JOIN backfill_days b ON b.day = x::date
 WHERE b.status IS DISTINCT FROM 'done'
-ORDER BY x`, from, yesterday)
+ORDER BY x`, from, today)
 	if err != nil {
 		return nil, fmt.Errorf("coverage holes: %w", err)
 	}
@@ -351,9 +403,23 @@ ORDER BY x`, from, yesterday)
 			return nil, fmt.Errorf("scan hole: %w", err)
 		}
 		d = d.UTC()
-		out = append(out, Hole{Kind: "day", Start: d, End: d.AddDate(0, 0, 1), Status: status})
+		end := d.AddDate(0, 0, 1)
+		if firstCP != nil && !d.Before(*firstCP) && !overlapsGap(gaps, d, end) {
+			continue // covered by the live feed
+		}
+		out = append(out, Hole{Kind: "day", Start: d, End: end, Status: status})
 	}
 	return out, rows.Err()
+}
+
+// overlapsGap reports whether any gap overlaps [start, end).
+func overlapsGap(gaps []Gap, start, end time.Time) bool {
+	for _, g := range gaps {
+		if g.Start.Before(end) && g.End.After(start) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewestKillTime returns the newest stored killmail_time; ok is false when no

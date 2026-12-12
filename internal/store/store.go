@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 
 // Store wraps the connection pool.
 type Store struct {
-	pool  *pgxpool.Pool
-	hooks userHooks
+	pool    *pgxpool.Pool
+	hooks   userHooks
+	liveOff atomic.Bool // live ingest is not running in this process
 }
 
 // New connects to Postgres.

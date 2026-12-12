@@ -82,7 +82,11 @@ On first start the app:
   panel shows progress by day. After that it re-checks hourly for new days.
 
 The site works immediately. Until the window is covered, verdicts say that
-coverage is incomplete rather than calling a system safe.
+coverage is incomplete rather than calling a system safe. Days after the live
+feed first started count as covered by it; earlier days need the backfill.
+The live feed itself counts as current only while it keeps reaching the head
+of the feed: if it falls more than 10 minutes behind (catching up after a
+restart, R2Z2 errors, a ban) or `ETS_INGEST_LIVE=false`, verdicts warn too.
 
 Kills older than `ETS_RETENTION_DAYS` plus 7 days are deleted daily, and
 submitted scans after 24 hours.

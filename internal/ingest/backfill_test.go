@@ -368,6 +368,14 @@ func TestBackfillPartialDayWhenKillmailSkipped(t *testing.T) {
 	if g, _ := st.OpenGaps(ctx); len(g) != 1 {
 		t.Fatalf("partial day resolved the gap: %v", g)
 	}
+	// The live feed started at midnight today and is current, so only the gap
+	// and the partial day are holes.
+	if err := st.SaveCheckpoint(ctx, 1, day.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkCaughtUp(ctx, bfNow); err != nil {
+		t.Fatal(err)
+	}
 	holes, err := st.CoverageHolesAt(ctx, day, bfNow)
 	if err != nil || len(holes) != 2 || holes[1].Status != "partial" {
 		t.Fatalf("holes %+v %v", holes, err)

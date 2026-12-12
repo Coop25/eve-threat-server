@@ -222,6 +222,9 @@ func TestCardCoverageWarning(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := st.MarkCaughtUp(ctx, testNow.Add(-time.Minute)); err != nil { // live feed current
+		t.Fatal(err)
+	}
 	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
 	card, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, set)
 	if err != nil {
@@ -239,6 +242,39 @@ func TestCardCoverageWarning(t *testing.T) {
 	}
 	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
 		t.Fatalf("open gap: %+v", v)
+	}
+}
+
+func TestCardStalledLiveFeedIsNotQuiet(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	set := threat.DefaultSettings()
+	set.Window = 3 * 24 * time.Hour
+	// The live feed has followed every day in the window...
+	if err := st.SaveCheckpoint(ctx, 1, testNow.Add(-10*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// ...but has not been at the head of the feed for an hour.
+	if err := st.MarkCaughtUp(ctx, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := card.Result.Verdict; v.CoverageWarning == "" || v.Level == threat.VerdictQuiet {
+		t.Fatalf("stalled feed: %+v", v)
+	}
+	if err := st.MarkCaughtUp(ctx, testNow.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	card, err = svc.Card(ctx, []string{"Bob Hunter"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := card.Result.Verdict; v.Level != threat.VerdictQuiet || v.CoverageWarning != "" {
+		t.Fatalf("current feed with no backfill rows: %+v", v)
 	}
 }
 
