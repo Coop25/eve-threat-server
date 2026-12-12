@@ -18,9 +18,22 @@ its own project in such tools.
 
 ```sh
 cp .env.example .env    # then fill it in (see below)
-docker compose up -d                    # Postgres + app on http://localhost:8080
-docker compose --profile tunnel up -d   # ... plus Cloudflare Tunnel
+docker compose --profile tunnel up -d   # Postgres + app + Cloudflare Tunnel
 ```
+
+The stack publishes **no host ports**: cloudflared reaches the app inside the
+stack at `http://app:8080`, so it never clashes with other stacks using 8080 on
+the same machine. For direct access without the tunnel (local testing, or the
+LAN listener below), add the optional ports file:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.ports.yml up -d
+# app on http://localhost:${ETS_HOST_PORT:-8080}
+```
+
+In a UI such as Arcane or Portainer, paste the `ports:` lines from
+`docker-compose.ports.yml` into the `app` service instead, with host ports that
+are free on that machine.
 
 `.env.example` documents every setting. At minimum set `ETS_SESSION_SECRET`
 (`openssl rand -hex 32`), `POSTGRES_PASSWORD`, `ETS_PUBLIC_BASE_URL`, the
@@ -66,8 +79,8 @@ address.
 ### LAN listener (optional)
 
 `ETS_LOCAL_ADDR=:8081` adds a second listener for direct access from your
-own network (compose publishes it on host port `ETS_LOCAL_HOST_PORT`, default
-8081). Only on that listener are cookies sent without `Secure`, is the Discord
+own network. Publish it with `docker-compose.ports.yml` (host port
+`ETS_LOCAL_HOST_PORT`, default 8081). Only on that listener are cookies sent without `Secure`, is the Discord
 redirect built from the address you browsed to, and are proxy headers
 ignored. It speaks plain HTTP: never port-forward it or put it behind a
 proxy.
