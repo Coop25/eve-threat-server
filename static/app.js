@@ -1,9 +1,10 @@
 // @ts-check
 // Main scan screen: live threat cards for the caller's current session.
 //
-// The pure functions at the top (escapeHtml, formatAge, renderCard, tabTitle,
+// The pure functions at the top (renderCard, tabTitle,
 // sortCards, shouldAlert, sessionLabel) touch no DOM and are tested by
-// scripts/app.test.cjs. The page wiring below them only runs on the main page.
+// scripts/app.test.cjs. Shared helpers (escapeHtml, api, notify, ...) live in
+// common.js. The page wiring below them only runs on the main page.
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
@@ -15,39 +16,6 @@ const VERDICT_RANK = { quiet: 0, unknown: 1, caution: 2, danger: 3 };
 const VERDICT_LABEL = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
 const LEVEL_RANK = { low: 0, unknown: 1, caution: 2, high: 3 };
 const LEVEL_LABEL = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
-
-/**
- * Escapes text for HTML text and attribute values.
- * @param {unknown} value
- * @returns {string}
- */
-function escapeHtml(value) {
-  return String(value == null ? "" : value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-/**
- * Short relative age such as "12s ago", "3m ago", "2d ago".
- * @param {string | number | Date | null | undefined} then
- * @param {number} [now] epoch ms, default now
- * @returns {string}
- */
-function formatAge(then, now) {
-  if (!then) return "never";
-  const t = new Date(then).getTime();
-  if (Number.isNaN(t)) return "";
-  const secs = Math.max(0, Math.round(((now == null ? Date.now() : now) - t) / 1000));
-  if (secs < 60) return secs + "s ago";
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return mins + "m ago";
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) return hours + "h ago";
-  return Math.floor(hours / 24) + "d ago";
-}
 
 /**
  * Anchor to zKillboard when the server gave a zKill URL, else plain text.
@@ -258,11 +226,6 @@ function sessionLabel(cur) {
 // ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
-/** @returns {any} */
-function byId(id) {
-  return document.getElementById(id);
-}
-
 const state = {
   /** @type {Map<number, any>} */
   cards: new Map(),
@@ -280,42 +243,6 @@ const state = {
   /** @type {any} */
   retryTimer: null,
 };
-
-/**
- * @param {string} url
- * @param {RequestInit} [init]
- */
-async function api(url, init) {
-  const opts = Object.assign({ credentials: "same-origin" }, init || {});
-  if (opts.body) opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-  const resp = await fetch(url, opts);
-  if (resp.status === 401) {
-    window.location.href = "/auth/login";
-    throw new Error("not signed in");
-  }
-  let data = null;
-  const text = await resp.text();
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  if (!resp.ok) {
-    const err = new Error((data && data.error) || "request failed (" + resp.status + ")");
-    /** @type {any} */ (err).status = resp.status;
-    throw err;
-  }
-  return data;
-}
-
-/** @param {string} msg @param {boolean} [isError] */
-function notify(msg, isError) {
-  const el = byId("notice");
-  el.textContent = msg;
-  el.className = isError ? "notice error" : "notice";
-}
 
 function renderCards() {
   const list = sortCards([...state.cards.values()]);
@@ -449,32 +376,6 @@ function connect() {
   });
 }
 
-/** @returns {any} */
-function readSettingsForm() {
-  return {
-    window: byId("window").value,
-    space_filter: byId("space").value,
-    include_structures: byId("structures").checked,
-    include_deployables: byId("deployables").checked,
-    include_padding: byId("padding").checked,
-    high_threat_kills: Number(byId("kills").value),
-    high_threat_ganks: Number(byId("ganks").value),
-    alert_sound: byId("sound").checked,
-  };
-}
-
-/** @param {any} s */
-function fillSettingsForm(s) {
-  byId("window").value = s.window;
-  byId("space").value = s.space_filter;
-  byId("structures").checked = s.include_structures;
-  byId("deployables").checked = s.include_deployables;
-  byId("padding").checked = s.include_padding;
-  byId("kills").value = s.high_threat_kills;
-  byId("ganks").value = s.high_threat_ganks;
-  byId("sound").checked = s.alert_sound;
-}
-
 async function saveSettings() {
   try {
     state.settings = await api("/api/me/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
@@ -588,6 +489,7 @@ async function start() {
   try {
     state.me = await api("/api/me");
     byId("who").textContent = state.me.user.username;
+    byId("admin-link").hidden = !state.me.permissions.can_manage_users;
     state.settings = await api("/api/me/settings");
     fillSettingsForm(state.settings);
   } catch (e) {

@@ -355,3 +355,35 @@ ORDER BY x`, from, yesterday)
 	}
 	return out, rows.Err()
 }
+
+// NewestKillTime returns the newest stored killmail_time; ok is false when no
+// killmails are stored.
+func (s *Store) NewestKillTime(ctx context.Context) (t time.Time, ok bool, err error) {
+	var m *time.Time
+	if err = s.pool.QueryRow(ctx, `SELECT max(killmail_time) FROM killmails`).Scan(&m); err != nil {
+		return time.Time{}, false, fmt.Errorf("newest kill time: %w", err)
+	}
+	if m == nil {
+		return time.Time{}, false, nil
+	}
+	return *m, true, nil
+}
+
+// BackfillStatusCounts returns the number of queued backfill days per status.
+func (s *Store) BackfillStatusCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM backfill_days GROUP BY status`)
+	if err != nil {
+		return nil, fmt.Errorf("backfill status counts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, fmt.Errorf("scan backfill status: %w", err)
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}

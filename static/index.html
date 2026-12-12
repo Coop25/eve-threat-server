@@ -18,6 +18,8 @@
       <button id="leave" type="button" hidden>Leave channel</button>
       <button id="end" type="button" class="danger" hidden>End channel</button>
       <span id="conn" class="conn bad">○ Connecting…</span>
+      <a href="/profile" class="nav">Profile</a>
+      <a id="admin-link" href="/admin" class="nav" hidden>Admin</a>
       <span id="who" class="who"></span>
       <form method="post" action="/auth/logout" class="inline"><button type="submit" class="link">Sign out</button></form>
     </div>
@@ -73,6 +75,7 @@
       <button id="scan" type="submit">Scan</button>
     </div>
   </form>
+  <script src="/static/common.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

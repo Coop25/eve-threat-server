@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Profile - eve-threat-server</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="profile">
+  <header class="page-bar">
+    <a href="/" class="nav">&larr; Back to scans</a>
+    <h1>Profile</h1>
+    <span id="who" class="who"></span>
+  </header>
+
+  <main class="page">
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+
+    <section class="panel" aria-labelledby="endpoint-h">
+      <h2 id="endpoint-h">Desktop app endpoint</h2>
+      <p class="hint">Paste this address and one of your tokens into the desktop app to send local here.</p>
+      <div class="row">
+        <input id="endpoint" type="text" readonly aria-label="Desktop endpoint URL">
+        <button id="copy-endpoint" type="button">Copy</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="tokens-h">
+      <h2 id="tokens-h">Desktop tokens</h2>
+      <form id="token-form" class="row" autocomplete="off">
+        <label>Name
+          <input id="token-name" type="text" maxlength="64" required placeholder="e.g. Main PC">
+        </label>
+        <button id="token-create" type="submit">Create token</button>
+      </form>
+      <p id="token-error" class="field-error" role="alert"></p>
+
+      <div id="new-token-panel" class="secret" role="alert" hidden>
+        <p><strong>Copy your new token now. You won't see this again.</strong></p>
+        <div class="row">
+          <code id="new-token" class="secret-value"></code>
+          <button id="copy-token" type="button">Copy</button>
+          <button id="dismiss-token" type="button">Done</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+          <tbody id="token-rows"></tbody>
+        </table>
+      </div>
+      <p id="token-empty" class="empty" hidden>No tokens yet.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="filters-h">
+      <h2 id="filters-h">Filter defaults</h2>
+      <p class="hint">Applied to your scans. Changes save immediately.</p>
+      <form id="settings" class="settings" autocomplete="off">
+        <label>Window
+          <select id="window">
+            <option value="7d">7 days</option>
+            <option value="30d">30 days</option>
+            <option value="90d">90 days</option>
+            <option value="1y">1 year</option>
+          </select>
+        </label>
+        <label>Space
+          <select id="space">
+            <option value="all">All space</option>
+            <option value="highsec">Highsec</option>
+            <option value="lowsec">Lowsec</option>
+            <option value="nullsec">Nullsec</option>
+            <option value="wormhole">Wormhole</option>
+          </select>
+        </label>
+        <label class="check"><input id="structures" type="checkbox"> Structures</label>
+        <label class="check"><input id="deployables" type="checkbox"> Deployables</label>
+        <label class="check"><input id="padding" type="checkbox"> Padding kills</label>
+        <label>Hunter kills <input id="kills" type="number" min="1" max="999" step="1"></label>
+        <label>Ganker ganks <input id="ganks" type="number" min="1" max="999" step="1"></label>
+        <label class="check"><input id="sound" type="checkbox"> Alert sound on new danger</label>
+      </form>
+    </section>
+  </main>
+  <script src="/static/common.js"></script>
+  <script src="/static/profile.js"></script>
+</body>
+</html>

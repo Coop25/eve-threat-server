@@ -37,4 +37,22 @@ function loadApp(overrides = {}) {
   return ctx;
 }
 
-module.exports = { appScriptPaths, readAppSource, loadApp };
+// loadPage runs the named static scripts (e.g. ["common.js", "admin.js"]) in a
+// stub-DOM vm context, like loadApp, and returns the context.
+function loadPage(files, overrides = {}) {
+  const ctx = {
+    document: { body: { dataset: {} }, getElementById: () => null, querySelectorAll: () => [], addEventListener() {} },
+    window: {},
+    navigator: {},
+    console,
+    ...overrides,
+  };
+  vm.createContext(ctx);
+  for (const f of files) {
+    const path = resolve(staticDir, f);
+    vm.runInContext(readFileSync(path, "utf8"), ctx, { filename: path });
+  }
+  return ctx;
+}
+
+module.exports = { appScriptPaths, readAppSource, loadApp, loadPage };

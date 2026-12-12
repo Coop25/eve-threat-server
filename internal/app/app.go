@@ -92,6 +92,7 @@ func webDeps(cfg config.Config, st *store.Store) web.Deps {
 		Static:        static.FS,
 		Sessions:      st,
 		Tokens:        st,
+		Health:        st,
 		PublicBaseURL: cfg.PublicBaseURL,
 		CardTTL:       cfg.CardTTL,
 		Auth: web.AuthConfig{

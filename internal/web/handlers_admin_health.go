@@ -1,0 +1,189 @@
+package web
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"reflect"
+	"sync"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
+)
+
+// labelStatsTTL is how long the label match rates are reused: computing them
+// joins unindexed data, so the 30s auto-refresh must not trigger it each time.
+const labelStatsTTL = 10 * time.Minute
+
+// labelStatsWindow is the history the match rates are computed over.
+const labelStatsWindow = 90 * 24 * time.Hour
+
+// labelStatsTimeout bounds one computation, independent of the request that
+// started it.
+const labelStatsTimeout = 60 * time.Second
+
+// HealthSource is the slice of the store the data health panel reads.
+type HealthSource interface {
+	IngestStatus(ctx context.Context) (store.IngestStatus, error)
+	NewestKillTime(ctx context.Context) (time.Time, bool, error)
+	BackfillProgress(ctx context.Context) (done, total int, err error)
+	BackfillStatusCounts(ctx context.Context) (map[string]int, error)
+	OpenGaps(ctx context.Context) ([]store.Gap, error)
+	LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error)
+}
+
+// QueueLener reports the enrichment queue length (*ingest.Enricher).
+type QueueLener interface{ QueueLen() int }
+
+// BanReporter reports whether zKillboard traffic is stopped (*zkill.Client).
+type BanReporter interface{ Banned() (bool, string) }
+
+// isNil reports whether an interface value is nil or holds a nil pointer.
+func isNil(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Interface, reflect.Chan:
+		return rv.IsNil()
+	}
+	return false
+}
+
+type labelStats struct {
+	GankedMatch   float64 `json:"ganked_match"`
+	PaddingMatch  float64 `json:"padding_match"`
+	GankedSample  int     `json:"ganked_sample"`
+	PaddingSample int     `json:"padding_sample"`
+	Sample        int     `json:"sample"`
+}
+
+// labelCache holds the last label stats. The lock is held while computing,
+// so concurrent requests share one computation.
+type labelCache struct {
+	mu    sync.Mutex
+	at    time.Time
+	stats *labelStats
+}
+
+func (c *labelCache) get(ctx context.Context, src HealthSource, now time.Time) *labelStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stats != nil && now.Sub(c.at) < labelStatsTTL {
+		return c.stats
+	}
+	// A request that gives up must not abandon the computation for the
+	// requests waiting on the lock.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), labelStatsTimeout)
+	defer cancel()
+	g, p, ng, np, err := src.LabelMatchRate(cctx, now.Add(-labelStatsWindow))
+	if err != nil {
+		log.Printf("health: label match rate: %v", err)
+		return c.stats // stale or nil; retried on the next refresh
+	}
+	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np}
+	c.at = now
+	return c.stats
+}
+
+type liveHealth struct {
+	Checkpoint   *int64     `json:"checkpoint"`
+	LastSuccess  *time.Time `json:"last_success"`
+	LastKillTime *time.Time `json:"last_kill_time"`
+	LagSeconds   *int64     `json:"lag_seconds"`
+	Error        string     `json:"error"`
+	Banned       bool       `json:"banned"`
+	BanReason    string     `json:"ban_reason"`
+}
+
+type backfillHealth struct {
+	Done        int `json:"done"`
+	Total       int `json:"total"`
+	Partial     int `json:"partial"`
+	Unavailable int `json:"unavailable"`
+	Failed      int `json:"failed"`
+}
+
+type gapJSON struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+type healthJSON struct {
+	Live       liveHealth     `json:"live"`
+	Backfill   backfillHealth `json:"backfill"`
+	Gaps       []gapJSON      `json:"gaps"`
+	Labels     *labelStats    `json:"labels"`
+	Enrichment struct {
+		Queued int `json:"queued"`
+	} `json:"enrichment"`
+}
+
+// handleAdminHealth reports ingest and data health for the admin page.
+func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	src := s.deps.Health
+	now := s.deps.Now()
+	fail := func(what string, err error) {
+		log.Printf("health: %s: %v", what, err)
+		writeError(w, http.StatusInternalServerError, "failed to load data health")
+	}
+
+	var out healthJSON
+	st, err := src.IngestStatus(ctx)
+	if err != nil {
+		fail("ingest status", err)
+		return
+	}
+	if st.HasCheckpoint {
+		seq := st.Seq
+		out.Live.Checkpoint = &seq
+	}
+	out.Live.LastSuccess = st.LastSuccess
+	out.Live.Error = st.LastError
+	out.Live.Banned, out.Live.BanReason = st.Banned, st.BanReason
+	if !isNil(s.deps.ZKill) {
+		if banned, reason := s.deps.ZKill.Banned(); banned {
+			out.Live.Banned = true
+			if reason != "" {
+				out.Live.BanReason = reason
+			}
+		}
+	}
+	if newest, ok, err := src.NewestKillTime(ctx); err != nil {
+		fail("newest kill", err)
+		return
+	} else if ok {
+		lag := int64(now.Sub(newest) / time.Second)
+		out.Live.LastKillTime, out.Live.LagSeconds = &newest, &lag
+	}
+
+	if out.Backfill.Done, out.Backfill.Total, err = src.BackfillProgress(ctx); err != nil {
+		fail("backfill progress", err)
+		return
+	}
+	counts, err := src.BackfillStatusCounts(ctx)
+	if err != nil {
+		fail("backfill counts", err)
+		return
+	}
+	out.Backfill.Partial, out.Backfill.Unavailable, out.Backfill.Failed = counts["partial"], counts["unavailable"], counts["failed"]
+
+	gaps, err := src.OpenGaps(ctx)
+	if err != nil {
+		fail("open gaps", err)
+		return
+	}
+	out.Gaps = make([]gapJSON, 0, len(gaps))
+	for _, g := range gaps {
+		out.Gaps = append(out.Gaps, gapJSON{From: g.Start, To: g.End})
+	}
+
+	out.Labels = s.labels.get(ctx, src, now)
+	if !isNil(s.deps.Enricher) {
+		out.Enrichment.Queued = s.deps.Enricher.QueueLen()
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}

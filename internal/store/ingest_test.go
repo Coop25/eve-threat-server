@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"testing"
 	"time"
 )
@@ -163,5 +164,33 @@ func TestCoverageHolesReportsDaysWithoutRows(t *testing.T) {
 	// The public form uses the current time.
 	if h, err := s.CoverageHoles(ctx, time.Now().AddDate(0, 0, -3)); err != nil || len(h) != 3 {
 		t.Fatalf("CoverageHoles %v %v", h, err)
+	}
+}
+
+func TestNewestKillTimeAndBackfillStatusCounts(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	if _, ok, err := s.NewestKillTime(ctx); err != nil || ok {
+		t.Fatalf("empty NewestKillTime ok=%v err=%v", ok, err)
+	}
+	t0 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(1, t0, killmail.SourceLive, nil), testKM(2, t0.Add(time.Hour), killmail.SourceLive, nil),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.NewestKillTime(ctx)
+	if err != nil || !ok || !got.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("NewestKillTime = %v %v %v", got, ok, err)
+	}
+	if err := s.QueueBackfillDays(ctx, []time.Time{t0, t0.Add(-24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkBackfillDay(ctx, t0, "done", 5, 0); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := s.BackfillStatusCounts(ctx)
+	if err != nil || counts["done"] != 1 || counts["pending"] != 1 {
+		t.Fatalf("counts = %v %v", counts, err)
 	}
 }

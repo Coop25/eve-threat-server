@@ -129,6 +129,12 @@ func (s *Server) handleEndChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only the channel's owner or a user admin can end it")
 		return
 	}
+	s.endChannel(w, r, id)
+}
+
+// endChannel ends the channel and tells everyone in it (the owner included).
+// Callers authorize first.
+func (s *Server) endChannel(w http.ResponseWriter, r *http.Request, id string) {
 	users, err := s.deps.Sessions.EndChannel(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "channel not found or already ended")
