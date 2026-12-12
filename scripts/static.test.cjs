@@ -16,3 +16,17 @@ for (const f of jsFiles) {
     assert.ok(src.startsWith("// @ts-check"), `${f} must start with // @ts-check`);
   });
 }
+
+// Ad blockers (EasyList, used by uBlock Origin) hide elements whose class or
+// id looks like an ad: `.ad-main`, `.ad-head` and friends made the whole admin
+// user-management area disappear. Never use the "ad-" or "ads-" prefix.
+test("no class or id in static/ starts with ad- or ads-", () => {
+  const files = fs.readdirSync(staticDir).filter((f) => /\.(html|js|css)$/.test(f));
+  const found = [];
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+    const re = f.endsWith(".css") ? /[.#](ads?-[\w-]*)/g : /(?:class|id)=\?["'][^"']*?\b(ads?-[\w-]*)/g;
+    for (const m of src.matchAll(re)) found.push(f + ": " + m[1]);
+  }
+  assert.deepStrictEqual(found, []);
+});

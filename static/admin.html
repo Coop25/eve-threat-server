@@ -26,34 +26,34 @@
   </header>
 
   <main class="page ad">
-    <section class="ad-health" aria-labelledby="health-h">
-      <div class="ad-sec-h"><h1 id="health-h">Data health</h1><small>Refreshes every 30s</small></div>
-      <div id="health" class="ad-health-body"><p class="ad-loading">Loading…</p></div>
+    <section class="adm-health" aria-labelledby="health-h">
+      <div class="adm-sec-h"><h1 id="health-h">Data health</h1><small>Refreshes every 30s</small></div>
+      <div id="health" class="adm-health-body"><p class="adm-loading">Loading…</p></div>
     </section>
 
-    <div class="ad-main">
-      <section class="block ad-users" aria-labelledby="users-h">
+    <div class="adm-main">
+      <section class="block adm-users" aria-labelledby="users-h">
         <div class="block-h"><h2 id="users-h">Users</h2><span id="user-meta"></span></div>
-        <div class="ad-tbl-wrap">
-          <table class="ad-table">
+        <div class="adm-tbl-wrap">
+          <table class="adm-table">
             <thead><tr><th>User</th><th class="c">Look up</th><th class="c">Manage users</th><th>Last active</th><th>Tokens</th><th><span class="sr">Actions</span></th></tr></thead>
             <tbody id="user-rows"></tbody>
           </table>
         </div>
-        <div class="ad-tbl-foot"><span>Super-admins are set in the server configuration and cannot be changed here.</span><span>You cannot remove yourself.</span></div>
+        <div class="adm-tbl-foot"><span>Super-admins are set in the server configuration and cannot be changed here.</span><span>You cannot remove yourself.</span></div>
       </section>
 
-      <div class="ad-side">
-        <form class="block ad-add" id="add-user" aria-labelledby="add-h" novalidate autocomplete="off">
+      <div class="adm-side">
+        <form class="block adm-add" id="add-user" aria-labelledby="add-h" novalidate autocomplete="off">
           <div class="block-h"><h2 id="add-h">Add a user</h2><span>by Discord ID</span></div>
           <div class="block-b">
             <div class="field">
               <label for="add-id">Discord user ID</label>
               <input id="add-id" type="text" inputmode="numeric" maxlength="20" placeholder="17 to 20 digits" aria-describedby="add-help add-error">
-              <span class="ad-help" id="add-help">Discord: Settings → Advanced → Developer Mode, then right-click the user → Copy User ID.</span>
-              <span class="ad-err" id="add-error" role="alert"></span>
+              <span class="adm-help" id="add-help">Discord: Settings → Advanced → Developer Mode, then right-click the user → Copy User ID.</span>
+              <span class="adm-err" id="add-error" role="alert"></span>
             </div>
-            <div class="ad-perm-row">
+            <div class="adm-perm-row">
               <label class="switch"><input id="add-lookup" type="checkbox" checked><span class="tr" aria-hidden="true"></span><span>Can look up<small>Scan local and join channels</small></span></label>
               <label class="switch"><input id="add-manage" type="checkbox"><span class="tr" aria-hidden="true"></span><span>Can manage users<small>Open this Admin page</small></span></label>
             </div>
@@ -64,7 +64,7 @@
         <section class="block" aria-labelledby="ch-h">
           <div class="block-h"><h2 id="ch-h">Open channels</h2><span id="ch-count"></span></div>
           <div id="channel-rows"></div>
-          <p class="ad-empty" id="channel-empty" hidden>No open channels.</p>
+          <p class="adm-empty" id="channel-empty" hidden>No open channels.</p>
         </section>
       </div>
     </div>
