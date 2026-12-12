@@ -37,4 +37,4 @@ tasks:
       ETS_IMAGE: eve-threat-server:dev
     cmds:
       - docker build -t eve-threat-server:dev --build-arg APP_VERSION=dev .
-      - docker compose up -d --pull never
+      - docker compose -f docker-compose.yml -f docker-compose.ports.yml up -d --pull never

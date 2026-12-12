@@ -34,9 +34,9 @@ services:
     environment:
       ETS_ADDR: ${ETS_ADDR:-:8080}
       # Optional second listener for direct LAN access that bypasses
-      # Cloudflare Tunnel. Leave blank to disable; set it to :8081 (the
-      # container port published below) to enable. Never expose it to the
-      # internet.
+      # Cloudflare Tunnel. Leave blank to disable; set it to :8081 and publish
+      # that port (see docker-compose.ports.yml) to enable. Never expose it to
+      # the internet.
       ETS_LOCAL_ADDR: ${ETS_LOCAL_ADDR:-}
       ETS_PUBLIC_BASE_URL: ${ETS_PUBLIC_BASE_URL:-}
       ETS_DATABASE_URL: postgres://${POSTGRES_USER:-ets}:${POSTGRES_PASSWORD:-ets}@postgres:5432/${POSTGRES_DB:-ets}?sslmode=disable
@@ -60,11 +60,10 @@ services:
       ETS_ENRICHMENT: ${ETS_ENRICHMENT:-true}
       ETS_STATIC_DATA_URL: ${ETS_STATIC_DATA_URL:-https://data.everef.net/reference-data/reference-data-latest.tar.xz}
     networks: [ets]
-    ports:
-      - "${ETS_HOST_PORT:-8080}:8080"
-      # Always published, but inert unless ETS_LOCAL_ADDR is also set to a
-      # matching port - nothing listens behind it otherwise.
-      - "${ETS_LOCAL_HOST_PORT:-8081}:8081"
+    # No host ports: cloudflared reaches the app inside the stack at
+    # http://app:8080, so nothing here binds a port on the host or clashes
+    # with other stacks. For direct access without the tunnel, add
+    # docker-compose.ports.yml (see the README).
     healthcheck:
       # Follows ETS_ADDR so a non-default port does not leave the app
       # "unhealthy" forever (and cloudflared, which waits on it, never starting).
