@@ -15,7 +15,14 @@ func coverageNote(holes []store.Hole, now time.Time) string {
 	if len(holes) == 0 {
 		return ""
 	}
-	sorted := slices.Clone(holes)
+	// Holes never run past now (today's day hole would end at midnight).
+	sorted := make([]store.Hole, len(holes))
+	for i, h := range holes {
+		if h.End.After(now) {
+			h.End = now
+		}
+		sorted[i] = h
+	}
 	slices.SortStableFunc(sorted, func(a, b store.Hole) int { return b.End.Compare(a.End) })
 	h := sorted[0]
 	start, end, now := h.Start.UTC(), h.End.UTC(), now.UTC()
@@ -39,3 +46,39 @@ func coverageNote(holes []store.Hole, now time.Time) string {
 
 // clock is "15:04 UTC".
 func clock(t time.Time) string { return t.UTC().Format("15:04") + " UTC" }
+
+// cautionShare is how much of the window may be missing before a room that
+// would read quiet is shown as caution instead.
+const cautionShare = 0.25
+
+// coverageCaution is the caution headline the holes call for, or "" when
+// they are small enough to only carry the warning: the live feed being behind
+// (kills happening now may be unseen) or holes covering more than a quarter
+// of the window since..now.
+func coverageCaution(holes []store.Hole, since, now time.Time) string {
+	var missing time.Duration
+	live := false
+	for _, h := range holes {
+		if h.Kind == "live" {
+			live = true
+		}
+		start, end := h.Start, h.End
+		if start.Before(since) {
+			start = since
+		}
+		if end.After(now) {
+			end = now
+		}
+		if end.After(start) {
+			missing += end.Sub(start)
+		}
+	}
+	// Most of the window missing says more than the live feed being behind.
+	if window := now.Sub(since); window > 0 && float64(missing) > cautionShare*float64(window) {
+		return "Caution: kill history incomplete"
+	}
+	if live {
+		return "Caution: live kill feed is behind"
+	}
+	return ""
+}

@@ -294,14 +294,21 @@ func TestAllUnresolvedIsUnknown(t *testing.T) {
 }
 
 func TestCoverageHolesBlockQuiet(t *testing.T) {
+	// A small hole only adds the warning: the room still reads quiet.
 	ctx := ctxIn(Nullsec)
 	ctx.CoverageHoles = true
 	r := Evaluate([]PilotInput{pilot(1, "Clean")}, ctx, DefaultSettings())
-	if r.Verdict.Level != VerdictCaution {
-		t.Fatalf("verdict = %s, want caution", r.Verdict.Level)
+	if r.Verdict.Level != VerdictQuiet || r.Verdict.Headline != "Looks quiet" {
+		t.Fatalf("small hole: %s %q, want quiet", r.Verdict.Level, r.Verdict.Headline)
 	}
 	if r.Verdict.CoverageWarning != "History incomplete for this window. Kills may be missing" {
 		t.Fatalf("warning = %q", r.Verdict.CoverageWarning)
+	}
+	// A serious hole (live feed behind, or much of the window missing) is caution.
+	ctx.CoverageCaution = "Caution: live kill feed is behind"
+	r = Evaluate([]PilotInput{pilot(1, "Clean")}, ctx, DefaultSettings())
+	if r.Verdict.Level != VerdictCaution || r.Verdict.Headline != "Caution: live kill feed is behind" {
+		t.Fatalf("serious hole: %s %q, want caution", r.Verdict.Level, r.Verdict.Headline)
 	}
 	r = Evaluate([]PilotInput{pilot(1, "Clean")}, ctxIn(Nullsec), DefaultSettings())
 	if r.Verdict.Level != VerdictQuiet || r.Verdict.Headline != "Looks quiet" || r.Verdict.CoverageWarning != "" {

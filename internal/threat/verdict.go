@@ -109,9 +109,10 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 		v.Headline = fmt.Sprintf("Caution: %d %s not resolved", unresolved, plural(unresolved, "capsuleer", "capsuleers"))
 		v.Reasons = []string{unresolvedReason(unresolved)}
 		return v
-	case ctx.CoverageHoles:
-		// Never call a system quiet when kills may be missing.
-		v.Level, v.Headline = VerdictCaution, "Caution: kill history incomplete"
+	case ctx.CoverageCaution != "":
+		// Never call a system quiet when recent or much of the kill history
+		// may be missing; smaller holes only carry the warning.
+		v.Level, v.Headline = VerdictCaution, ctx.CoverageCaution
 		return v
 	default:
 		v.Level, v.Headline = VerdictQuiet, "Looks quiet"

@@ -87,6 +87,11 @@ type Context struct {
 	// CoverageNote says which stretch is missing; the generic CoverageWarning
 	// is used when it is empty.
 	CoverageNote string
+	// CoverageCaution, when set, is the headline of a caution verdict for a
+	// room that would otherwise be quiet: the holes are serious enough (the
+	// live feed is behind, or much of the window is missing) that "quiet"
+	// cannot be trusted. Smaller holes only add the warning.
+	CoverageCaution string
 	// EntityRecent is recent activity keyed by corporation or alliance ID.
 	EntityRecent map[int64]EntityActivity
 }
