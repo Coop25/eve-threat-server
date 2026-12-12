@@ -124,13 +124,18 @@ function levelCounts(rows) {
  * The thin high/caution/unknown/low proportion bar.
  * @param {Record<string, number>} counts
  * @param {string} cls
+ * @param {string} [tag] element name, default div (span inside a button)
  */
-function mixBar(counts, cls) {
-  return '<div class="' + cls + '" aria-hidden="true">' +
-    MIX_ORDER.map((k) => (counts[k] ? '<i class="m-' + k + '" style="flex:' + counts[k] + '"></i>' : "")).join("") + "</div>";
+function mixBar(counts, cls, tag) {
+  const el = tag || "div";
+  return "<" + el + ' class="' + cls + '" aria-hidden="true">' +
+    MIX_ORDER.map((k) => (counts[k] ? '<i class="m-' + k + '" style="flex:' + counts[k] + '"></i>' : "")).join("") + "</" + el + ">";
 }
 
-/** @param {string} iso */
+/**
+ * @param {string} iso
+ * @param {number} [now]
+ */
 function ageTime(iso, now) {
   return '<time class="age" data-age="' + escapeHtml(iso) + '" datetime="' + escapeHtml(iso) + '">' + escapeHtml(formatAge(iso, now)) + "</time>";
 }
@@ -162,13 +167,13 @@ function renderTile(card, opts) {
   const created = card.scan && card.scan.created_at;
   const who = [by ? "by <b>" + escapeHtml(by) + "</b>" : "", created ? ageTime(created, opts.now) : ""].filter(Boolean).join(" · ");
   return '<li><button type="button" class="tile v-' + level + '" data-system="' + escapeHtml(card.system_id) + '" aria-current="' + (opts.selected ? "true" : "false") + '">' +
-    '<div class="t-top"><span class="t-sys">' + escapeHtml(systemName(card)) + "</span>" +
+    '<span class="t-top"><span class="t-sys">' + escapeHtml(systemName(card)) + "</span>" +
     (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + '</span><span class="t-space">' + escapeHtml(card.space) + "</span>" : "") +
-    '<span class="badge">' + VERDICT_LABEL[level] + "</span></div>" +
-    '<div class="t-head">' + escapeHtml(v.headline) + "</div>" +
-    '<div class="t-drv">' + drv + "</div>" +
-    mixBar(counts, "mix") +
-    '<div class="t-meta"><span>' + who + "</span><span>" + plural(rows.length, "capsuleer") + "</span></div>" +
+    '<span class="badge">' + VERDICT_LABEL[level] + "</span></span>" +
+    '<span class="t-head">' + escapeHtml(v.headline) + "</span>" +
+    '<span class="t-drv">' + drv + "</span>" +
+    mixBar(counts, "mix", "span") +
+    '<span class="t-meta"><span>' + who + "</span><span>" + plural(rows.length, "capsuleer") + "</span></span>" +
     "</button></li>";
 }
 
@@ -206,17 +211,20 @@ function levelTip(row) {
  */
 function tagTip(kind, row, settings) {
   const s = settings || {};
-  const win = escapeHtml(s.window || "");
   const name = "<b>" + escapeHtml(row.name) + "</b>";
+  /** " in your 90d window (you flag at 3)", or nothing while the settings are not loaded. @param {any} limit */
+  const clause = (limit) => (s.window && limit != null
+    ? " in your " + escapeHtml(s.window) + " window (you flag at <b>" + escapeHtml(limit) + "</b>)"
+    : "");
   if (kind === "hunter") {
     const n = Number(row.hunting_kills) || 0;
     return '<div class="ft-h"><span class="tag tag-hunter">hunter</span></div>' +
-      "<p>" + name + " has " + plural(n, "hunting kill") + " in your " + win + " window (you flag at <b>" + escapeHtml(s.high_threat_kills) + "</b>).</p>" +
+      "<p>" + name + " has " + plural(n, "hunting kill") + clause(s.high_threat_kills) + ".</p>" +
       '<p class="ft-dim">Hunting kill: a PvE ship killed by a solo or small gang, or a non-fleet kill in a covert ops, bomber, recon, T3 cruiser or dictor. Hunters show HIGH in lowsec, nullsec and wormholes.</p>';
   }
   const g = Number(row.ganks) || 0;
   return '<div class="ft-h"><span class="tag tag-ganker">ganker</span></div>' +
-    "<p>" + name + " has " + plural(g, "highsec gank") + " in your " + win + " window (you flag at <b>" + escapeHtml(s.high_threat_ganks) + "</b>).</p>" +
+    "<p>" + name + " has " + plural(g, "highsec gank") + clause(s.high_threat_ganks) + ".</p>" +
     '<p class="ft-dim">Gank: a kill zKillboard tags as ganked, or kills in a Catalyst, Talos, Tornado or other attack battlecruiser. Gankers show HIGH in highsec.</p>';
 }
 
@@ -341,7 +349,9 @@ function renderDetail(card, opts) {
   }
   meta.push("<span><b>" + total + "</b> " + (total === 1 ? "capsuleer" : "capsuleers") + "</span>");
   if (settings.window) meta.push("<span>window " + escapeHtml(settings.window) + "</span>");
-  if (scan.expires_at) meta.push("<span>expires in " + escapeHtml(expiresIn(scan.expires_at, now)) + "</span>");
+  if (scan.expires_at) {
+    meta.push('<span>expires in <time class="exp" data-expires="' + escapeHtml(scan.expires_at) + '">' + escapeHtml(expiresIn(scan.expires_at, now)) + "</time></span>");
+  }
   let h = '<header class="d-head"><h1>' + title + "</h1>" +
     (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") +
     '<div class="d-meta">' + meta.join('<span class="sep">|</span>') + "</div></header>";

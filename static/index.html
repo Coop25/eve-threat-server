@@ -97,14 +97,23 @@
       </div>
     </aside>
 
-    <!-- ================= LIVE SYSTEMS (Task 7) ================= -->
-    <section class="col tiles-col" aria-label="Live systems">
+    <!-- ================= LIVE SYSTEMS: tiles rendered by renderTile (scan-render.js) ================= -->
+    <section class="col tiles-col" aria-labelledby="tiles-h">
+      <div class="col-h"><h2 id="tiles-h">Live systems<b id="tiles-n">0</b></h2><small>worst first</small>
+        <button type="button" class="col-toggle" id="tiles-toggle" aria-expanded="true" aria-controls="tiles" aria-label="Collapse live systems" title="Collapse / expand">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3 5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        </button>
+      </div>
       <ul class="tiles" id="tiles"></ul>
+      <p class="tiles-foot">Latest scan per system wins. A system drops off when its scan expires.</p>
     </section>
 
-    <!-- ================= DETAIL (Task 7) ================= -->
+    <!-- ================= DETAIL: rendered by renderDetail (scan-render.js) ================= -->
     <main class="col detail" id="detail" aria-live="polite"></main>
   </div>
+
+  <!-- shared rich tooltip for [data-tip] elements (app.js) -->
+  <div id="ftip" role="tooltip"></div>
 
   <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
 

@@ -6,7 +6,9 @@
 //
 // Query switches: ?members=14 (a 14-member channel), ?personal=1 (personal
 // session, no channel), ?member=1 (in Halvard's channel, not the owner: no
-// member names), ?empty=1 (no cards, tokens, channels or gaps).
+// member names), ?empty=1 (no cards, tokens, channels or gaps),
+// ?collapsed=1 / ?collapsed=0 (start with the live-systems column collapsed or
+// expanded; stored in localStorage like the page's own toggle).
 // Never served by the Go binary.
 (function () {
   "use strict";
@@ -14,6 +16,13 @@
   const params = new URLSearchParams(location.search);
   const EMPTY = params.get("empty") === "1";
   const MEMBERS = params.get("members") === "14" ? 14 : 4;
+  if (params.has("collapsed")) {
+    try {
+      localStorage.setItem("tilesCollapsed", params.get("collapsed") === "1" ? "1" : "");
+    } catch {
+      // Storage blocked: the page starts expanded.
+    }
+  }
   const NOW = Date.now();
   const CARD_TTL_MS = 15 * 60 * 1000; // the server's default CardTTL
   const LATENCY_MS = 40;

@@ -1,134 +1,19 @@
 // @ts-check
-// Main scan screen: live threat cards for the caller's current session.
+// Main scan screen: the sidebar, the live systems and the selected system's
+// detail for the caller's current session.
 //
-// The pure functions at the top (renderCard, tabTitle,
-// sortCards, shouldAlert, sessionLabel) touch no DOM and are tested by
-// scripts/app.test.cjs. Shared helpers (escapeHtml, api, notify, ...) live in
-// common.js. The page wiring below them only runs on the main page.
+// The pure functions at the top (tabTitle, shouldAlert, desktopState,
+// renderSessionBlock) touch no DOM and are tested by scripts/app.test.cjs.
+// The HTML builders for tiles and the detail live in scan-render.js, the
+// order/selection/raised helpers in scan-state.js, and shared helpers
+// (escapeHtml, api, notify, ...) in common.js. The page wiring below only
+// runs on the main page; the stream handlers (onCardEvent, onExpiredEvent,
+// onStreamOpen) only touch `state` and call renderAll, so tests drive them.
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
-
-/**
- * Anchor to zKillboard when the server gave a zKill URL, else plain text.
- * @param {string} text
- * @param {string | undefined} url
- * @returns {string}
- */
-function zkillLink(text, url) {
-  if (!text) return "";
-  if (typeof url === "string" && url.startsWith(ZKILL_PREFIX)) {
-    return '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(text) + "</a>";
-  }
-  return escapeHtml(text);
-}
-
-/** @param {any} card */
-function securityText(card) {
-  if (!card || card.space === "unknown" || !card.space) return "";
-  if (card.space === "wormhole") return "wormhole";
-  return Number(card.security).toFixed(1) + " " + card.space;
-}
-
-/**
- * HTML for one system card. `card` is the server's card plus an optional
- * client-side `scan` (who/when) and `flash` (rows changed for the worse).
- * @param {any} card
- * @param {{ now?: number, meId?: string }} [opts]
- * @returns {string}
- */
-function renderCard(card, opts) {
-  const now = opts && opts.now;
-  const verdict = verdictOf(card);
-  const level = Object.prototype.hasOwnProperty.call(VERDICT_RANK, verdict.level) ? verdict.level : "unknown";
-  const driving = new Set(verdict.driving || []);
-  const rows = (card.rows || []).slice().sort(compareRows);
-
-  const sysName = card.system_name || (card.system_id ? "System " + card.system_id : "Unknown system");
-  const sec = securityText(card);
-  const by = scannedBy(card.scan, opts && opts.meId);
-  const created = card.scan && card.scan.created_at;
-  let head = '<h2 class="sys">' + escapeHtml(sysName) + (sec ? ' <span class="sec">(' + escapeHtml(sec) + ")</span>" : "") + "</h2>";
-  if (by) head += '<span class="by"> · scanned by ' + escapeHtml(by) + "</span>";
-  if (created) {
-    head += ' · <time class="age" data-age="' + escapeHtml(created) + '" datetime="' + escapeHtml(created) + '">' +
-      escapeHtml(formatAge(created, now)) + "</time>";
-  }
-
-  let html = '<article class="card level-' + level + '" data-system="' + escapeHtml(card.system_id) + '">';
-  html += '<header class="card-head">' + head + "</header>";
-  html += '<div class="verdict verdict-' + level + '" role="status"><span class="badge">' + VERDICT_LABEL[level] + "</span>" +
-    '<span class="headline">' + escapeHtml(verdict.headline) + "</span></div>";
-
-  const drivers = (card.rows || []).filter((r) => driving.has(r.character_id)).map((r) => r.name);
-  if (drivers.length || (verdict.reasons || []).length) {
-    html += '<div class="why">';
-    if (drivers.length) html += '<p class="drivers">Driving: ' + drivers.map(escapeHtml).join(", ") + "</p>";
-    if ((verdict.reasons || []).length) {
-      html += '<ul class="reasons">' + verdict.reasons.map((r) => "<li>" + escapeHtml(r) + "</li>").join("") + "</ul>";
-    }
-    html += "</div>";
-  }
-  if (verdict.coverage_warning) {
-    html += '<p class="coverage" role="alert"><span class="warn" aria-hidden="true">⚠</span> ' + escapeHtml(verdict.coverage_warning) + "</p>";
-  }
-
-  if (rows.length) {
-    html += '<div class="table-wrap"><table class="pilots"><thead><tr><th>Pilot</th><th>Corp / Alliance</th>' +
-      '<th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-    for (const r of rows) html += renderCardRow(r, card.flash && driving.has(r.character_id), now);
-    html += "</tbody></table></div>";
-  }
-  if ((card.unresolved || []).length) {
-    html += '<p class="unresolved"><strong>Unresolved (not found, not safe):</strong> ' +
-      card.unresolved.map(escapeHtml).join(", ") + "</p>";
-  }
-  return html + "</article>";
-}
-
-/**
- * @param {any} r
- * @param {boolean} flash
- * @param {number | undefined} now
- */
-function renderCardRow(r, flash, now) {
-  const level = Object.prototype.hasOwnProperty.call(LEVEL_RANK, r.level) ? r.level : "unknown";
-  const orgs = [];
-  if (r.corp_name) orgs.push(zkillLink(r.corp_name, r.corp_zkill_url));
-  if (r.alliance_name) orgs.push(zkillLink(r.alliance_name, r.alliance_zkill_url));
-  const tags = [];
-  if (r.hunter) tags.push("hunter");
-  if (r.ganker) tags.push("ganker");
-  const name = r.resolved === false ? escapeHtml(r.name) + ' <span class="tag">unresolved</span>' : zkillLink(r.name, r.zkill_url);
-  return '<tr class="row-' + level + (flash ? " flash" : "") + '">' +
-    '<td class="pilot">' + name + "</td>" +
-    '<td class="orgs">' + (orgs.join(" / ") || "—") + "</td>" +
-    '<td class="num">' + escapeHtml(r.kills ?? 0) + "</td>" +
-    '<td class="num">' + escapeHtml(r.ganks ?? 0) + "</td>" +
-    "<td>" + (r.last_kill ? '<time class="age" data-age="' + escapeHtml(r.last_kill) + '">' + escapeHtml(formatAge(r.last_kill, now)) + "</time>" : "none in window") + "</td>" +
-    '<td><span class="level level-' + level + '">' + LEVEL_LABEL[level] + "</span>" +
-    (tags.length ? ' <span class="tag">' + escapeHtml(tags.join(", ")) + "</span>" : "") + "</td></tr>";
-}
-
-/**
- * Newest scan first; cards without a scan time sort last. Does not mutate.
- * @param {any[]} cards
- * @returns {any[]}
- */
-function sortCards(cards) {
-  /** @param {any} c */
-  const at = (c) => {
-    const t = c && c.scan && c.scan.created_at ? new Date(c.scan.created_at).getTime() : NaN;
-    return Number.isNaN(t) ? -Infinity : t;
-  };
-  return cards.slice().sort((a, b) => {
-    const d = at(b) - at(a);
-    if (d !== 0 && !Number.isNaN(d)) return d;
-    return (a.system_id || 0) - (b.system_id || 0);
-  });
-}
 
 /**
  * Tab title from the worst verdict across the cards, e.g. "⚠ 2 HIGH · Tama".
@@ -174,19 +59,6 @@ function shouldAlert(event, settings) {
   if (!settings || !settings.alert_sound || !event || !event.card) return false;
   if (verdictOf(event.card).level !== "danger") return false;
   return Boolean(event.isNew || event.raised);
-}
-
-/**
- * The session bar's label: always says which session you are in.
- * @param {{ shared?: boolean, is_owner?: boolean, owner_name?: string, member_count?: number } | null} cur
- * @returns {string}
- */
-function sessionLabel(cur) {
-  if (!cur) return "Loading session…";
-  if (!cur.shared) return "Personal session";
-  const owner = (cur.owner_name || "unknown") + (cur.is_owner ? " (you)" : "");
-  const n = cur.member_count || 0;
-  return "Channel (owner: " + owner + ") · " + n + " member" + (n === 1 ? "" : "s");
 }
 
 // ---------------------------------------------------------------------------
@@ -286,9 +158,34 @@ function renderSessionBlock(cur, meId) {
 // ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
+/** localStorage key for the collapsed live-systems column. */
+const COLLAPSED_KEY = "tilesCollapsed";
+/** Width of the tile row's edge fade; a revealed tile clears it. */
+const EDGE_FADE_PX = 32;
+const CHEVRON_DOWN = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+/** Whether the live-systems column was left collapsed; false when storage is unavailable. */
+function readCollapsed() {
+  try {
+    return typeof localStorage !== "undefined" && Boolean(localStorage.getItem(COLLAPSED_KEY));
+  } catch {
+    return false;
+  }
+}
+
 const state = {
-  /** @type {Map<number, any>} */
+  /** Live cards by system_id; each carries the event's `scan` and `raisedFrom` (trackRaised). @type {Map<number, any>} */
   cards: new Map(),
+  /** The system shown in the detail. @type {number | null} */
+  selected: null,
+  /** The system the user clicked; wins back the selection when its card returns after a reopen. @type {number | null} */
+  wanted: null,
+  showLow: true,
+  /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
+  raisedMemory: new Map(),
+  collapsed: readCollapsed(),
+  /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any} | null} */
+  detailFor: null,
   /** @type {any} */
   me: null,
   /** @type {any} */
@@ -304,25 +201,283 @@ const state = {
   audio: null,
   /** @type {any} */
   retryTimer: null,
+  /** Renders the empty state if a reopened stream sends no cards. @type {any} */
+  emptyTimer: null,
   conn: { text: "Connecting…", ok: false },
   inviteOpen: false,
   membersOpen: false,
 };
 
-// The old card list is gone from the page until Task 7 renders the systems
-// column and the detail; keep the cards and the tab title, render nothing.
-function renderCards() {
-  const list = sortCards([...state.cards.values()]);
-  const box = byId("cards");
-  if (box) box.innerHTML = list.map((c) => renderCard(c, { meId: state.me && state.me.user.id })).join("");
+/**
+ * Picks the selected system after the cards changed: the system the user
+ * clicked when it is live, else the current one while it exists, else the
+ * worst. While a stream's first burst settles and the user picked nothing,
+ * it is always the worst so far (the burst arrives oldest first).
+ */
+function reselect() {
+  const cards = [...state.cards.values()];
+  let keep = state.selected;
+  if (state.wanted != null && state.cards.has(state.wanted)) keep = state.wanted;
+  else if (state.wanted == null && Date.now() < state.settleUntil) keep = null;
+  state.selected = pickSelected(cards, keep);
+}
+
+/**
+ * The user picked a system: show it, and keep it picked across reopens.
+ * @param {number} id
+ * @returns {boolean} false when that system is not live
+ */
+function selectSystem(id) {
+  if (!state.cards.has(id)) return false;
+  state.wanted = id;
+  state.selected = id;
+  renderAll();
+  return true;
+}
+
+// ---------- live systems column ----------
+
+/** True when the tile list is one sideways row with more than fits. */
+function tilesScrollSideways() {
+  const ul = byId("tiles");
+  return Boolean(ul) && ul.scrollWidth > ul.clientWidth + 1 && getComputedStyle(ul).flexDirection === "row";
+}
+
+/** Edge fades only on the side that has more. */
+function updateEdges() {
+  const ul = byId("tiles");
+  if (!ul) return;
+  const row = tilesScrollSideways();
+  ul.classList.toggle("more-left", row && ul.scrollLeft > 2);
+  ul.classList.toggle("more-right", row && ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2);
+}
+
+/** Scrolls the tile row sideways so a partly hidden tile is fully in view. @param {HTMLElement} tile */
+function revealTile(tile) {
+  const ul = byId("tiles");
+  if (!ul || !tilesScrollSideways()) return;
+  const r = /** @type {HTMLElement} */ (tile.parentElement || tile).getBoundingClientRect();
+  const box = ul.getBoundingClientRect();
+  if (r.left < box.left + EDGE_FADE_PX) ul.scrollLeft -= box.left + EDGE_FADE_PX - r.left;
+  else if (r.right > box.right - EDGE_FADE_PX) ul.scrollLeft += r.right - (box.right - EDGE_FADE_PX);
+  updateEdges();
+}
+
+/** @param {any[]} list sorted cards */
+function renderTiles(list) {
+  const ul = byId("tiles");
+  if (!ul) return;
+  const meId = state.me ? state.me.user.id : "";
+  const now = Date.now();
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
+  const focused = active && ul.contains(active) ? active.dataset.system : undefined;
+  const left = ul.scrollLeft;
+  ul.innerHTML = list.length
+    ? list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now })).join("")
+    : renderSystemsEmpty();
+  ul.scrollLeft = left;
+  byId("tiles-n").textContent = String(list.length);
+  if (focused !== undefined) {
+    const again = /** @type {HTMLElement | null} */ (ul.querySelector('.tile[data-system="' + focused + '"]'));
+    if (again) again.focus({ preventScroll: true });
+  }
+  updateEdges();
+}
+
+/** The mouse wheel scrolls the tile row sideways while it can still move that way. @param {WheelEvent} e */
+function onTilesWheel(e) {
+  const ul = /** @type {HTMLElement} */ (e.currentTarget);
+  if (!tilesScrollSideways() || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const max = ul.scrollWidth - ul.clientWidth;
+  if ((e.deltaY < 0 && ul.scrollLeft <= 0) || (e.deltaY > 0 && ul.scrollLeft >= max)) return;
+  e.preventDefault();
+  ul.scrollLeft += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+}
+
+/** @param {MouseEvent} e */
+function onTileClick(e) {
+  const tile = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".tile"));
+  if (!tile) return;
+  const id = Number(tile.dataset.system);
+  if (!selectSystem(id)) return;
+  const again = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[data-system="' + id + '"]'));
+  if (again) {
+    again.focus({ preventScroll: true });
+    revealTile(again);
+  }
+  // Phones: the detail is below the row; take the reader there.
+  if (window.matchMedia("(max-width: 760px)").matches) byId("detail").scrollIntoView({ block: "start" });
+}
+
+function applyCollapsed() {
+  byId("app").classList.toggle("tiles-collapsed", state.collapsed);
+  const btn = byId("tiles-toggle");
+  btn.setAttribute("aria-expanded", String(!state.collapsed));
+  btn.setAttribute("aria-label", state.collapsed ? "Expand live systems" : "Collapse live systems");
+}
+
+function toggleCollapsed() {
+  state.collapsed = !state.collapsed;
+  try {
+    localStorage.setItem(COLLAPSED_KEY, state.collapsed ? "1" : "");
+  } catch {
+    // Not remembered; the toggle still works for this page.
+  }
+  applyCollapsed();
+  updateEdges();
+  updateBelow();
+  const sel = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[aria-current="true"]'));
+  if (sel) revealTile(sel);
+}
+
+// ---------- detail ----------
+
+/**
+ * Renders the selected system's detail when what it shows changed. The
+ * same system re-rendered keeps its table scroll.
+ * @param {boolean} [force]
+ */
+function renderDetailArea(force) {
+  const box = byId("detail");
+  if (!box) return;
+  const card = state.selected == null ? null : state.cards.get(state.selected) || null;
+  const prev = state.detailFor;
+  if (!card) {
+    if (prev || !box.firstChild || force) {
+      hideTip();
+      box.innerHTML = renderEmptyDetail();
+    }
+    state.detailFor = null;
+    return;
+  }
+  if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings) return;
+  const oldWrap = byId("tbl-wrap");
+  const keepScroll = prev && prev.card && prev.card.system_id === card.system_id && oldWrap ? oldWrap.scrollTop : 0;
+  hideTip();
+  box.innerHTML = renderDetail(card, {
+    meId: state.me ? state.me.user.id : "",
+    now: Date.now(),
+    showLow: state.showLow,
+    raised: card.raisedFrom,
+    settings: state.settings,
+  });
+  state.detailFor = { card, showLow: state.showLow, settings: state.settings };
+  const wrap = byId("tbl-wrap");
+  if (wrap) {
+    wrap.scrollTop = keepScroll;
+    wrap.addEventListener("scroll", scheduleBelow, { passive: true });
+  }
+  updateBelow();
+}
+
+/** "▾ N more below" when table rows sit under the visible edge. */
+function updateBelow() {
+  const wrap = byId("tbl-wrap");
+  const below = byId("below");
+  if (!wrap || !below) return;
+  const edge = wrap.getBoundingClientRect().bottom;
+  const mids = Array.from(wrap.querySelectorAll('tbody tr[class^="row-"]')).map((tr) => {
+    const r = tr.getBoundingClientRect();
+    return r.top + r.height / 2;
+  });
+  const n = moreBelowCount(mids, edge);
+  below.hidden = n === 0;
+  below.innerHTML = "<span>" + CHEVRON_DOWN + n + " more below</span>";
+}
+
+let belowFrame = 0;
+function scheduleBelow() {
+  if (belowFrame) return;
+  belowFrame = requestAnimationFrame(() => {
+    belowFrame = 0;
+    updateBelow();
+  });
+}
+
+/** Turns "Show low threat" on or off and keeps the switch focused. @param {boolean} on */
+function setShowLow(on) {
+  state.showLow = on;
+  renderDetailArea();
+  const sw = byId("low-tg");
+  if (sw) sw.focus();
+}
+
+/** @param {MouseEvent} e */
+function onDetailClick(e) {
+  const target = /** @type {HTMLElement} */ (e.target);
+  if (target.closest("#more-low")) setShowLow(true);
+  else if (target.closest("#below")) {
+    const wrap = byId("tbl-wrap");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (wrap) wrap.scrollBy({ top: wrap.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  }
+}
+
+// ---------- shared rich tooltip (#ftip) for [data-tip] ----------
+
+/**
+ * Shows the tooltip for an element. data-tip holds tooltip HTML whose
+ * server strings were escaped by the builders (scan-render.js); the
+ * attribute was escaped once more, which dataset undoes, so it goes to
+ * innerHTML unchanged.
+ * @param {HTMLElement} el
+ */
+function showTip(el) {
+  const tip = byId("ftip");
+  if (!tip) return;
+  tip.innerHTML = el.dataset.tip || "";
+  tip.classList.add("on");
+  el.setAttribute("aria-describedby", "ftip");
+  positionFloating(tip, el.getBoundingClientRect());
+}
+
+function hideTip() {
+  const tip = byId("ftip");
+  if (tip) tip.classList.remove("on");
+}
+
+/** @param {EventTarget | null} t */
+function tipTarget(t) {
+  return t instanceof Element ? /** @type {HTMLElement | null} */ (t.closest("[data-tip]")) : null;
+}
+
+function wireRichTips() {
+  document.addEventListener("mouseover", (e) => {
+    const el = tipTarget(e.target);
+    if (el) showTip(el);
+  });
+  document.addEventListener("mouseout", (e) => {
+    const el = tipTarget(e.target);
+    if (el && !el.contains(/** @type {Node | null} */ (e.relatedTarget))) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = tipTarget(e.target);
+    if (el) showTip(el);
+    else hideTip();
+  });
+  document.addEventListener("scroll", hideTip, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTip();
+  });
+}
+
+/** Re-renders the systems column and the detail from state, and the tab title. */
+function renderAll() {
+  const list = sortSystems([...state.cards.values()]);
+  renderTiles(list);
+  renderDetailArea();
   document.title = tabTitle(list);
-  for (const c of list) c.flash = false;
 }
 
 function tickAges() {
   const now = Date.now();
   for (const el of document.querySelectorAll("time.age[data-age]")) {
     el.textContent = formatAge(el.getAttribute("data-age"), now);
+  }
+  for (const el of document.querySelectorAll("time.exp[data-expires]")) {
+    const left = expiresIn(el.getAttribute("data-expires") || "", now);
+    // The card_expired event removes the system; until then say 0s, not "expired".
+    el.textContent = left === "expired" ? "0s" : left;
   }
 }
 
@@ -488,20 +643,44 @@ function onCardEvent(data) {
   }
   if (!ev || !ev.card) return;
   const isNew = !state.cards.has(ev.system_id) && Date.now() > state.settleUntil;
-  const card = Object.assign({}, ev.card, { scan: ev.scan || null, flash: Boolean(ev.raised) });
+  const card = Object.assign({}, ev.card, { system_id: ev.system_id, scan: ev.scan || null });
+  card.raisedFrom = trackRaised(state.raisedMemory, card);
   state.cards.set(ev.system_id, card);
-  renderCards();
+  reselect();
+  renderAll();
   if (shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings)) beep();
 }
 
 /** @param {string} data */
 function onExpiredEvent(data) {
+  let id;
   try {
-    state.cards.delete(JSON.parse(data).system_id);
+    id = JSON.parse(data).system_id;
   } catch {
     return;
   }
-  renderCards();
+  state.cards.delete(id);
+  if (state.wanted === id) state.wanted = null;
+  reselect();
+  renderAll();
+}
+
+/**
+ * A stream (re)opened: the server resends every live card, so start the
+ * cards from a clean slate (expired cards or the old session's do not
+ * linger). The raised memory and the user's pick are kept. The page keeps
+ * showing the old cards until the first new one arrives, so a reopen does
+ * not flash the empty state; if none arrives while the burst settles, it
+ * shows the empty state then.
+ */
+function onStreamOpen() {
+  state.cards.clear();
+  state.settleUntil = Date.now() + SETTLE_MS;
+  reselect();
+  clearTimeout(state.emptyTimer);
+  state.emptyTimer = setTimeout(() => {
+    if (state.cards.size === 0) renderAll();
+  }, SETTLE_MS);
 }
 
 /** @param {string} text @param {boolean} ok */
@@ -516,11 +695,7 @@ function connect() {
   const es = new EventSource("/api/stream");
   state.es = es;
   es.addEventListener("open", () => {
-    // The server resends every live card; start from a clean slate so cards
-    // that expired or belong to the old session do not linger.
-    state.cards.clear();
-    state.settleUntil = Date.now() + SETTLE_MS;
-    renderCards();
+    onStreamOpen();
     setConnection("Live", true);
     void loadSession();
   });
@@ -678,6 +853,24 @@ async function start() {
   });
   byId("system").addEventListener("input", suggestSystems);
   wireTips();
+  wireRichTips();
+  applyCollapsed();
+  renderAll();
+  const tiles = byId("tiles");
+  tiles.addEventListener("click", onTileClick);
+  tiles.addEventListener("wheel", onTilesWheel, { passive: false });
+  tiles.addEventListener("scroll", updateEdges, { passive: true });
+  byId("tiles-toggle").addEventListener("click", toggleCollapsed);
+  const detail = byId("detail");
+  detail.addEventListener("click", onDetailClick);
+  detail.addEventListener("change", (e) => {
+    const t = /** @type {HTMLInputElement} */ (e.target);
+    if (t.id === "low-tg") setShowLow(t.checked);
+  });
+  window.addEventListener("resize", () => {
+    updateEdges();
+    updateBelow();
+  });
   window.addEventListener("resize", relayoutMembers);
   if (document.fonts) void document.fonts.ready.then(relayoutMembers);
   setInterval(tickAges, AGE_TICK_MS);

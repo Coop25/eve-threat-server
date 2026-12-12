@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { loadApp } = require("./app-source.cjs");
 
 const app = loadApp();
@@ -39,76 +40,6 @@ function withVerdict(level, over = {}) {
   return c;
 }
 
-test("renderCard escapes pilot names (<script>)", () => {
-  const html = app.renderCard(card({
-    rows: [row({ name: "<script>alert(1)</script>", corp_name: '"><img src=x onerror=1>' })],
-    unresolved: ["<b>nobody</b>"],
-  }));
-  assert.ok(!html.includes("<script>"), html);
-  assert.ok(!html.includes("<img"), html);
-  assert.ok(!html.includes("<b>nobody"), html);
-  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
-});
-
-test("renderCard escapes server strings in the verdict and header", () => {
-  const c = withVerdict("danger", { system_name: "<i>Sys</i>" });
-  c.result.verdict.headline = "<u>bad</u>";
-  c.result.verdict.reasons = ["<s>why</s>"];
-  c.scan.scanner_character = "<em>me</em>";
-  const html = app.renderCard(c);
-  for (const tag of ["<i>", "<u>", "<s>", "<em>"]) assert.ok(!html.includes(tag), tag + " in " + html);
-});
-
-test("renderCard shows coverage warning", () => {
-  const warning = "Kill history for 2 days in this window is incomplete.";
-  const html = app.renderCard(withVerdict("unknown", { verdict: { coverage_warning: warning } }));
-  assert.ok(html.includes(warning));
-  assert.ok(!app.renderCard(card()).includes('class="coverage"'));
-});
-
-test("renderCard links pilot/corp/alliance to zkill", () => {
-  const html = app.renderCard(card({ rows: [row()] }));
-  for (const url of ["character/1/", "corporation/2/", "alliance/3/"]) {
-    assert.ok(html.includes(`href="https://zkillboard.com/${url}"`), url);
-  }
-  assert.ok(html.includes('rel="noopener noreferrer"') && html.includes('target="_blank"'));
-  // Only zKillboard URLs become links.
-  const evil = app.renderCard(card({ rows: [row({ zkill_url: "javascript:alert(1)" })] }));
-  assert.ok(!evil.includes("javascript:"));
-});
-
-test("renderCard header, unknown system and unresolved pilots", () => {
-  const now = Date.parse("2026-12-11T10:00:12Z");
-  const html = app.renderCard(card(), { now, meId: "u1" });
-  assert.ok(html.includes("Tama") && html.includes("0.3 lowsec"));
-  assert.ok(html.includes("scanned by you") && html.includes("12s ago"));
-  const other = app.renderCard(card(), { now });
-  assert.ok(other.includes("scanned by Alice"));
-
-  const unknown = app.renderCard(card({ system_id: 0, system_name: "", space: "unknown", security: 0 }));
-  assert.ok(unknown.includes("Unknown system"));
-
-  const un = app.renderCard(card({ rows: [row({ resolved: false, name: "Ghost", level: "unknown", zkill_url: "" })], unresolved: ["Ghost"] }));
-  assert.ok(un.includes("Unresolved") && un.includes("Ghost"));
-});
-
-test("renderCard verdict banner has a text label for every level", () => {
-  const labels = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
-  for (const [level, label] of Object.entries(labels)) {
-    const html = app.renderCard(withVerdict(level));
-    assert.ok(html.includes(`verdict-${level}`) && html.includes(`>${label}<`), level);
-  }
-});
-
-test("renderCard flashes driving rows only when the card was raised", () => {
-  const c = withVerdict("danger", { rows: [row(), row({ character_id: 9, name: "Other", level: "low" })] });
-  c.result.verdict.driving = [1];
-  assert.ok(!app.renderCard(c).includes("flash"));
-  c.flash = true;
-  const html = app.renderCard(c);
-  assert.strictEqual(html.match(/class="row-[a-z]+ flash"/g).length, 1);
-});
-
 test("tabTitle picks worst verdict across cards", () => {
   const danger = withVerdict("danger", { rows: [row(), row({ character_id: 2, name: "B" })] });
   danger.result.verdict.driving = [1, 2];
@@ -131,20 +62,6 @@ test("shouldAlert only on new or raised danger with sound on", () => {
   assert.strictEqual(app.shouldAlert({ card: danger }, on), false); // an unchanged re-send
   assert.strictEqual(app.shouldAlert({ card: caution, isNew: true, raised: true }, on), false);
   assert.strictEqual(app.shouldAlert({ card: danger, isNew: true }, null), false);
-});
-
-test("sortCards newest first", () => {
-  const at = (id, created_at) => card({ system_id: id, scan: { created_at } });
-  const input = [at(1, "2026-12-11T10:00:00Z"), at(2, "2026-12-11T10:05:00Z"), card({ system_id: 3, scan: null }), at(4, "2026-12-11T10:02:00Z")];
-  const before = input.map((c) => c.system_id);
-  assert.deepStrictEqual(app.sortCards(input).map((c) => c.system_id), [2, 4, 1, 3]);
-  assert.deepStrictEqual(input.map((c) => c.system_id), before, "input is not mutated");
-});
-
-test("sessionLabel always says which session", () => {
-  assert.strictEqual(app.sessionLabel({ shared: false }), "Personal session");
-  assert.strictEqual(app.sessionLabel({ shared: true, owner_name: "Zed", member_count: 3 }), "Channel (owner: Zed) · 3 members");
-  assert.strictEqual(app.sessionLabel({ shared: true, is_owner: true, owner_name: "Zed", member_count: 1 }), "Channel (owner: Zed (you)) · 1 member");
 });
 
 test("formatAge", () => {
@@ -526,4 +443,144 @@ test("readSettingsForm and fillSettingsForm round-trip through radio groups", ()
   assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.readSettingsForm())), s);
   ctx.fillSettingsForm({ ...s, window: "1y", space_filter: "wormhole" });
   assert.deepStrictEqual(dom.radios.filter((r) => r.checked).map((r) => r.value), ["1y", "wormhole"]);
+});
+
+// ---------- tooltips, tiles and the detail (scan-render.js) ----------
+
+// decodeAttr undoes the one escapeHtml pass an attribute value gets, like the
+// browser does for el.dataset.tip.
+function decodeAttr(s) {
+  return s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+function dataTips(html) {
+  return [...html.matchAll(/data-tip="([^"]*)"/g)].map((m) => decodeAttr(m[1]));
+}
+
+test("a decoded data-tip never carries markup from server strings", () => {
+  const evil = "<script>alert(1)</script>";
+  const r = row({ name: evil, ganker: true, ganks: 2, reasons: [evil], last_kill: "2026-12-11T09:00:00Z" });
+  const html = app.renderRow(r, "low", SETTINGS, { systemName: evil, now: Date.parse("2026-12-11T10:00:12Z") });
+  const tips = dataTips(html);
+  assert.strictEqual(tips.length, 4, "hunter, ganker, raised and level tips");
+  for (const tip of tips) {
+    assert.ok(!tip.includes("<script"), tip);
+    assert.ok(tip.includes("&lt;script&gt;"), tip);
+  }
+  const raised = app.raisedTip(r, "low", evil, Date.parse("2026-12-11T10:00:12Z"));
+  assert.ok(!raised.includes("<script") && raised.includes("&lt;script&gt;alert(1)"), raised);
+});
+
+test("tagTip leaves out the window clause until settings load", () => {
+  for (const settings of [null, undefined, {}]) {
+    const h = app.tagTip("hunter", row({ hunting_kills: 4 }), settings);
+    assert.ok(h.includes("4 hunting kills") && !h.includes("window") && !h.includes("you flag at"), h);
+    const g = app.tagTip("ganker", row({ ganks: 1 }), settings);
+    assert.ok(g.includes("1 highsec gank") && !g.includes("window") && !g.includes("you flag at"), g);
+  }
+  const full = app.tagTip("hunter", row({ hunting_kills: 4 }), SETTINGS);
+  assert.ok(full.includes("in your 90d window (you flag at <b>3</b>)"), full);
+});
+
+test("renderDetail names the system in the Raised tooltip", () => {
+  const html = app.renderDetail(withVerdict("danger", { rows: [row()] }), detailOpts({ raised: new Map([[1, "caution"]]) }));
+  const tip = dataTips(html).find((t) => t.includes("Raised"));
+  assert.ok(tip && tip.includes("on this scan of Tama"), tip);
+});
+
+test("renderDetail shows expires in only when the scan has expires_at, as a ticking time", () => {
+  const none = app.renderDetail(card(), detailOpts());
+  assert.ok(!none.includes("expires"), none);
+  const c = card();
+  c.scan.expires_at = "2026-12-11T10:05:12Z";
+  const html = app.renderDetail(c, detailOpts());
+  assert.ok(html.includes('expires in <time class="exp" data-expires="2026-12-11T10:05:12Z">5m</time>'), html);
+});
+
+test("renderTile is valid inside a button: spans, no divs, and the badge sits in the top line", () => {
+  const html = app.renderTile(withVerdict("danger", { rows: [row()] }), { selected: false });
+  assert.ok(!html.includes("<div"), html);
+  assert.ok(html.includes('<span class="t-top">') && html.includes('<span class="t-head">') && html.includes('<span class="mix"'), html);
+});
+
+// ---------- live stream wiring (app.js) ----------
+
+// streamApp loads the app with renderAll and timers stubbed out, and returns
+// the vm context plus its top-level `state`.
+function streamApp() {
+  const ctx = loadApp({ setTimeout: () => 0, clearTimeout() {} });
+  ctx.renderAll = () => {};
+  const state = vm.runInContext("state", ctx);
+  return { ctx, state };
+}
+
+function cardEv(c, over = {}) {
+  return JSON.stringify({ system_id: c.system_id, card: c, scan: c.scan, ...over });
+}
+
+test("selection follows pickSelected after an expiry", () => {
+  const { ctx, state } = streamApp();
+  const danger = withVerdict("danger", { system_id: 1, system_name: "A", rows: [row()] });
+  const quiet = withVerdict("quiet", { system_id: 2, system_name: "B" });
+  const caution = withVerdict("caution", { system_id: 3, system_name: "C" });
+  ctx.onCardEvent(cardEv(quiet));
+  assert.strictEqual(state.selected, 2, "the only system is selected");
+  ctx.onCardEvent(cardEv(danger));
+  assert.strictEqual(state.selected, 2, "a worse system does not steal the selection");
+  ctx.onCardEvent(cardEv(caution));
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 2 }));
+  assert.strictEqual(state.selected, 1, "falls back to the worst system");
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 1 }));
+  assert.strictEqual(state.selected, 3);
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 3 }));
+  assert.strictEqual(state.selected, null);
+  ctx.onExpiredEvent("not json");
+  assert.strictEqual(state.selected, null);
+});
+
+test("raised memory survives a stream reopen", () => {
+  const { ctx, state } = streamApp();
+  const scan1 = { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" };
+  const scan2 = { submitted_by: "u1", created_at: "2026-12-11T10:04:00Z" };
+  ctx.onCardEvent(cardEv(withVerdict("caution", { rows: [row({ level: "caution" })], scan: scan1 })));
+  assert.strictEqual(state.cards.get(30002813).raisedFrom.size, 0, "first sight is never raised");
+  ctx.onStreamOpen();
+  assert.strictEqual(state.cards.size, 0, "cards start over on reopen");
+  // The server resends the live card first, then a new scan raises Bob.
+  ctx.onCardEvent(cardEv(withVerdict("caution", { rows: [row({ level: "caution" })], scan: scan1 })));
+  ctx.onCardEvent(cardEv(withVerdict("danger", { rows: [row({ level: "high" })], scan: scan2 }), { raised: true }));
+  assert.strictEqual(JSON.stringify([...state.cards.get(30002813).raisedFrom]), JSON.stringify([[1, "caution"]]));
+  ctx.onStreamOpen();
+  ctx.onCardEvent(cardEv(withVerdict("danger", { rows: [row({ level: "high" })], scan: scan2 })));
+  assert.strictEqual(JSON.stringify([...state.cards.get(30002813).raisedFrom]), JSON.stringify([[1, "caution"]]), "the same scan keeps its Raised tag after a reopen");
+});
+
+test("cards for unknown systems (system_id 0) do not break selection", () => {
+  const { ctx, state } = streamApp();
+  const a = withVerdict("unknown", { system_id: 0, system_name: "", space: "unknown", rows: [row({ character_id: 4, level: "unknown" })] });
+  const b = withVerdict("caution", { system_id: 0, system_name: "", space: "unknown", rows: [row({ character_id: 5, level: "caution" })] });
+  ctx.onCardEvent(cardEv(a));
+  ctx.onCardEvent(cardEv(b));
+  assert.strictEqual(state.cards.size, 1);
+  assert.strictEqual(state.selected, 0);
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 0 }));
+  assert.strictEqual(state.selected, null);
+});
+
+test("a picked system wins the selection back after a stream reopen; unpicked, the burst selects the worst", () => {
+  const { ctx, state } = streamApp();
+  const danger = withVerdict("danger", { system_id: 1, system_name: "A", rows: [row()] });
+  const quiet = withVerdict("quiet", { system_id: 2, system_name: "B" });
+  ctx.onStreamOpen();
+  ctx.onCardEvent(cardEv(quiet));
+  ctx.onCardEvent(cardEv(danger));
+  assert.strictEqual(state.selected, 1, "the first burst ends on the worst system");
+  assert.strictEqual(ctx.selectSystem(2), true);
+  assert.strictEqual(state.selected, 2);
+  assert.strictEqual(ctx.selectSystem(99), false, "a system that is not live cannot be picked");
+  ctx.onStreamOpen();
+  ctx.onCardEvent(cardEv(danger));
+  assert.strictEqual(state.selected, 1);
+  ctx.onCardEvent(cardEv(quiet));
+  assert.strictEqual(state.selected, 2, "the picked system is selected again once it is back");
 });
