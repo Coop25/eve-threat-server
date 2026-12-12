@@ -22,6 +22,7 @@ type streamScanJSON struct {
 	ScannerCharacter string    `json:"scanner_character"`
 	Source           string    `json:"source"`
 	CreatedAt        time.Time `json:"created_at"`
+	ExpiresAt        time.Time `json:"expires_at"`
 }
 
 // streamEventJSON is an event's data. "card" has system_id, raised, card
@@ -133,6 +134,7 @@ func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]st
 	out.Scan = &streamScanJSON{
 		ID: sc.ID, SubmittedBy: sc.SubmittedBy, SubmittedByName: name,
 		ScannerCharacter: sc.ScannerCharacter, Source: sc.Source, CreatedAt: sc.CreatedAt,
+		ExpiresAt: sc.CreatedAt.Add(s.deps.CardTTL),
 	}
 	return out
 }

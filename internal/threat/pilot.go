@@ -245,6 +245,7 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 		}
 		w += k.weight(p)
 	}
+	ps.HuntingKills = hunts
 	ps.Hunter = hunts >= max(1, s.HighThreatKills)
 	ps.Ganker = (ps.Ganks > 0 && ps.Ganks >= s.HighThreatGanks) || gankHulls >= gankHullKillsForGanker
 

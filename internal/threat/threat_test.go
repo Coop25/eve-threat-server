@@ -71,6 +71,23 @@ func TestFleetKillsBarelyCount(t *testing.T) {
 	}
 }
 
+func TestHuntingKillsCounted(t *testing.T) {
+	r := Evaluate([]PilotInput{soloBargeHunter()}, ctxIn(Nullsec), DefaultSettings())
+	if got := r.Pilots[0].HuntingKills; got != 4 {
+		t.Fatalf("HuntingKills = %d, want 4", got)
+	}
+	var kills []KillFact
+	for i := 0; i < 200; i++ {
+		k := kill(10*day, 463, -1, "#:100+")
+		k.AttackerCount = 150
+		kills = append(kills, k)
+	}
+	r = Evaluate([]PilotInput{pilot(1, "Blob", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	if got := r.Pilots[0].HuntingKills; got != 0 {
+		t.Fatalf("fleet HuntingKills = %d, want 0", got)
+	}
+}
+
 func TestSoloPvEHunterIsDanger(t *testing.T) {
 	r := Evaluate([]PilotInput{soloBargeHunter()}, ctxIn(Nullsec), DefaultSettings())
 	p := r.Pilots[0]
