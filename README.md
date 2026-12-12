@@ -142,6 +142,10 @@ Each user sets up their own desktop app:
    only once.
 3. Paste both into eve-maj-preview's threat server settings.
 
+Writing your own client? The full contract, with every response code, the
+limits and curl, PowerShell and Python examples, is in
+[docs/desktop-api.md](docs/desktop-api.md).
+
 The endpoint takes `POST /api/v1/scans` with `Authorization: Bearer <token>`
 and `{"text": "...", "system": "Tama"}` (`system` is optional: a name or a
 solar system ID); the card appears on that user's open page. A `200` answers

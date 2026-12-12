@@ -210,6 +210,8 @@ func TestRateLimit429(t *testing.T) {
 	admin.login(adminID)
 	plain, _ := mintToken(t, admin, "pc")
 	other, _ := mintToken(t, admin, "other")
+	// A slow machine must not refill the bucket between requests.
+	e.freeze(time.Now())
 	for i := range 5 {
 		if got, _, out := e.desktopPost(plain, `{"text":"Bob"}`); got != 200 {
 			t.Fatalf("request %d = %d (%s)", i, got, out)

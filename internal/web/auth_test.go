@@ -40,6 +40,17 @@ type env struct {
 	// beforeSubscribe, when set, runs once in the stream handler's last
 	// store read, just before it subscribes.
 	beforeSubscribe func()
+	// frozen, when set (see freeze), is the server's clock; otherwise it is
+	// the wall clock. Guarded by mu.
+	frozen *time.Time
+}
+
+// freeze stops the server's clock at at, for tests that must not depend on
+// how long their requests take.
+func (e *env) freeze(at time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.frozen = &at
 }
 
 // hookedSessions runs the env's beforeSubscribe hook inside LatestScansBySystem.
@@ -126,6 +137,14 @@ func newEnv(t *testing.T) *env {
 		Systems:             func() SystemIndex { return snap },
 		PublicBaseURL:       "https://ets.example",
 		CardTTL:             15 * time.Minute,
+		Now: func() time.Time {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.frozen != nil {
+				return *e.frozen
+			}
+			return time.Now()
+		},
 	}
 	srv := NewServer(e.deps)
 	e.srv = srv
