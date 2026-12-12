@@ -28,6 +28,7 @@ const (
 type EnrichStore interface {
 	ArchiveMonthsForCharacters(ctx context.Context, ids []int64, since time.Time) (map[int64][]store.YearMonth, error)
 	ApplyEnrichedLabels(ctx context.Context, items []store.EnrichedLabels) ([]int64, error)
+	SetIngestError(ctx context.Context, msg string, banned bool) error
 }
 
 // MonthSource pages a character's killmails for a month; *zkill.Client
@@ -189,6 +190,9 @@ func (e *Enricher) Run(ctx context.Context) error {
 			e.mu.Unlock()
 		case errors.Is(err, zkill.ErrBanned):
 			log.Printf("enrich: zKill banned this client, stopping enrichment")
+			if serr := e.st.SetIngestError(ctx, err.Error(), true); serr != nil {
+				log.Printf("enrich: could not record ban: %v", serr)
+			}
 			e.stop()
 			return nil
 		case ctx.Err() != nil:

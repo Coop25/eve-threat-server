@@ -198,6 +198,14 @@ type fakeEnrichStore struct {
 	months  map[int64][]store.YearMonth
 	mu      sync.Mutex
 	applied [][]store.EnrichedLabels
+	errs    []string // SetIngestError calls as "banned:msg"
+}
+
+func (f *fakeEnrichStore) SetIngestError(_ context.Context, msg string, banned bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.errs = append(f.errs, fmt.Sprintf("%v:%s", banned, msg))
+	return nil
 }
 
 func (f *fakeEnrichStore) ArchiveMonthsForCharacters(_ context.Context, ids []int64, _ time.Time) (map[int64][]store.YearMonth, error) {
@@ -300,6 +308,12 @@ func TestEnrichStopsWhenBanned(t *testing.T) {
 	}
 	if r := z.requests(); len(r) != 1 {
 		t.Fatalf("requests = %v, want exactly 1", r)
+	}
+	fs.mu.Lock()
+	errs := fs.errs
+	fs.mu.Unlock()
+	if len(errs) != 1 || !strings.HasPrefix(errs[0], "true:") {
+		t.Fatalf("ban not recorded: %v", errs)
 	}
 	e.Queue([]int64{9})
 	if e.QueueLen() != 0 {
