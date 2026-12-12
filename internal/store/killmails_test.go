@@ -346,3 +346,77 @@ func TestEntityActivitySince(t *testing.T) {
 		t.Fatalf("empty: %+v %v", empty, err)
 	}
 }
+
+func TestArchiveMonthsForCharacters(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	at := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 12, 0, 0, 0, time.UTC) }
+	att := killmail.Attacker{CharacterID: 11}
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(1, at(2026, 3, 31), killmail.SourceArchive, nil, att),
+		testKM(2, at(2026, 3, 1), killmail.SourceArchive, nil, att),
+		testKM(3, at(2026, 2, 5), killmail.SourceArchive, nil, att),
+		testKM(4, at(2026, 1, 5), killmail.SourceLive, nil, att),
+		testKM(5, at(2025, 1, 5), killmail.SourceArchive, nil, att), // before the cutoff
+		testKM(6, at(2026, 3, 5), killmail.SourceArchive, nil, killmail.Attacker{CharacterID: 12}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ArchiveMonthsForCharacters(ctx, []int64{11, 13}, at(2026, 1, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []YearMonth{{2026, 3}, {2026, 2}}
+	if len(got) != 1 || !slices.Equal(got[11], want) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestLabelMatchRate(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	if err := s.ReplaceStatic(ctx, "b", nil, nil, []StaticType{
+		{ID: 587, Name: "Rifter", GroupID: 25, CategoryID: 6},
+		{ID: 670, Name: "Capsule", GroupID: 29, CategoryID: 6},
+		{ID: 588, Name: "Reaper", GroupID: 31, CategoryID: 6},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	mk := func(id int64, at time.Time, ship int32, labels []string, npc bool, victim int64, atts ...int64) killmail.Killmail {
+		km := testKM(id, at, killmail.SourceLive, labels)
+		km.Victim.ShipTypeID, km.Victim.CharacterID, km.NPC = ship, victim, npc
+		for _, a := range atts {
+			km.Attackers = append(km.Attackers, killmail.Attacker{CharacterID: a})
+		}
+		return km
+	}
+	hs := "loc:highsec"
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		// 1: gank, CONCORD kills attacker 21 five minutes later: ganked both ways.
+		mk(1, t0, 587, []string{hs, "ganked"}, false, 100, 21),
+		mk(2, t0.Add(5*time.Minute), 587, []string{hs, "npc"}, true, 21, 1000125),
+		// 3: live says ganked, but nothing followed: recomputed false (mismatch).
+		mk(3, t0.Add(time.Hour), 587, []string{hs, "ganked"}, false, 101, 22),
+		// 4: attacker 23 was killed by CONCORD 30 minutes later: not ganked, matches.
+		mk(4, t0.Add(2*time.Hour), 587, []string{hs}, false, 102, 23),
+		mk(5, t0.Add(2*time.Hour+30*time.Minute), 587, []string{hs, "npc"}, true, 23, 1000125),
+		// 6: lowsec kill is excluded from the ganked rate, padding victim matches.
+		mk(6, t0.Add(3*time.Hour), 588, []string{"loc:lowsec", "padding"}, false, 103, 24),
+		// 7: not a padding victim but live says padding: mismatch.
+		mk(7, t0.Add(4*time.Hour), 587, []string{"loc:lowsec", "padding"}, false, 104, 25),
+		// 8: archive rows are ignored.
+		{ID: 8, Hash: "h", Time: t0, SystemID: 30000142, Victim: killmail.Victim{ShipTypeID: 588}, LabelSource: killmail.SourceArchive},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ganked, padding, n, err := s.LabelMatchRate(ctx, t0.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 7 live rows. Highsec rows 1..5: ganked matches on 1, 2, 4, 5 and not on 3 => 4/5.
+	// Padding: row 6 live+calc, row 7 live only => mismatch; the other 5 rows agree => 6/7.
+	if n != 7 || ganked != 0.8 || padding != 6.0/7.0 {
+		t.Fatalf("ganked=%v padding=%v n=%d", ganked, padding, n)
+	}
+}

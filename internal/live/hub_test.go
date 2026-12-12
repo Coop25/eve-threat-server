@@ -589,3 +589,34 @@ func TestOlderRescoreNotDeliveredAfterNewer(t *testing.T) {
 	close(src.gates[2])
 	none(t, s)
 }
+
+func TestOnCardBuiltOncePerNewScan(t *testing.T) {
+	h, _, fc := newTestHub(t)
+	var mu sync.Mutex
+	var got [][]int64
+	h.SetOnCardBuilt(func(c scan.Card) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, c.Watch.Characters)
+	})
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", viewer("ub"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, a)
+	next(t, b)
+	mu.Lock()
+	if len(got) != 1 || len(got[0]) != 1 || got[0][0] != 1 {
+		t.Fatalf("callbacks = %v, want one with Bob", got)
+	}
+	mu.Unlock()
+
+	// A re-score is not a new scan.
+	h.CharactersEnriched([]int64{1})
+	fc.blockUntil(t, 2)
+	fc.Advance(3 * time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("callbacks after re-score = %d, want 1", len(got))
+	}
+}

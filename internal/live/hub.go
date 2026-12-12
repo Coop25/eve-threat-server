@@ -157,6 +157,8 @@ type Hub struct {
 	changed map[string]uint64                     // user -> epoch of their last close
 	subs    map[string]map[*Subscription]struct{} // by session
 	cards   map[cardKey]*entry
+
+	onCardBuilt func(scan.Card) // see SetOnCardBuilt
 }
 
 // NewHub starts a hub. Re-scores of one card run at most once per debounce
@@ -330,6 +332,15 @@ func (h *Hub) HasUserPage(sessionID, userID string) bool {
 	return false
 }
 
+// SetOnCardBuilt sets a callback run once for each new scan, with the first
+// card scored for it (not for re-scores, and not once per viewer). Call it
+// before the hub is in use.
+func (h *Hub) SetOnCardBuilt(f func(card scan.Card)) {
+	h.mu.Lock()
+	h.onCardBuilt = f
+	h.mu.Unlock()
+}
+
 // PublishScan scores a new scan for each page on its session, sends the
 // cards and makes it the session's card for that system.
 func (h *Hub) PublishScan(ctx context.Context, sc store.Scan) {
@@ -341,8 +352,12 @@ func (h *Hub) PublishScan(ctx context.Context, sc store.Scan) {
 	k := cardKey{sc.SessionID, sc.SystemID}
 	e := h.putLocked(k, sc)
 	targets := h.subsLocked(sc.SessionID)
+	cb := h.onCardBuilt
 	h.mu.Unlock()
-	h.scoreAndDeliver(ctx, k, e.gen, sc, targets, false)
+	card, ok := h.scoreAndDeliver(ctx, k, e.gen, sc, targets, false)
+	if ok && cb != nil {
+		cb(card)
+	}
 }
 
 // KillCommitted schedules a re-score of every live card that shows one of
@@ -417,15 +432,18 @@ type scored struct {
 // (session, system) card is still generation gen. A re-score is only sent
 // to a page whose card hash changed. Scorings are numbered when they start,
 // and a page never gets a result older than one it already has.
-func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, rescore bool) {
+//
+// It returns the first successfully scored card (ok false when nothing was
+// scored or the card was replaced meanwhile).
+func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, rescore bool) (first scan.Card, ok bool) {
 	if len(targets) == 0 {
-		return
+		return first, false
 	}
 	h.mu.Lock()
 	e := h.cards[k]
 	if e == nil || e.gen != gen {
 		h.mu.Unlock()
-		return
+		return first, false
 	}
 	e.seq++
 	seq := e.seq
@@ -446,11 +464,12 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 	defer h.mu.Unlock()
 	e = h.cards[k]
 	if e == nil || e.gen != gen {
-		return // replaced or expired meanwhile
+		return first, false // replaced or expired meanwhile
 	}
 	for _, r := range cards {
 		if r.err == nil {
 			e.setWatch(r.card.Watch)
+			first, ok = r.card, true
 			break
 		}
 	}
@@ -471,6 +490,7 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 			Raised: had && rank(lvl) > rank(prev.level),
 		})
 	}
+	return first, ok
 }
 
 // rank orders verdict levels: unknown < quiet < caution < danger.

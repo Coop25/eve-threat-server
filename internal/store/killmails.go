@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/Coop25/eve-threat-server/internal/threat"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -297,4 +298,156 @@ func (s *Store) DeleteKillsBefore(ctx context.Context, t time.Time) (int64, erro
 		return 0, fmt.Errorf("delete kills: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// YearMonth is a calendar month (UTC).
+type YearMonth struct{ Year, Month int }
+
+// EnrichedLabels is zKill's own label data for one killmail.
+type EnrichedLabels struct {
+	KillmailID      int64
+	Labels          []string
+	NPC, Solo, Awox bool
+	TotalValue      float64
+}
+
+// ArchiveMonthsForCharacters returns, per character, the distinct (UTC) months
+// of their attacker kills since the cutoff that still have archive labels.
+func (s *Store) ArchiveMonthsForCharacters(ctx context.Context, ids []int64, since time.Time) (map[int64][]YearMonth, error) {
+	out := map[int64][]YearMonth{}
+	ids = nonZero(ids)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+        SELECT DISTINCT a.character_id,
+               extract(year FROM k.killmail_time AT TIME ZONE 'UTC')::int,
+               extract(month FROM k.killmail_time AT TIME ZONE 'UTC')::int
+          FROM killmail_attackers a JOIN killmails k USING (killmail_id)
+         WHERE a.character_id = ANY($1) AND k.killmail_time >= $2 AND k.labels_source = 'archive'
+         ORDER BY 1, 2 DESC, 3 DESC`, ids, since)
+	if err != nil {
+		return nil, fmt.Errorf("archive months: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var ym YearMonth
+		if err := rows.Scan(&id, &ym.Year, &ym.Month); err != nil {
+			return nil, fmt.Errorf("scan archive month: %w", err)
+		}
+		out[id] = append(out[id], ym)
+	}
+	return out, rows.Err()
+}
+
+// ApplyEnrichedLabels copies zKill's labels onto archive rows only (never
+// live or enriched ones) and marks them enriched. It returns the distinct
+// attacker character IDs of the rows it changed.
+func (s *Store) ApplyEnrichedLabels(ctx context.Context, items []EnrichedLabels) ([]int64, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	batch := &pgx.Batch{}
+	for _, it := range items {
+		labels := it.Labels
+		if labels == nil {
+			labels = []string{}
+		}
+		batch.Queue(`UPDATE killmails SET labels=$2, npc=$3, solo=$4, awox=$5, total_value=$6,
+                labels_source='enriched', updated_at=now()
+            WHERE killmail_id=$1 AND labels_source='archive' RETURNING killmail_id`,
+			it.KillmailID, labels, it.NPC, it.Solo, it.Awox, it.TotalValue)
+	}
+	br := tx.SendBatch(ctx, batch)
+	var changed []int64
+	for range items {
+		var id int64
+		err := br.QueryRow().Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			_ = br.Close()
+			return nil, fmt.Errorf("apply enriched labels: %w", err)
+		}
+		changed = append(changed, id)
+	}
+	if err := br.Close(); err != nil {
+		return nil, fmt.Errorf("apply enriched labels: %w", err)
+	}
+	var chars []int64
+	if len(changed) > 0 {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT character_id FROM killmail_attackers
+            WHERE killmail_id = ANY($1) AND character_id <> 0 ORDER BY 1`, changed)
+		if err != nil {
+			return nil, fmt.Errorf("changed characters: %w", err)
+		}
+		chars, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return nil, fmt.Errorf("changed characters: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return chars, nil
+}
+
+// LabelMatchRate estimates how well the archive label heuristics would have
+// done, using live rows (whose zKill labels are exact) since the cutoff. For
+// each live row it recomputes "ganked" (highsec rows only: an attacker of the
+// kill was the victim of an NPC-only highsec kill, that is a CONCORD kill, up
+// to 10 minutes after it) and "padding" (the victim ship's group is a padding
+// group), and reports the fraction of rows where the recomputed presence
+// equals the live label's presence. n is the number of live rows considered;
+// a rate is 0 when there are no rows for it.
+func (s *Store) LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, n int, err error) {
+	groups := make([]int32, 0, len(threat.PaddingVictimGroups))
+	for g, ok := range threat.PaddingVictimGroups {
+		if ok {
+			groups = append(groups, g)
+		}
+	}
+	var highsec int
+	var gankMatch, padMatch int
+	err = s.pool.QueryRow(ctx, `
+        WITH live AS (
+            SELECT k.killmail_id, k.killmail_time,
+                   'loc:highsec' = ANY(k.labels) AS highsec,
+                   'ganked' = ANY(k.labels) AS live_ganked,
+                   'padding' = ANY(k.labels) AS live_padding,
+                   COALESCE(st.group_id = ANY($2::int[]), false) AS calc_padding
+              FROM killmails k LEFT JOIN ship_types st ON st.type_id = k.victim_ship_type_id
+             WHERE k.labels_source = 'live' AND k.killmail_time >= $1
+        ), calc AS (
+            SELECT l.*, EXISTS (
+                SELECT 1 FROM killmail_attackers a
+                  JOIN killmails c ON c.victim_character_id = a.character_id
+                 WHERE a.killmail_id = l.killmail_id AND a.character_id <> 0
+                   AND c.npc AND 'loc:highsec' = ANY(c.labels)
+                   AND c.killmail_time >= l.killmail_time
+                   AND c.killmail_time <= l.killmail_time + interval '10 minutes') AS calc_ganked
+              FROM live l
+        )
+        SELECT count(*),
+               count(*) FILTER (WHERE highsec),
+               count(*) FILTER (WHERE highsec AND calc_ganked = live_ganked),
+               count(*) FILTER (WHERE calc_padding = live_padding)
+          FROM calc`, since, groups).Scan(&n, &highsec, &gankMatch, &padMatch)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("label match rate: %w", err)
+	}
+	if highsec > 0 {
+		ganked = float64(gankMatch) / float64(highsec)
+	}
+	if n > 0 {
+		padding = float64(padMatch) / float64(n)
+	}
+	return ganked, padding, n, nil
 }
