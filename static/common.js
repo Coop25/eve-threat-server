@@ -114,3 +114,61 @@ async function copyText(text) {
     return false;
   }
 }
+
+/** Gap between a floating element and its anchor, and the viewport margin. */
+const FLOAT_GAP = 8;
+
+/**
+ * Places a position: fixed element (a tooltip or popover) above the anchor,
+ * centred on it, or below when there is no room above, kept 8 px inside the
+ * viewport.
+ * @param {HTMLElement} el
+ * @param {{left: number, top: number, bottom: number, width: number}} anchor viewport rect
+ */
+function positionFloating(el, anchor) {
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let top = anchor.top - FLOAT_GAP - h;
+  if (top < FLOAT_GAP) top = anchor.bottom + FLOAT_GAP;
+  top = Math.max(FLOAT_GAP, Math.min(top, vh - h - FLOAT_GAP));
+  let left = anchor.left + anchor.width / 2 - w / 2;
+  left = Math.max(FLOAT_GAP, Math.min(left, vw - w - FLOAT_GAP));
+  el.style.left = Math.round(left) + "px";
+  el.style.top = Math.round(top) + "px";
+}
+
+/** How long a two-click confirmation waits for the second click. */
+const CONFIRM_RESET_MS = 3000;
+
+/**
+ * Makes a button ask before acting: the first click swaps its label to
+ * confirmLabel, a second click within 3 s runs onConfirm; otherwise it resets.
+ * Used instead of window.confirm.
+ * @param {HTMLButtonElement} btn
+ * @param {string} confirmLabel
+ * @param {() => void} onConfirm
+ */
+function confirmButton(btn, confirmLabel, onConfirm) {
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  let label = "";
+  const reset = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    btn.textContent = label;
+    delete btn.dataset.confirming;
+  };
+  btn.addEventListener("click", () => {
+    if (timer === null) {
+      label = btn.textContent;
+      btn.textContent = confirmLabel;
+      btn.dataset.confirming = "true";
+      timer = setTimeout(reset, CONFIRM_RESET_MS);
+      return;
+    }
+    reset();
+    onConfirm();
+  });
+}

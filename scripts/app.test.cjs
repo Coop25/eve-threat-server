@@ -161,3 +161,89 @@ test("the page has no inline handlers and loads no inline scripts", () => {
   assert.ok(!/\son[a-z]+\s*=/i.test(html), "inline event handler in index.html");
   assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), "inline script in index.html");
 });
+
+// floatStub is an element with a fixed size whose style records left/top.
+function floatStub(w, h) {
+  return { offsetWidth: w, offsetHeight: h, style: {} };
+}
+
+test("positionFloating goes below when there is no room above and clamps left", () => {
+  const ctx = loadApp({ window: { innerWidth: 1000, innerHeight: 800 } });
+  const el = floatStub(260, 80);
+  ctx.positionFloating(el, { left: 10, top: 20, bottom: 40, width: 20 });
+  assert.strictEqual(el.style.top, "48px");
+  assert.strictEqual(el.style.left, "8px");
+});
+
+test("positionFloating sits above and centred on the anchor when it fits", () => {
+  const ctx = loadApp({ window: { innerWidth: 1000, innerHeight: 800 } });
+  const el = floatStub(260, 80);
+  ctx.positionFloating(el, { left: 400, top: 300, bottom: 320, width: 20 });
+  assert.strictEqual(el.style.top, "212px"); // 300 - 8 - 80
+  assert.strictEqual(el.style.left, "280px"); // 410 - 130
+});
+
+test("positionFloating stays 8 px inside the right and bottom edges", () => {
+  const ctx = loadApp({ window: { innerWidth: 1000, innerHeight: 800 } });
+  const el = floatStub(260, 80);
+  ctx.positionFloating(el, { left: 980, top: 40, bottom: 780, width: 20 });
+  assert.strictEqual(el.style.left, "732px"); // 1000 - 260 - 8
+  assert.strictEqual(el.style.top, "712px"); // 800 - 80 - 8
+});
+
+// buttonStub records click listeners so a test can click it.
+function buttonStub(label) {
+  const handlers = [];
+  return {
+    textContent: label,
+    dataset: {},
+    addEventListener(type, fn) { if (type === "click") handlers.push(fn); },
+    click() { for (const fn of handlers) fn({ preventDefault() {} }); },
+  };
+}
+
+// fakeTimers replaces setTimeout/clearTimeout with a manual clock.
+function fakeTimers() {
+  let now = 0;
+  let seq = 0;
+  const pending = new Map();
+  return {
+    setTimeout(fn, ms) { seq++; pending.set(seq, { fn, at: now + ms }); return seq; },
+    clearTimeout(id) { pending.delete(id); },
+    advance(ms) {
+      now += ms;
+      for (const [id, t] of [...pending]) if (t.at <= now) { pending.delete(id); t.fn(); }
+    },
+  };
+}
+
+test("confirmButton asks once, then confirms on the second click", () => {
+  const timers = fakeTimers();
+  const ctx = loadApp({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const btn = buttonStub("End channel");
+  let confirmed = 0;
+  ctx.confirmButton(btn, "Click again to end", () => confirmed++);
+  btn.click();
+  assert.strictEqual(confirmed, 0);
+  assert.strictEqual(btn.textContent, "Click again to end");
+  assert.strictEqual(btn.dataset.confirming, "true");
+  btn.click();
+  assert.strictEqual(confirmed, 1);
+  assert.strictEqual(btn.textContent, "End channel");
+  assert.strictEqual(btn.dataset.confirming, undefined);
+});
+
+test("confirmButton resets after 3 seconds without a second click", () => {
+  const timers = fakeTimers();
+  const ctx = loadApp({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const btn = buttonStub("End channel");
+  let confirmed = 0;
+  ctx.confirmButton(btn, "Click again to end", () => confirmed++);
+  btn.click();
+  timers.advance(2999);
+  assert.strictEqual(btn.textContent, "Click again to end");
+  timers.advance(1);
+  assert.strictEqual(btn.textContent, "End channel");
+  btn.click();
+  assert.strictEqual(confirmed, 0, "the first click after a reset only asks again");
+});
