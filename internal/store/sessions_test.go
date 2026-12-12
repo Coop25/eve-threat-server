@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestPersonalCreatedOnce(t *testing.T) {
 func TestShareCopiesCardsAndMovesOwner(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	p, _ := s.PersonalSession(ctx, "owner")
+	p := mustSession(t)(s.PersonalSession(ctx, "owner"))
 	addScan(t, s, p.ID, "owner", 1, "A")
 	addScan(t, s, p.ID, "owner", 1, "B")
 	addScan(t, s, p.ID, "owner", 2, "C")
@@ -72,7 +73,7 @@ func TestShareCopiesCardsAndMovesOwner(t *testing.T) {
 	if cur.ID != ch.ID {
 		t.Fatalf("owner not moved: %+v", cur)
 	}
-	if again, _ := s.PersonalSession(ctx, "owner"); again.ID != p.ID {
+	if again := mustSession(t)(s.PersonalSession(ctx, "owner")); again.ID != p.ID {
 		t.Fatal("personal session changed")
 	}
 }
@@ -81,7 +82,7 @@ func TestShareOnlyFromPersonal(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
 	since := time.Now().Add(-time.Minute)
-	ch, _ := s.ShareFromPersonal(ctx, "owner", since)
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", since))
 	if _, err := s.JoinByToken(ctx, "guest", ch.ShareToken); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestOneOwnedChannel(t *testing.T) {
 func TestJoinAndLeave(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	ch, _ := s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
 	if _, err := s.JoinByToken(ctx, "guest", "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown token err = %v", err)
 	}
@@ -130,7 +131,9 @@ func TestJoinAndLeave(t *testing.T) {
 		t.Fatalf("after leave current = %+v", cur)
 	}
 	// owner re-entering after leaving is allowed
-	_ = s.Leave(ctx, "owner")
+	if err := s.Leave(ctx, "owner"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.JoinByToken(ctx, "owner", ch.ShareToken); err != nil {
 		t.Fatalf("owner rejoin: %v", err)
 	}
@@ -139,10 +142,12 @@ func TestJoinAndLeave(t *testing.T) {
 func TestEndChannelReturnsEveryone(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	ch, _ := s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
-	_, _ = s.JoinByToken(ctx, "g1", ch.ShareToken)
-	_, _ = s.JoinByToken(ctx, "g2", ch.ShareToken)
-	_ = s.Leave(ctx, "owner") // owner not a member, still returned
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
+	mustSession(t)(s.JoinByToken(ctx, "g1", ch.ShareToken))
+	mustSession(t)(s.JoinByToken(ctx, "g2", ch.ShareToken))
+	if err := s.Leave(ctx, "owner"); err != nil {
+		t.Fatal(err)
+	}
 	got, err := s.EndChannel(ctx, ch.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +174,7 @@ func TestEndChannelReturnsEveryone(t *testing.T) {
 func TestLatestScansBySystem(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	p, _ := s.PersonalSession(ctx, "u")
+	p := mustSession(t)(s.PersonalSession(ctx, "u"))
 	addScan(t, s, p.ID, "u", 5, "old")
 	addScan(t, s, p.ID, "u", 5, "new")
 	addScan(t, s, p.ID, "u", 0, "unk")
@@ -214,8 +219,8 @@ func TestSettingsDefaults(t *testing.T) {
 	} {
 		bad := want
 		mod(&bad)
-		if err := s.SaveSettings(ctx, "u", bad); err == nil {
-			t.Errorf("%s: want error", name)
+		if err := s.SaveSettings(ctx, "u", bad); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: err = %v, want ErrInvalidSettings", name, err)
 		}
 	}
 }
@@ -226,8 +231,8 @@ func TestRemovedOwnerEndsChannel(t *testing.T) {
 	if _, err := s.AddUser(ctx, "owner", true, false); err != nil {
 		t.Fatal(err)
 	}
-	ch, _ := s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
-	_, _ = s.JoinByToken(ctx, "guest", ch.ShareToken)
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
+	mustSession(t)(s.JoinByToken(ctx, "guest", ch.ShareToken))
 	owned, err := s.ChannelsOwnedBy(ctx, "owner")
 	if err != nil || len(owned) != 1 || owned[0].ID != ch.ID {
 		t.Fatalf("owned = %+v, %v", owned, err)
@@ -253,9 +258,11 @@ func TestRemovedOwnerEndsChannel(t *testing.T) {
 func TestRemovedMemberLeavesChannel(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	_, _ = s.AddUser(ctx, "guest", true, false)
-	ch, _ := s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
-	_, _ = s.JoinByToken(ctx, "guest", ch.ShareToken)
+	if _, err := s.AddUser(ctx, "guest", true, false); err != nil {
+		t.Fatal(err)
+	}
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
+	mustSession(t)(s.JoinByToken(ctx, "guest", ch.ShareToken))
 	if err := s.RemoveUser(ctx, "guest"); err != nil {
 		t.Fatal(err)
 	}
@@ -270,8 +277,8 @@ func TestRemovedMemberLeavesChannel(t *testing.T) {
 func TestOwnerLeaveKeepsChannelRunning(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	ch, _ := s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
-	_, _ = s.JoinByToken(ctx, "g1", ch.ShareToken)
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
+	mustSession(t)(s.JoinByToken(ctx, "g1", ch.ShareToken))
 	if err := s.Leave(ctx, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -284,5 +291,101 @@ func TestOwnerLeaveKeepsChannelRunning(t *testing.T) {
 	}
 	if cur, _ := s.CurrentSession(ctx, "g1"); cur.ID != ch.ID {
 		t.Fatalf("g1 current = %+v", cur)
+	}
+}
+
+func mustSession(t *testing.T) func(Session, error) Session {
+	return func(x Session, err error) Session {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+}
+
+func TestCurrentSessionNeverDropsLiveMembership(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	ch := mustSession(t)(s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute)))
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_, _ = s.CurrentSession(ctx, "guest")
+				}
+			}
+		}()
+	}
+	for i := 0; i < 20; i++ {
+		mustSession(t)(s.JoinByToken(ctx, "guest", ch.ShareToken))
+		if cur := mustSession(t)(s.CurrentSession(ctx, "guest")); cur.ID != ch.ID {
+			t.Fatalf("iteration %d: live membership dropped, current = %+v", i, cur)
+		}
+		if err := s.Leave(ctx, "guest"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestConcurrentShareOneWinner(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = s.ShareFromPersonal(ctx, "owner", time.Now().Add(-time.Minute))
+		}()
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case !errors.Is(err, ErrAlreadyOwnsChannel):
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d shares succeeded, want 1", ok)
+	}
+}
+
+func TestConcurrentFirstPersonalSession(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	const n = 8
+	ids := make([]string, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			x, err := s.PersonalSession(ctx, "u")
+			if err != nil {
+				t.Error(err)
+			}
+			ids[i] = x.ID
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatalf("ids differ: %v", ids)
+		}
 	}
 }

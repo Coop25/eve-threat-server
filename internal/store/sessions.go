@@ -19,6 +19,8 @@ var (
 	// ErrAlreadyOwnsChannel is returned by ShareFromPersonal when the user
 	// already owns an open channel.
 	ErrAlreadyOwnsChannel = errors.New("user already owns a channel")
+	// ErrInvalidSettings wraps every SaveSettings validation failure.
+	ErrInvalidSettings = errors.New("invalid settings")
 	// ErrNotInPersonal is returned by ShareFromPersonal when the user's
 	// current session is a channel.
 	ErrNotInPersonal = errors.New("current session is not the personal session")
@@ -128,7 +130,9 @@ func (s *Store) CurrentSession(ctx context.Context, userID string) (Session, err
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, fmt.Errorf("current session: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM intel_session_members WHERE user_id = $1`, userID); err != nil {
+	if _, err := s.pool.Exec(ctx, `
+		DELETE FROM intel_session_members m USING intel_sessions x
+		WHERE m.user_id = $1 AND x.id = m.session_id AND x.ended_at IS NOT NULL`, userID); err != nil {
 		return Session{}, fmt.Errorf("clean membership: %w", err)
 	}
 	return s.PersonalSession(ctx, userID)
@@ -148,7 +152,7 @@ func (s *Store) ShareFromPersonal(ctx context.Context, userID string, since time
 	if err != nil {
 		return Session{}, err
 	}
-	// Serialise this user's share/join so the checks below hold.
+	// Serialise concurrent shares by this user so the owns-channel check below holds.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "intel:"+userID); err != nil {
 		return Session{}, fmt.Errorf("lock user: %w", err)
 	}
@@ -415,13 +419,13 @@ var validSpaces = map[string]bool{"all": true, "highsec": true, "lowsec": true, 
 // SaveSettings validates and stores the user's settings.
 func (s *Store) SaveSettings(ctx context.Context, userID string, u UserSettings) error {
 	if !validWindows[u.Window] {
-		return fmt.Errorf("invalid window %v: want 7d, 30d, 90d or 365d", u.Window)
+		return fmt.Errorf("%w: window %v, want 7d, 30d, 90d or 365d", ErrInvalidSettings, u.Window)
 	}
 	if !validSpaces[u.SpaceFilter] {
-		return fmt.Errorf("invalid space filter %q", u.SpaceFilter)
+		return fmt.Errorf("%w: space filter %q", ErrInvalidSettings, u.SpaceFilter)
 	}
 	if u.HighThreatKills < 1 || u.HighThreatGanks < 1 {
-		return errors.New("thresholds must be at least 1")
+		return fmt.Errorf("%w: thresholds must be at least 1", ErrInvalidSettings)
 	}
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO user_settings (user_id, window_seconds, space_filter, include_structures, include_deployables,
