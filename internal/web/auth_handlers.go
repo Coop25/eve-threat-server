@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.enabled() {
+	if !s.auth.enabled(r) {
 		writeError(w, http.StatusServiceUnavailable, "discord login is not configured")
 		return
 	}
@@ -18,17 +18,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to start login")
 		return
 	}
-	s.auth.setCookie(w, stateCookieName, cookie, time.Now().Add(stateTTL))
-	http.Redirect(w, r, s.auth.loginURL(state), http.StatusFound)
+	s.auth.setCookie(w, r, stateCookieName, cookie, time.Now().Add(stateTTL))
+	http.Redirect(w, r, s.auth.loginURL(r, state), http.StatusFound)
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.enabled() {
+	if !s.auth.enabled(r) {
 		writeError(w, http.StatusServiceUnavailable, "discord login is not configured")
 		return
 	}
 	// Set before any error or redirect commits the response.
-	s.auth.clearCookie(w, stateCookieName)
+	s.auth.clearCookie(w, r, stateCookieName)
 
 	if !s.auth.checkState(r) {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
@@ -39,7 +39,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing oauth code")
 		return
 	}
-	accessToken, err := s.auth.exchangeCode(r.Context(), code)
+	accessToken, err := s.auth.exchangeCode(r.Context(), code, s.auth.redirectURL(r))
 	if err != nil {
 		log.Printf("discord token exchange failed: %v", err)
 		writeError(w, http.StatusBadGateway, "discord login failed")
@@ -60,7 +60,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "discord login failed")
 		return
 	}
-	s.auth.setCookie(w, sessionCookieName, token, expires)
+	s.auth.setCookie(w, r, sessionCookieName, token, expires)
 	dest := "/"
 	if !known && !s.auth.isSuperAdmin(profile.ID) {
 		dest = "/access-needed"
@@ -76,6 +76,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			log.Printf("revoke sessions on logout failed for user %s: %v", sess.UserID, err)
 		}
 	}
-	s.auth.clearCookie(w, sessionCookieName)
+	s.auth.clearCookie(w, r, sessionCookieName)
 	http.Redirect(w, r, "/auth/login", http.StatusSeeOther)
 }

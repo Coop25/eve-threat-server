@@ -5,6 +5,140 @@ Self-hosted EVE Online local threat assessment: a year of zKillboard killmails k
 Design: [docs/superpowers/specs/2026-12-11-eve-threat-server-design.md](docs/superpowers/specs/2026-12-11-eve-threat-server-design.md)
 Plan: [docs/superpowers/plans/2026-12-11-eve-threat-server.md](docs/superpowers/plans/2026-12-11-eve-threat-server.md)
 
+## Running it
+
+The app ships as a Docker image, `ghcr.io/coop25/eve-threat-server` (`latest`
+follows `master`; each release also has its own `vX.Y.Z` tag). The compose
+file runs it with Postgres 17 and, optionally, Cloudflare Tunnel.
+
+```sh
+cp .env.example .env    # then fill it in (see below)
+docker compose up -d                    # Postgres + app on http://localhost:8080
+docker compose --profile tunnel up -d   # ... plus Cloudflare Tunnel
+```
+
+`.env.example` documents every setting. At minimum set `ETS_SESSION_SECRET`
+(`openssl rand -hex 32`), `POSTGRES_PASSWORD`, `ETS_PUBLIC_BASE_URL`, the
+Discord settings below and your own Discord user ID in
+`ETS_SUPER_ADMIN_USER_IDS`. Health check: `GET /healthz`.
+
+### 1. Discord application
+
+Login is Discord OAuth (scope `identify` only).
+
+1. Create an application at <https://discord.com/developers/applications>.
+2. Under **OAuth2**, copy the client ID and client secret into
+   `ETS_DISCORD_CLIENT_ID` and `ETS_DISCORD_CLIENT_SECRET`.
+3. Add the redirect `<ETS_PUBLIC_BASE_URL>/auth/callback`, for example
+   `https://threat.example.com/auth/callback`. That is the default redirect;
+   set `ETS_DISCORD_REDIRECT_URL` only if it must be something else, and then
+   register exactly that value.
+4. If you use the LAN listener (below), also register
+   `http://<lan-ip>:8081/auth/callback` for each address you browse to.
+
+Behind HTTPS (the tunnel) set `ETS_COOKIE_SECURE=true`.
+
+### 2. Cloudflare Tunnel
+
+1. In Cloudflare Zero Trust, **Networks → Tunnels**, create a tunnel
+   (cloudflared, remotely managed) and copy its token into
+   `CLOUDFLARE_TUNNEL_TOKEN`.
+2. Add a public hostname (e.g. `threat.example.com`) whose service is
+   **`http://app:8080`**: cloudflared runs inside the compose network and
+   reaches the app by its service name.
+3. Start with `docker compose --profile tunnel up -d`. cloudflared waits for
+   the app's health check.
+
+Login is rate limited per client IP. Behind the tunnel every request arrives
+from cloudflared, so compose pins cloudflared to `172.28.0.2` on its own
+network and defaults `ETS_TRUSTED_PROXIES=172.28.0.2` and
+`ETS_CLIENT_IP_HEADER=CF-Connecting-IP`. The header is believed only from the
+listed proxies, so a client cannot choose its own bucket. If `172.28.0.0/24`
+clashes with your network, change the subnet and cloudflared's `ipv4_address`
+in `docker-compose.yml` together, and set `ETS_TRUSTED_PROXIES` to the new
+address.
+
+### LAN listener (optional)
+
+`ETS_LOCAL_ADDR=:8081` adds a second listener for direct access from your
+own network (compose publishes it on host port `ETS_LOCAL_HOST_PORT`, default
+8081). Only on that listener are cookies sent without `Secure`, is the Discord
+redirect built from the address you browsed to, and are proxy headers
+ignored. It speaks plain HTTP: never port-forward it or put it behind a
+proxy.
+
+### 3. First start: backfill
+
+On first start the app:
+
+- loads EVE Ref static data (systems, ship types)
+  and reloads it daily. Until the first load succeeds, scans cannot name
+  systems and backfill waits; the log says so and it retries every 5 minutes.
+- follows the R2Z2 live feed from the current sequence.
+- backfills the last `ETS_BACKFILL_DAYS` (365) days from the R2Z2 daily
+  archives in the background, one day file at a time at no more than
+  `ETS_R2Z2_RPS` requests per second. Expect a full year to take several
+  hours (it depends on your bandwidth and disk); the admin page's data health
+  panel shows progress by day. After that it re-checks hourly for new days.
+
+The site works immediately. Until the window is covered, verdicts say that
+coverage is incomplete rather than calling a system safe.
+
+Kills older than `ETS_RETENTION_DAYS` plus 7 days are deleted daily, and
+submitted scans after 24 hours.
+
+### 4. Adding users
+
+Nobody gets in without being added (super-admins from
+`ETS_SUPER_ADMIN_USER_IDS` always have access).
+
+1. The new user signs in with Discord. They land on the **access needed**
+   page, which shows their Discord user ID.
+2. They send you that ID (or you copy it in Discord with developer mode on:
+   right-click the user, **Copy User ID**).
+3. On the **Admin** page, under **Add a user**, enter the ID with **Can look
+   up** (and **Can manage users** for other admins).
+4. They sign in again and have access.
+
+Removing a user signs them out everywhere, revokes their desktop tokens, ends
+channels they own and closes their open pages; they must be added again to
+return.
+
+### 5. Desktop endpoint (eve-maj-preview)
+
+Each user sets up their own desktop app:
+
+1. Open **Profile**. Copy the **Desktop app endpoint**
+   (`<ETS_PUBLIC_BASE_URL>/api/v1/scans`).
+2. Under **Desktop tokens**, create a token, give it a name (e.g. the machine), and copy it; it is shown
+   only once.
+3. Paste both into eve-maj-preview's threat server settings.
+
+The endpoint takes `POST /api/v1/scans` with `Authorization: Bearer <token>`
+and `{"text": "...", "system": "Tama"}`; the card appears on that user's open
+page. Tokens are limited to 1 scan per second (burst 5) and can be revoked on
+the profile page or by an admin.
+
+### Data health
+
+The **Data health** panel on the **Admin** page shows the live feed lag (now minus the newest stored
+kill; it should stay under a couple of minutes), the checkpoint, open gaps,
+backfill progress, the approximate-label match rate, the enrichment queue and
+whether zKillboard traffic is stopped.
+
+If zKillboard ever answers HTTP 403 the app stops all R2Z2 and zKillboard
+traffic and records the ban, and it will not restart live ingest, backfill or
+enrichment while the ban is recorded. Find out why first (see zKillboard's API
+rules), then clear it with
+`UPDATE ingest_state SET banned = false, ban_reason = NULL;` and restart the
+app.
+
+### Disk usage
+
+**To be measured.** The design estimate is 10–20 GB for a year of kills with
+indexes; the real figure (`SELECT pg_database_size(current_database())`
+after one day of backfill, extrapolated to 365 days) will be recorded here.
+
 ## Development
 
 Requirements: Go 1.27.4, Docker, [Task](https://taskfile.dev), Node 22.
@@ -14,12 +148,15 @@ cp .env.example .env     # fill in ETS_SESSION_SECRET (>= 32 bytes) at least
 task dev-db-up           # Postgres 17 on 127.0.0.1:55432
 task run                 # run the app
 task test                # go test ./... + node tests, against the dev DB
+task docker-dev-up       # build the image locally and run it with compose
 ```
 
 Integration tests read `ETS_TEST_DATABASE_URL` and skip when it is unset. Each
 test creates and drops its own `ets_test_<random>` schema, so any scratch
 database works, for example
 `ETS_TEST_DATABASE_URL=postgres://ets:ets@localhost:55432/ets?sslmode=disable`.
+`internal/app` has an end-to-end smoke test that runs the whole app against
+fake R2Z2, zKillboard, ESI and EVE Ref servers.
 
 Frontend checks (no build step; `static/*.js` files start with `// @ts-check`):
 
@@ -28,11 +165,5 @@ node --test scripts/*.test.cjs
 npx --yes -p typescript@5.9.3 tsc -p tsconfig.json
 ```
 
-## Deployment
-
-`docker compose up -d` starts Postgres and the app (`ghcr.io/coop25/eve-threat-server`);
-`docker compose --profile tunnel up -d` adds Cloudflare Tunnel (set
-`CLOUDFLARE_TUNNEL_TOKEN`). See `.env.example` for every setting. Health check:
-`GET /healthz`.
-
-Login rate limiting is per client IP. Behind the tunnel every request arrives from cloudflared, so compose pins cloudflared to `172.28.0.2` on its own network and sets `ETS_TRUSTED_PROXIES` to that address and `ETS_CLIENT_IP_HEADER` to `CF-Connecting-IP`. The header is trusted only from the listed proxies; from anyone else it is ignored, so a client cannot choose its own bucket. Without this, all users would share one bucket and one noisy client could block everyone's login.
+Releases: pushing a `vX.Y.Z` tag publishes that image version; every push to
+`master` publishes `latest` (`.github/workflows/docker-publish.yml`).

@@ -21,7 +21,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := app.Run(ctx, cfg, version); err != nil {
+	if err := app.Run(ctx, cfg, version, app.Options{}); err != nil {
 		log.Fatalf("run: %v", err)
 	}
 }

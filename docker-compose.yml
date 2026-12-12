@@ -28,9 +28,9 @@ services:
     environment:
       ETS_ADDR: ${ETS_ADDR:-:8080}
       # Optional second listener for direct LAN access that bypasses
-      # Cloudflare Tunnel. Leave blank to disable; set to a port (e.g. :8081,
-      # matching the host-side mapping below) to enable. Never expose it to
-      # the internet.
+      # Cloudflare Tunnel. Leave blank to disable; set it to :8081 (the
+      # container port published below) to enable. Never expose it to the
+      # internet.
       ETS_LOCAL_ADDR: ${ETS_LOCAL_ADDR:-}
       ETS_PUBLIC_BASE_URL: ${ETS_PUBLIC_BASE_URL:-}
       ETS_DATABASE_URL: postgres://${POSTGRES_USER:-ets}:${POSTGRES_PASSWORD:-ets}@postgres:5432/${POSTGRES_DB:-ets}?sslmode=disable
@@ -52,6 +52,7 @@ services:
       ETS_INGEST_LIVE: ${ETS_INGEST_LIVE:-true}
       ETS_INGEST_BACKFILL: ${ETS_INGEST_BACKFILL:-true}
       ETS_ENRICHMENT: ${ETS_ENRICHMENT:-true}
+      ETS_STATIC_DATA_URL: ${ETS_STATIC_DATA_URL:-https://data.everef.net/reference-data/reference-data-latest.tar.xz}
     networks: [ets]
     ports:
       - "${ETS_HOST_PORT:-8080}:8080"

@@ -57,5 +57,19 @@ func Load() (Config, error) {
 	if len(c.SessionSecret) < minSessionSecretBytes {
 		return Config{}, fmt.Errorf("ETS_SESSION_SECRET must be at least %d bytes", minSessionSecretBytes)
 	}
+	for _, p := range []struct {
+		name string
+		ok   bool
+	}{
+		{"ETS_R2Z2_RPS", c.R2Z2RPS > 0},
+		{"ETS_ZKILL_API_INTERVAL", c.ZkillAPIInterval > 0},
+		{"ETS_BACKFILL_DAYS", c.BackfillDays > 0},
+		{"ETS_RETENTION_DAYS", c.RetentionDays > 0},
+		{"ETS_CARD_TTL", c.CardTTL > 0},
+	} {
+		if !p.ok {
+			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)
+		}
+	}
 	return c, nil
 }

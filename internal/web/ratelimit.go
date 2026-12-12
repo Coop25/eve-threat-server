@@ -71,6 +71,9 @@ func (a *authService) clientIP(r *http.Request) string {
 	if host, _, err := net.SplitHostPort(peer); err == nil {
 		peer = host
 	}
+	if isLocal(r) {
+		return peer // a direct connection: no proxy header is believed
+	}
 	header := a.cfg.ClientIPHeader
 	if header == "" {
 		header = "CF-Connecting-IP"

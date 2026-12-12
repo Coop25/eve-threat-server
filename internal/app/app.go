@@ -6,18 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/Coop25/eve-threat-server/internal/config"
 	"github.com/Coop25/eve-threat-server/internal/esi"
+	"github.com/Coop25/eve-threat-server/internal/ingest"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/web"
+	"github.com/Coop25/eve-threat-server/internal/zkill"
 	"github.com/Coop25/eve-threat-server/static"
 )
 
@@ -27,9 +32,29 @@ const (
 	rescoreDebounce = 2 * time.Second
 )
 
-// Run connects to the database, migrates it and serves HTTP until ctx is
-// cancelled, then shuts down gracefully.
-func Run(ctx context.Context, cfg config.Config, version string) error {
+// Options override where the app listens and which external services it
+// talks to. The zero value is production: listen on cfg.Addr (and
+// cfg.LocalAddr when set) and use the real R2Z2, zKillboard and ESI.
+type Options struct {
+	// Listener replaces listening on cfg.Addr.
+	Listener net.Listener
+	// LocalListener replaces listening on cfg.LocalAddr and enables the LAN
+	// listener even when cfg.LocalAddr is empty.
+	LocalListener net.Listener
+	// Base URLs of R2Z2, the zKillboard query API and ESI ("" = the real one).
+	R2Z2BaseURL, ZkillAPIBaseURL, ESIBaseURL string
+}
+
+// UserAgent is the outbound User-Agent for every external service.
+func UserAgent(version string) string {
+	return "eve-threat-server/" + version + " (+https://github.com/Coop25/eve-threat-server)"
+}
+
+// Run connects to the database, migrates it, starts the background workers
+// and serves HTTP until ctx is cancelled, then shuts everything down
+// gracefully. It returns an error only when startup fails or a listener
+// stops unexpectedly; a background worker's failure is logged instead.
+func Run(ctx context.Context, cfg config.Config, version string, opts Options) error {
 	st, err := store.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -39,45 +64,109 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 
-	snap, err := staticdata.NewSnapshot(ctx, st)
+	ua := UserAgent(version)
+	staticdata.UserAgent = ua
+	static, err := newStaticHolder(ctx, st)
 	if err != nil {
 		return err
 	}
-	ua := "eve-threat-server/" + version + " (+https://github.com/Coop25/eve-threat-server)"
-	cards := scan.NewService(esi.NewResolver(esi.NewClient("", ua, nil), st, nil), st, snap, nil)
+	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, nil), st, nil), st, static.Load(), nil)
 	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
+	zc := zkill.NewClient(zkill.Options{
+		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
+		R2Z2RPS: cfg.R2Z2RPS, APIInterval: cfg.ZkillAPIInterval,
+	})
+
+	g, gctx := errgroup.WithContext(ctx)
+	w := workers{g: g, ctx: gctx}
+	w.start("static data", func(ctx context.Context) error {
+		return refreshStatic(ctx, st, cfg.StaticDataURL, static, cards.SetSnapshot)
+	})
+	w.every("retention", retentionEvery, func(ctx context.Context) error {
+		n, err := ingest.RunRetention(ctx, st, cfg.RetentionDays, time.Now())
+		if err == nil && n > 0 {
+			log.Printf("retention: deleted %d killmails", n)
+		}
+		return err
+	})
+	w.every("scan pruning", pruneEvery, func(ctx context.Context) error {
+		return st.PruneScans(ctx, time.Now().Add(-scanKeep))
+	})
+	enr, err := startIngest(ctx, w, cfg, st, zc, hub, static)
+	if err != nil {
+		return stopAll(w, err)
+	}
 
 	deps := webDeps(cfg, st)
 	deps.Hub = hub
-	deps.Systems = func() web.SystemIndex { return snap }
+	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           web.NewServer(deps),
-		ReadHeaderTimeout: 10 * time.Second,
+	deps.ZKill = zc
+	if enr != nil {
+		deps.Enricher = enr
 	}
-	// Open streams never go idle; closing them lets Shutdown finish.
-	srv.RegisterOnShutdown(hub.Close)
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Printf("eve-threat-server %s listening on %s", version, cfg.Addr)
+	handler := web.NewServer(deps)
 
-	select {
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-	case <-ctx.Done():
+	var servers []*http.Server
+	serve := func(name string, l net.Listener, h http.Handler) {
+		srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		// Open streams never go idle; closing them lets Shutdown finish.
+		srv.RegisterOnShutdown(hub.Close)
+		servers = append(servers, srv)
+		log.Printf("eve-threat-server %s: %s listening on %s", version, name, l.Addr())
+		g.Go(func() error {
+			if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("%s listener: %w", name, err)
+			}
+			return nil
+		})
 	}
+	pub, err := listener(opts.Listener, cfg.Addr)
+	if err != nil {
+		return stopAll(w, err)
+	}
+	local, err := listener(opts.LocalListener, cfg.LocalAddr)
+	if err != nil {
+		_ = pub.Close()
+		return stopAll(w, err)
+	}
+	serve("public", pub, handler)
+	if local != nil {
+		log.Printf("LAN listener on %s accepts plain HTTP for direct access only: never port-forward it or put it behind a proxy", local.Addr())
+		serve("LAN", local, web.MarkLocal(handler))
+	}
+
+	<-gctx.Done() // ctx cancelled or a listener failed
 	shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutCtx); err != nil {
-		return fmt.Errorf("shutdown: %w", err)
+	for _, srv := range servers {
+		if err := srv.Shutdown(shutCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+			_ = srv.Close()
+		}
 	}
-	return nil
+	return g.Wait()
+}
+
+// stopAll cancels the started workers after a startup failure.
+func stopAll(w workers, err error) error {
+	w.g.Go(func() error { return err }) // cancels the group's context
+	_ = w.g.Wait()
+	return err
+}
+
+// listener returns l, or listens on addr; neither gives nil.
+func listener(l net.Listener, addr string) (net.Listener, error) {
+	if l != nil || addr == "" {
+		return l, nil
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	return l, nil
 }
 
 // webDeps builds the web server's dependencies from the configuration.

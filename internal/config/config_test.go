@@ -66,3 +66,23 @@ func TestLoadRejectsShortSecret(t *testing.T) {
 		t.Fatal("expected error for short session secret")
 	}
 }
+
+func TestLoadRejectsNonPositiveNumbers(t *testing.T) {
+	for _, v := range []struct{ name, value string }{
+		{"ETS_R2Z2_RPS", "0"},
+		{"ETS_ZKILL_API_INTERVAL", "0s"},
+		{"ETS_BACKFILL_DAYS", "0"},
+		{"ETS_RETENTION_DAYS", "-1"},
+		{"ETS_CARD_TTL", "0s"},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			t.Setenv("ETS_DATABASE_URL", "postgres://x")
+			t.Setenv("ETS_SESSION_SECRET", secret32)
+			t.Setenv(v.name, v.value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), v.name) {
+				t.Fatalf("Load with %s=%s: err = %v, want one naming it", v.name, v.value, err)
+			}
+		})
+	}
+}

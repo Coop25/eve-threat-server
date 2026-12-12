@@ -148,7 +148,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) (Session, bool,
 	sess, ok, err := s.auth.resolveSession(r)
 	if !ok && err == nil {
 		if _, sent := r.Cookie(sessionCookieName); sent == nil {
-			s.auth.clearCookie(w, sessionCookieName)
+			s.auth.clearCookie(w, r, sessionCookieName)
 		}
 	}
 	return sess, ok, err

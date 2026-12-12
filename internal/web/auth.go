@@ -144,16 +144,31 @@ func newAuthService(cfg AuthConfig, users UserStore) *authService {
 	}
 }
 
-func (a *authService) enabled() bool {
-	return a.cfg.ClientID != "" && a.cfg.ClientSecret != "" && a.cfg.RedirectURL != ""
+func (a *authService) enabled(r *http.Request) bool {
+	return a.cfg.ClientID != "" && a.cfg.ClientSecret != "" && a.redirectURL(r) != ""
+}
+
+// redirectURL is the OAuth redirect_uri for this request: the configured one,
+// or on the LAN listener one built from the request's own Host.
+func (a *authService) redirectURL(r *http.Request) string {
+	if isLocal(r) {
+		return (&url.URL{Scheme: "http", Host: strings.TrimSpace(r.Host), Path: "/auth/callback"}).String()
+	}
+	return a.cfg.RedirectURL
+}
+
+// cookieSecure is the Secure attribute for this request's cookies: never on
+// the plain-HTTP LAN listener, otherwise as configured.
+func (a *authService) cookieSecure(r *http.Request) bool {
+	return a.cfg.CookieSecure && !isLocal(r)
 }
 
 func (a *authService) isSuperAdmin(userID string) bool { return a.admins[userID] }
 
-func (a *authService) loginURL(state string) string {
+func (a *authService) loginURL(r *http.Request, state string) string {
 	v := url.Values{}
 	v.Set("client_id", a.cfg.ClientID)
-	v.Set("redirect_uri", a.cfg.RedirectURL)
+	v.Set("redirect_uri", a.redirectURL(r))
 	v.Set("response_type", "code")
 	v.Set("scope", "identify")
 	v.Set("state", state)
@@ -192,17 +207,17 @@ func (a *authService) verifySignedValue(signed string) (string, bool) {
 	return v, true
 }
 
-func (a *authService) setCookie(w http.ResponseWriter, name, value string, expires time.Time) {
+func (a *authService) setCookie(w http.ResponseWriter, r *http.Request, name, value string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: base64.RawURLEncoding.EncodeToString([]byte(value)),
-		Path: "/", HttpOnly: true, Secure: a.cfg.CookieSecure,
+		Path: "/", HttpOnly: true, Secure: a.cookieSecure(r),
 		SameSite: http.SameSiteLaxMode, Expires: expires,
 	})
 }
 
-func (a *authService) clearCookie(w http.ResponseWriter, name string) {
+func (a *authService) clearCookie(w http.ResponseWriter, r *http.Request, name string) {
 	http.SetCookie(w, &http.Cookie{
-		Name: name, Path: "/", HttpOnly: true, Secure: a.cfg.CookieSecure,
+		Name: name, Path: "/", HttpOnly: true, Secure: a.cookieSecure(r),
 		SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(0, 0),
 	})
 }
@@ -364,13 +379,13 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 	return s, true, nil
 }
 
-func (a *authService) exchangeCode(ctx context.Context, code string) (string, error) {
+func (a *authService) exchangeCode(ctx context.Context, code, redirectURL string) (string, error) {
 	v := url.Values{}
 	v.Set("client_id", a.cfg.ClientID)
 	v.Set("client_secret", a.cfg.ClientSecret)
 	v.Set("grant_type", "authorization_code")
 	v.Set("code", code)
-	v.Set("redirect_uri", a.cfg.RedirectURL)
+	v.Set("redirect_uri", redirectURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.cfg.TokenURL, strings.NewReader(v.Encode()))
 	if err != nil {
 		return "", err
