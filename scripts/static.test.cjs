@@ -25,7 +25,11 @@ test("no class or id in static/ starts with ad- or ads-", () => {
   const found = [];
   for (const f of files) {
     const src = fs.readFileSync(path.join(staticDir, f), "utf8");
-    const re = f.endsWith(".css") ? /[.#](ads?-[\w-]*)/g : /(?:class|id)=\?["'][^"']*?\b(ads?-[\w-]*)/g;
+    // A class/id token that is "ad" or "ads", alone or as a prefix ("ad-main").
+    const token = String.raw`(ads?(?:-[\w-]*)?)(?![\w-])`;
+    const re = f.endsWith(".css")
+      ? new RegExp(String.raw`[.#]` + token, "g")
+      : new RegExp(String.raw`(?:class|id)=\\?["'][^"']*?(?<![\w-])` + token, "g");
     for (const m of src.matchAll(re)) found.push(f + ": " + m[1]);
   }
   assert.deepStrictEqual(found, []);

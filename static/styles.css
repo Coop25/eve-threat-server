@@ -59,6 +59,9 @@
 /* ---------- base ---------- */
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* The page background always fills the window, however short the content. */
+html { background: var(--bg); min-height: 100%; }
+body { min-height: 100vh; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -663,6 +666,7 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
 .pf-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .pf .block-b { padding: 12px; }
 .pf .hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.pf .pf-api-doc { margin: 12px 0 0; }
 .pf .count { color: var(--text); }
 .pf .copy-row input { font-size: 12px; }
 
@@ -754,7 +758,7 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
 
 form.inline { display: inline; margin: 0; }
 
-main.page.ad { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); }
+main.page.adm { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); }
 .adm-health { display: grid; gap: 8px; min-width: 0; }
 .adm-health-body { display: grid; gap: 8px; }
 .adm-loading { margin: 0; color: var(--muted); }
