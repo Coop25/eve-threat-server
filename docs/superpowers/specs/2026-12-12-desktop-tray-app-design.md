@@ -96,7 +96,7 @@ wrong with the input shows inline.
   Default Ctrl+Alt+L.
 - App: Start with Windows (off by default; starts hidden in the tray), Closing
   hides to the tray (on), Open the scan page if it isn't open (on), Notify on
-  every send (off).
+  every send (off), Clear the clipboard after sending (off).
 - EVE chat logs: found / not found, the folder, **Change…**.
 - App version and a link to the log folder.
 
@@ -155,7 +155,7 @@ if all of these hold:
 
 The matched capsuleer is sent as `character`, with their system. If several
 match, the one last in front wins. The same text for the same capsuleer **and
-system** is not sent again within 30 seconds of a successful send. Known limit: a
+system** is not sent again within 5 seconds of a successful send. Known limit: a
 copied fleet or corp list containing you looks the same and is sent too.
 
 ### Hotkey send
