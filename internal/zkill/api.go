@@ -17,7 +17,7 @@ type APIKill struct {
 // API is paced separately from R2Z2 (Options.APIInterval).
 func (c *Client) CharacterMonth(ctx context.Context, characterID int64, year, month, page int) ([]APIKill, error) {
 	url := fmt.Sprintf("%s/api/kills/characterID/%d/year/%d/month/%d/page/%d/", c.o.BaseAPI, characterID, year, month, page)
-	resp, err := c.get(ctx, &c.api, url)
+	resp, err := c.get(ctx, &c.api, url, whole)
 	if err != nil {
 		return nil, err
 	}

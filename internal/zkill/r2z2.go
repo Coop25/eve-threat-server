@@ -35,7 +35,7 @@ func (c *Client) SequencePointer(ctx context.Context) (int64, error) {
 	c.lastPointer = now
 	c.mu.Unlock()
 
-	resp, err := c.get(ctx, &c.r2z2, c.o.BaseR2Z2+"/ephemeral/sequence.json")
+	resp, err := c.get(ctx, &c.r2z2, c.o.BaseR2Z2+"/ephemeral/sequence.json", whole)
 	if err != nil {
 		return 0, err
 	}
@@ -59,7 +59,7 @@ func (c *Client) SequencePointer(ctx context.Context) (int64, error) {
 // Sequence fetches ephemeral killmail number seq. ErrNotFound means not yet published.
 func (c *Client) Sequence(ctx context.Context, seq int64) (Envelope, error) {
 	var e Envelope
-	resp, err := c.get(ctx, &c.r2z2, fmt.Sprintf("%s/ephemeral/%d.json", c.o.BaseR2Z2, seq))
+	resp, err := c.get(ctx, &c.r2z2, fmt.Sprintf("%s/ephemeral/%d.json", c.o.BaseR2Z2, seq), whole)
 	if err != nil {
 		return e, err
 	}
@@ -72,7 +72,7 @@ func (c *Client) Sequence(ctx context.Context, seq int64) (Envelope, error) {
 
 // DayTotals returns killmail counts keyed by "YYYYMMDD".
 func (c *Client) DayTotals(ctx context.Context) (map[string]int, error) {
-	resp, err := c.get(ctx, &c.r2z2, c.o.BaseR2Z2+"/history/totals.json")
+	resp, err := c.get(ctx, &c.r2z2, c.o.BaseR2Z2+"/history/totals.json", whole)
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +85,11 @@ func (c *Client) DayTotals(ctx context.Context) (map[string]int, error) {
 }
 
 // RawDay streams the history file for day (UTC), calling fn per killmail in
-// file order. The file is never held in memory whole.
+// file order. The file is never held in memory whole. A body that sends
+// nothing for Options.StreamIdleTimeout fails with ErrStalled.
 func (c *Client) RawDay(ctx context.Context, day time.Time, fn func(id int64, esi json.RawMessage) error) error {
 	url := fmt.Sprintf("%s/history/raw/%s.json", c.o.BaseR2Z2, day.UTC().Format("20060102"))
-	resp, err := c.get(ctx, &c.r2z2, url)
+	resp, err := c.get(ctx, &c.r2z2, url, stream)
 	if err != nil {
 		return err
 	}

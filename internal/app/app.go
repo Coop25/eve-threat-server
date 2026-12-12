@@ -81,6 +81,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
 		R2Z2RPS: cfg.R2Z2RPS, APIInterval: cfg.ZkillAPIInterval,
 		// No overall timeout: R2Z2 day files are long streamed downloads.
+		// The zkill client bounds each request itself (30s per small
+		// request, 60s without bytes on a day file).
 		HTTP: externalClient(0),
 	})
 
