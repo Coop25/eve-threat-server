@@ -1,0 +1,220 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/jackc/pgx/v5"
+)
+
+// MaxUpsertBatch is the most killmails one UpsertKillmails call accepts.
+const MaxUpsertBatch = 1000
+
+// AttackerKill is one attacker's participation in a killmail.
+type AttackerKill struct {
+	CharacterID int64
+	Killmail    killmail.Killmail // Attackers is not populated
+	ShipTypeID  int32             // the attacker's own ship
+}
+
+// EntityKill is a killmail that a corporation or alliance took part in.
+type EntityKill struct {
+	CorporationID, AllianceID int64
+	Killmail                  killmail.Killmail // Attackers is not populated
+}
+
+const upsertSQL = `
+INSERT INTO killmails (killmail_id, hash, killmail_time, solar_system_id,
+    victim_character_id, victim_corporation_id, victim_alliance_id, victim_ship_type_id,
+    attacker_count, labels, npc, solo, awox, total_value, labels_source, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now())
+ON CONFLICT (killmail_id) DO UPDATE SET
+    hash = EXCLUDED.hash,
+    killmail_time = EXCLUDED.killmail_time,
+    solar_system_id = EXCLUDED.solar_system_id,
+    victim_character_id = EXCLUDED.victim_character_id,
+    victim_corporation_id = EXCLUDED.victim_corporation_id,
+    victim_alliance_id = EXCLUDED.victim_alliance_id,
+    victim_ship_type_id = EXCLUDED.victim_ship_type_id,
+    attacker_count = EXCLUDED.attacker_count,
+    labels = EXCLUDED.labels,
+    npc = EXCLUDED.npc,
+    solo = EXCLUDED.solo,
+    awox = EXCLUDED.awox,
+    total_value = EXCLUDED.total_value,
+    labels_source = EXCLUDED.labels_source,
+    updated_at = now()
+WHERE NOT (EXCLUDED.labels_source = 'archive' AND killmails.labels_source IN ('live','enriched'))
+RETURNING killmail_id`
+
+// UpsertKillmails inserts or updates killmails (at most MaxUpsertBatch) in one
+// transaction and returns the IDs whose stored row was inserted or updated.
+// An archive write over a live or enriched row is skipped in SQL and is not
+// reported as changed. A re-upsert that passes the no-downgrade check always
+// rewrites the row, so it counts as changed even if the data is identical.
+func (s *Store) UpsertKillmails(ctx context.Context, kms []killmail.Killmail) ([]int64, error) {
+	if len(kms) == 0 {
+		return nil, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	changed, err := UpsertKillmailsTx(ctx, tx, kms)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return changed, nil
+}
+
+// UpsertKillmailsTx is the core of UpsertKillmails, running inside a
+// caller-provided transaction (for example together with a checkpoint write).
+func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) ([]int64, error) {
+	if len(kms) > MaxUpsertBatch {
+		return nil, fmt.Errorf("upsert killmails: %d exceeds batch limit %d", len(kms), MaxUpsertBatch)
+	}
+	batch := &pgx.Batch{}
+	for _, k := range kms {
+		labels := k.Labels
+		if labels == nil {
+			labels = []string{}
+		}
+		batch.Queue(upsertSQL, k.ID, k.Hash, k.Time, k.SystemID,
+			k.Victim.CharacterID, k.Victim.CorporationID, k.Victim.AllianceID, k.Victim.ShipTypeID,
+			k.AttackerCount, labels, k.NPC, k.Solo, k.Awox, k.TotalValue, string(k.LabelSource))
+	}
+	br := tx.SendBatch(ctx, batch)
+	var changed []int64
+	var changedKms []killmail.Killmail
+	for _, k := range kms {
+		var id int64
+		err := br.QueryRow().Scan(&id)
+		if err == pgx.ErrNoRows {
+			continue // skipped by the no-downgrade rule
+		}
+		if err != nil {
+			_ = br.Close()
+			return nil, fmt.Errorf("upsert killmail %d: %w", k.ID, err)
+		}
+		changed = append(changed, id)
+		changedKms = append(changedKms, k)
+	}
+	if err := br.Close(); err != nil {
+		return nil, fmt.Errorf("upsert killmails: %w", err)
+	}
+	if len(changed) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM killmail_attackers WHERE killmail_id = ANY($1)`, changed); err != nil {
+		return nil, fmt.Errorf("clear attackers: %w", err)
+	}
+	var rows [][]any
+	for _, k := range changedKms {
+		for _, a := range k.Attackers {
+			rows = append(rows, []any{k.ID, k.Time, a.CharacterID, a.CorporationID, a.AllianceID, a.ShipTypeID, a.FinalBlow})
+		}
+	}
+	if len(rows) > 0 {
+		_, err := tx.CopyFrom(ctx, pgx.Identifier{"killmail_attackers"},
+			[]string{"killmail_id", "killmail_time", "character_id", "corporation_id", "alliance_id", "ship_type_id", "final_blow"},
+			pgx.CopyFromRows(rows))
+		if err != nil {
+			return nil, fmt.Errorf("copy attackers: %w", err)
+		}
+	}
+	return changed, nil
+}
+
+const killmailCols = `k.killmail_id, k.hash, k.killmail_time, k.solar_system_id,
+    k.victim_character_id, k.victim_corporation_id, k.victim_alliance_id, k.victim_ship_type_id,
+    k.attacker_count, k.labels, k.npc, k.solo, k.awox, k.total_value, k.labels_source`
+
+func scanKillmail(row pgx.Rows, extra ...any) (killmail.Killmail, error) {
+	var k killmail.Killmail
+	var src string
+	dest := append([]any{&k.ID, &k.Hash, &k.Time, &k.SystemID,
+		&k.Victim.CharacterID, &k.Victim.CorporationID, &k.Victim.AllianceID, &k.Victim.ShipTypeID,
+		&k.AttackerCount, &k.Labels, &k.NPC, &k.Solo, &k.Awox, &k.TotalValue, &src}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return k, err
+	}
+	k.LabelSource = killmail.LabelSource(src)
+	return k, nil
+}
+
+// AttackerKillsSince returns, for each given character, every kill since the
+// cutoff they took part in, with their own ship type.
+func (s *Store) AttackerKillsSince(ctx context.Context, characterIDs []int64, since time.Time) ([]AttackerKill, error) {
+	if len(characterIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+killmailCols+`, a.character_id, a.ship_type_id
+        FROM killmail_attackers a JOIN killmails k USING (killmail_id)
+        WHERE a.character_id = ANY($1) AND a.killmail_time >= $2
+        ORDER BY a.killmail_time DESC`, characterIDs, since)
+	if err != nil {
+		return nil, fmt.Errorf("attacker kills: %w", err)
+	}
+	defer rows.Close()
+	var out []AttackerKill
+	for rows.Next() {
+		var ak AttackerKill
+		k, err := scanKillmail(rows, &ak.CharacterID, &ak.ShipTypeID)
+		if err != nil {
+			return nil, fmt.Errorf("scan attacker kill: %w", err)
+		}
+		ak.Killmail = k
+		out = append(out, ak)
+	}
+	return out, rows.Err()
+}
+
+// EntityKillsSince returns one row per killmail per corporation or alliance
+// that took part in it, since the cutoff.
+func (s *Store) EntityKillsSince(ctx context.Context, corpIDs, allianceIDs []int64, since time.Time) ([]EntityKill, error) {
+	if len(corpIDs) == 0 && len(allianceIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+        SELECT `+killmailCols+`, e.corporation_id, e.alliance_id FROM (
+            SELECT DISTINCT killmail_id, corporation_id, 0::bigint AS alliance_id
+              FROM killmail_attackers
+             WHERE corporation_id = ANY($1) AND killmail_time >= $3
+            UNION ALL
+            SELECT DISTINCT killmail_id, 0::bigint, alliance_id
+              FROM killmail_attackers
+             WHERE alliance_id = ANY($2) AND killmail_time >= $3
+        ) e JOIN killmails k USING (killmail_id)
+        ORDER BY k.killmail_time DESC`, corpIDs, allianceIDs, since)
+	if err != nil {
+		return nil, fmt.Errorf("entity kills: %w", err)
+	}
+	defer rows.Close()
+	var out []EntityKill
+	for rows.Next() {
+		var ek EntityKill
+		k, err := scanKillmail(rows, &ek.CorporationID, &ek.AllianceID)
+		if err != nil {
+			return nil, fmt.Errorf("scan entity kill: %w", err)
+		}
+		ek.Killmail = k
+		out = append(out, ek)
+	}
+	return out, rows.Err()
+}
+
+// DeleteKillsBefore removes killmails older than t (attackers cascade) and
+// returns how many killmails were deleted.
+func (s *Store) DeleteKillsBefore(ctx context.Context, t time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM killmails WHERE killmail_time < $1`, t)
+	if err != nil {
+		return 0, fmt.Errorf("delete kills: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
