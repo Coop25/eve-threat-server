@@ -361,6 +361,10 @@ func TestCoverageTodayBeforeFirstCheckpointIsHole(t *testing.T) {
 	if got, want := holeKinds(holes), []string{"day:03-10 00:00:missing"}; !slices.Equal(got, want) {
 		t.Fatalf("holes %v want %v", got, want)
 	}
+	// Only the hours before the live feed started are missing.
+	if !holes[0].End.Equal(now.Add(-2 * time.Hour)) {
+		t.Fatalf("hole ends %v, want the first checkpoint %v", holes[0].End, now.Add(-2*time.Hour))
+	}
 }
 
 func TestSaveCheckpointRecordsFirstCheckpointOnce(t *testing.T) {

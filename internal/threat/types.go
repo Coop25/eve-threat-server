@@ -84,6 +84,9 @@ type Context struct {
 	Space Space
 	// CoverageHoles means the kill history inside the window is incomplete.
 	CoverageHoles bool
+	// CoverageNote says which stretch is missing; the generic CoverageWarning
+	// is used when it is empty.
+	CoverageNote string
 	// EntityRecent is recent activity keyed by corporation or alliance ID.
 	EntityRecent map[int64]EntityActivity
 }

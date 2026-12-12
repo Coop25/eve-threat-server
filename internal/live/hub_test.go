@@ -489,14 +489,15 @@ func TestSlowSubscriberIsDropped(t *testing.T) {
 	h, _, _ := newTestHub(t)
 	slow := h.Subscribe("S", viewer("ua"), nil)
 	fast := h.Subscribe("S", viewer("ub"), nil)
-	done := make(chan struct{})
-	go func() { // drain fast so only slow fills up
-		defer close(done)
-		for range fast.Events() {
-		}
-	}()
 	for i := range subscriptionBuffer + 5 {
 		h.PublishScan(context.Background(), scanOf("S", int32(i+1), t0, "Bob"))
+		// Read fast's event right away (not from a goroutine the scheduler may
+		// leave behind), so only slow ever fills its buffer.
+		select {
+		case <-fast.Events():
+		case <-time.After(2 * time.Second):
+			t.Fatalf("fast subscriber got no event for scan %d", i+1)
+		}
 	}
 	n := 0
 	for range slow.Events() {
@@ -509,7 +510,6 @@ func TestSlowSubscriberIsDropped(t *testing.T) {
 		t.Fatal("wrong subscriber dropped")
 	}
 	fast.Close()
-	<-done
 }
 
 func TestCloseEndsSubscriptions(t *testing.T) {

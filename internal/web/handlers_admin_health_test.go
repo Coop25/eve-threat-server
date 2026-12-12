@@ -21,7 +21,8 @@ type fakeHealth struct {
 	newest     *time.Time
 	done, tot  int
 	counts     map[string]int
-	gaps       []store.Gap
+	holes      []store.Hole
+	holesSince time.Time
 	labelCalls int
 	labelErr   error
 	labelHold  chan struct{} // when set, LabelMatchRate blocks until closed
@@ -40,7 +41,12 @@ func (f *fakeHealth) BackfillProgress(context.Context) (int, int, error) { retur
 func (f *fakeHealth) BackfillStatusCounts(context.Context) (map[string]int, error) {
 	return f.counts, nil
 }
-func (f *fakeHealth) OpenGaps(context.Context) ([]store.Gap, error) { return f.gaps, nil }
+func (f *fakeHealth) CoverageHolesAt(_ context.Context, since, _ time.Time) ([]store.Hole, error) {
+	f.mu.Lock()
+	f.holesSince = since
+	f.mu.Unlock()
+	return f.holes, nil
+}
 func (f *fakeHealth) LabelMatchRate(context.Context, time.Time) (float64, float64, int, int, error) {
 	f.mu.Lock()
 	f.labelCalls++
@@ -132,7 +138,10 @@ func TestAdminHealthShape(t *testing.T) {
 	h.health.newest = &newest
 	h.health.done, h.health.tot = 300, 365
 	h.health.counts = map[string]int{"partial": 2, "unavailable": 1, "failed": 3}
-	h.health.gaps = []store.Gap{{Start: h.now.Add(-48 * time.Hour), End: h.now.Add(-30 * time.Hour)}}
+	h.health.holes = []store.Hole{
+		{Kind: "gap", Start: h.now.Add(-48 * time.Hour), End: h.now.Add(-30 * time.Hour)},
+		{Kind: "day", Start: h.now.Add(-4 * time.Hour), End: h.now.Add(-time.Hour), Status: "missing"},
+	}
 
 	first := h.get()
 	if first["labels"] != nil || first["labels_computing"] != true {
@@ -149,9 +158,18 @@ func TestAdminHealthShape(t *testing.T) {
 		bf["unavailable"] != float64(1) || bf["failed"] != float64(3) {
 		t.Fatalf("backfill = %v", bf)
 	}
+	// Admin reports the same holes the scans use: open gaps, days without
+	// data and a stalled live feed, over the last year.
 	gaps := got["gaps"].([]any)
-	if len(gaps) != 1 || gaps[0].(map[string]any)["from"] == nil || gaps[0].(map[string]any)["to"] == nil {
+	if len(gaps) != 2 || gaps[0].(map[string]any)["from"] == nil || gaps[0].(map[string]any)["to"] == nil ||
+		gaps[0].(map[string]any)["kind"] != "gap" || gaps[1].(map[string]any)["kind"] != "day" {
 		t.Fatalf("gaps = %v", gaps)
+	}
+	h.health.mu.Lock()
+	since := h.health.holesSince
+	h.health.mu.Unlock()
+	if want := h.now.AddDate(0, 0, -365); !since.Equal(want) {
+		t.Fatalf("holes since %v, want %v", since, want)
 	}
 	lb := got["labels"].(map[string]any)
 	if lb["ganked_match"] != 0.97 || lb["padding_match"] != 0.88 || lb["ganked_sample"] != float64(120) ||

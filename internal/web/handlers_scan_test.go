@@ -3,8 +3,10 @@ package web
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -518,5 +520,80 @@ func TestStreamWritesRightAway(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no bytes within 2 s of the stream opening")
+	}
+}
+
+// Opening an invite link while signed out goes through Discord login and then
+// back to the link, so the visitor still joins the channel.
+func TestInviteLinkSurvivesLogin(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	_, token := admin.share()
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+
+	guest := e.newClient()
+	if got, loc := guest.openLink(token); got != http.StatusFound || loc != "/auth/login" {
+		t.Fatalf("signed-out link = %d %q, want 302 /auth/login", got, loc)
+	}
+	cb := guest.login(userID)
+	if loc := cb.Header.Get("Location"); loc != "/s/"+token {
+		t.Fatalf("after login = %q, want /s/%s", loc, token)
+	}
+	if got, loc := guest.openLink(token); got != http.StatusFound || loc != "/" {
+		t.Fatalf("join = %d %q", got, loc)
+	}
+	if cur := guest.current(); !cur.Shared {
+		t.Fatalf("guest not in the channel: %+v", cur)
+	}
+	// The return address is used once.
+	if loc := guest.login(userID).Header.Get("Location"); loc != "/" {
+		t.Fatalf("second login = %q, want /", loc)
+	}
+}
+
+// Only the app's own pages are allowed as a return address.
+func TestLoginReturnOnlyToOwnPages(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	for _, path := range []string{"/profile", "/admin"} {
+		c := e.newClient()
+		resp, err := c.Get(e.app.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if loc := c.login(adminID).Header.Get("Location"); loc != path {
+			t.Fatalf("%s: after login = %q", path, loc)
+		}
+	}
+	// A hand-made cookie (not signed by the server) is ignored.
+	c := e.newClient()
+	base, _ := url.Parse(e.app.URL)
+	c.Jar.SetCookies(base, []*http.Cookie{{Name: "ets_return", Value: base64.RawURLEncoding.EncodeToString([]byte("//evil.example/x")), Path: "/"}})
+	if loc := c.login(adminID).Header.Get("Location"); loc != "/" {
+		t.Fatalf("forged return = %q, want /", loc)
+	}
+}
+
+// Everyone watching a channel hears when someone joins or leaves it.
+func TestChannelMembersUpdateLive(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	_, token := admin.share()
+	st := admin.openStream()
+
+	guest := e.signedIn(admin, userID)
+	if got, _ := guest.openLink(token); got != http.StatusFound {
+		t.Fatalf("join = %d", got)
+	}
+	if ev := st.next(); ev.typ != "members_changed" {
+		t.Fatalf("after join: event = %+v, want members_changed", ev)
+	}
+	guest.mustStatus(204, "POST", "/api/sessions/leave", "{}")
+	if ev := st.next(); ev.typ != "members_changed" {
+		t.Fatalf("after leave: event = %+v, want members_changed", ev)
 	}
 }

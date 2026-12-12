@@ -79,6 +79,9 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 	var v Verdict
 	if ctx.CoverageHoles {
 		v.CoverageWarning = CoverageWarning
+		if ctx.CoverageNote != "" {
+			v.CoverageWarning = ctx.CoverageNote
+		}
 	}
 	resolved, unresolved := false, 0
 	top := LevelLow

@@ -32,6 +32,7 @@ const (
 	EventCard           = "card"
 	EventCardExpired    = "card_expired"
 	EventSessionChanged = "session_changed"
+	EventMembersChanged = "members_changed"
 )
 
 // CardSource scores a card; *scan.Service satisfies it.
@@ -531,6 +532,16 @@ func (h *Hub) closeSubLocked(s *Subscription) {
 		if len(set) == 0 {
 			delete(h.subs, s.session)
 		}
+	}
+}
+
+// MembersChanged tells every page watching the session that someone joined
+// or left it, so the pages reload their member list. The streams stay open.
+func (h *Hub) MembersChanged(sessionID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.subsLocked(sessionID) {
+		h.sendLocked(s, Event{Type: EventMembersChanged})
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Perm is a permission a route can require.
@@ -49,6 +50,10 @@ func (s *Server) requirePage(next http.Handler) http.Handler {
 			return
 		}
 		if !ok {
+			// Remember the page (an invite link above all) so login comes back to it.
+			if r.Method == http.MethodGet && safeReturnPath(r.URL.Path) {
+				s.auth.setCookie(w, r, returnCookieName, s.auth.signedValue(r.URL.Path), time.Now().Add(returnTTL))
+			}
 			http.Redirect(w, r, "/auth/login", http.StatusFound)
 			return
 		}

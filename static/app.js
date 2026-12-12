@@ -827,6 +827,8 @@ function connect() {
   es.addEventListener("card", (e) => onCardEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
+  // Someone joined or left this channel: refresh the member list.
+  es.addEventListener("members_changed", () => void loadSession());
   es.addEventListener("error", () => {
     if (state.es !== es) return;
     setConnection("Reconnecting…", false);
