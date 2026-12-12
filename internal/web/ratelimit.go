@@ -104,7 +104,7 @@ func (a *authService) trusted(ip string) bool {
 		return false
 	}
 	addr = addr.Unmap()
-	return a.cfg.TrustedProxies.contains(addr)
+	return a.cfg.TrustedProxies.Contains(addr)
 }
 
 // limiterKey buckets IPv6 clients by /64 (one subscriber typically owns a

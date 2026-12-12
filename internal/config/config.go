@@ -9,7 +9,7 @@ import (
 
 	"github.com/kelseyhightower/envconfig"
 
-	"github.com/Coop25/eve-threat-server/internal/web"
+	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 )
 
 const (
@@ -82,7 +82,7 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)
 		}
 	}
-	if _, err := web.ParseTrustedProxies(c.TrustedProxies); err != nil {
+	if _, err := trustedproxy.Parse(c.TrustedProxies); err != nil {
 		return Config{}, fmt.Errorf("ETS_TRUSTED_PROXIES: %w", err)
 	}
 	if c.R2Z2RPS >= maxR2Z2RPS {

@@ -1,7 +1,11 @@
-package web
+// Package trustedproxy is the set of reverse-proxy peers (ETS_TRUSTED_PROXIES)
+// whose forwarded client-IP header is believed. It imports no project
+// packages so config and web can both use it.
+package trustedproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -37,34 +41,43 @@ const (
 // are allowed because compose service names may contain them.
 var trustedProxyHostname = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\.?$`)
 
-// TrustedProxies is the set of peers (ETS_TRUSTED_PROXIES) whose
-// forwarded client-IP header clientIP believes. Entries are CIDR ranges, bare
+// Set is the set of peers whose forwarded client-IP header is believed. Entries are CIDR ranges, bare
 // addresses, or hostnames. Hostnames are resolved lazily and cached, because
 // the proxy they name (cloudflared in compose) may start after the app and
 // get a new address whenever its container is recreated. A nil set trusts
 // nobody.
-type TrustedProxies struct {
+type Set struct {
 	prefixes []netip.Prefix
 	hosts    []string
 
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error) // overridable in tests
 	now    func() time.Time                                             // overridable in tests
+	// async runs a background refresh; tests run it inline.
+	async func(func())
 
 	mu         sync.Mutex
-	resolved   []netip.Addr
+	resolved   map[string][]netip.Addr // last good addresses per host
 	resolvedAt time.Time
+	done       bool // an initial lookup has completed
 	refreshing atomic.Bool
 }
 
-// ParseTrustedProxies builds the set from ETS_TRUSTED_PROXIES entries,
+// SetLookup replaces the DNS lookup, for tests in other packages.
+func (t *Set) SetLookup(f func(ctx context.Context, host string) ([]netip.Addr, error)) {
+	t.lookup = f
+}
+
+// Parse builds the set from ETS_TRUSTED_PROXIES entries,
 // rejecting anything that is not a CIDR range, an address or a hostname so a
 // typo fails at startup instead of silently trusting nothing.
-func ParseTrustedProxies(entries []string) (*TrustedProxies, error) {
-	t := &TrustedProxies{
+func Parse(entries []string) (*Set, error) {
+	t := &Set{
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		now: time.Now,
+		now:      time.Now,
+		async:    func(f func()) { go f() },
+		resolved: map[string][]netip.Addr{},
 	}
 	for _, raw := range entries {
 		entry := strings.TrimSpace(raw)
@@ -100,8 +113,8 @@ func validTrustedProxyHostname(entry string) bool {
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
-// contains reports whether addr is one of the trusted proxies.
-func (t *TrustedProxies) contains(addr netip.Addr) bool {
+// Contains reports whether addr is one of the trusted proxies.
+func (t *Set) Contains(addr netip.Addr) bool {
 	if t == nil || !addr.IsValid() {
 		return false
 	}
@@ -115,56 +128,83 @@ func (t *TrustedProxies) contains(addr netip.Addr) bool {
 		return false
 	}
 
-	hit, age := t.matchResolved(addr)
+	hit, age, done := t.matchResolved(addr)
+	if !done {
+		// First lookup: nothing cached, so this one request waits on DNS.
+		// Requests that lose the CAS meanwhile fail closed (not trusted)
+		// rather than queueing behind it.
+		if !t.refreshing.CompareAndSwap(false, true) {
+			return false
+		}
+		defer t.refreshing.Store(false)
+		t.resolve()
+		hit, _, _ = t.matchResolved(addr)
+		return hit
+	}
 	if hit && age < trustedProxyResolveTTL {
 		return true
 	}
 	if !hit && age < trustedProxyMissRefresh {
 		return false
 	}
-	// One request re-resolves while the rest carry on with what is cached
-	// rather than queueing behind the lookup.
-	if !t.refreshing.CompareAndSwap(false, true) {
-		return hit
+	// Stale: answer from the cache and refresh in the background, one
+	// refresh at a time, so no request waits on DNS.
+	if t.refreshing.CompareAndSwap(false, true) {
+		t.async(func() {
+			defer t.refreshing.Store(false)
+			t.resolve()
+		})
 	}
-	defer t.refreshing.Store(false)
-	t.resolve()
-	hit, _ = t.matchResolved(addr)
 	return hit
 }
 
 // matchResolved checks addr against the last resolution of the hostname
-// entries and reports how old that resolution is.
-func (t *TrustedProxies) matchResolved(addr netip.Addr) (bool, time.Duration) {
+// entries, and reports how old it is and whether one has completed.
+func (t *Set) matchResolved(addr netip.Addr) (hit bool, age time.Duration, done bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	age := t.now().Sub(t.resolvedAt)
-	for _, candidate := range t.resolved {
-		if candidate == addr {
-			return true, age
+	age = t.now().Sub(t.resolvedAt)
+	for _, addrs := range t.resolved {
+		for _, candidate := range addrs {
+			if candidate == addr {
+				return true, age, t.done
+			}
 		}
 	}
-	return false, age
+	return false, age, t.done
 }
 
-// resolve looks every hostname entry up again. A name that does not resolve
-// (the tunnel profile is not running) contributes nothing, so its old address
-// stops being trusted.
-func (t *TrustedProxies) resolve() {
-	ctx, cancel := context.WithTimeout(context.Background(), trustedProxyLookupTimeout)
-	defer cancel()
-	var resolved []netip.Addr
+// resolve looks every hostname entry up again, each with its own timeout. A
+// definitive "no such host" (the tunnel is not running) drops that host's
+// addresses at once; any other error (timeout, SERVFAIL, network) keeps the
+// last good ones until a lookup succeeds.
+func (t *Set) resolve() {
+	next := map[string][]netip.Addr{}
+	t.mu.Lock()
+	for h, a := range t.resolved {
+		next[h] = a
+	}
+	t.mu.Unlock()
 	for _, host := range t.hosts {
+		ctx, cancel := context.WithTimeout(context.Background(), trustedProxyLookupTimeout)
 		addrs, err := t.lookup(ctx, host)
+		cancel()
 		if err != nil {
+			var dnsErr *net.DNSError
+			if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+				delete(next, host)
+			}
 			continue
 		}
+		var clean []netip.Addr
 		for _, addr := range addrs {
-			resolved = append(resolved, addr.Unmap().WithZone(""))
+			clean = append(clean, addr.Unmap().WithZone(""))
 		}
+		next[host] = clean
 	}
 	t.mu.Lock()
-	t.resolved = resolved
+	t.resolved = next
 	t.resolvedAt = t.now()
+	t.done = true
 	t.mu.Unlock()
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"github.com/Coop25/eve-threat-server/internal/web"
 	"github.com/Coop25/eve-threat-server/internal/zkill"
 	"github.com/Coop25/eve-threat-server/static"
@@ -187,7 +188,7 @@ func listener(l net.Listener, addr string) (net.Listener, error) {
 
 // webDeps builds the web server's dependencies from the configuration.
 func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
-	trusted, err := web.ParseTrustedProxies(cfg.TrustedProxies)
+	trusted, err := trustedproxy.Parse(cfg.TrustedProxies)
 	if err != nil {
 		return web.Deps{}, fmt.Errorf("ETS_TRUSTED_PROXIES: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"io"
 	"net/http"
 	"net/url"
@@ -52,7 +53,7 @@ type AuthConfig struct {
 
 	// TrustedProxies are the peers whose ClientIPHeader (default
 	// CF-Connecting-IP) is believed when rate limiting auth routes.
-	TrustedProxies *TrustedProxies
+	TrustedProxies *trustedproxy.Set
 	ClientIPHeader string
 }
 
