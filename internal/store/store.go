@@ -67,7 +67,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // NewTestStore returns a Store bound to a fresh, fully migrated schema
 // (ets_test_<random>) on ETS_TEST_DATABASE_URL, dropped on cleanup. The test
 // is skipped when the variable is unset.
-func NewTestStore(t *testing.T) *Store {
+func NewTestStore(t testing.TB) *Store {
 	t.Helper()
 	url := os.Getenv("ETS_TEST_DATABASE_URL")
 	if url == "" {
