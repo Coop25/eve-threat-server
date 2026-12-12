@@ -157,8 +157,10 @@ type idName struct {
 	Name string
 }
 
-// resolveCharacters is ResolveNames keeping the canonical name; keyed by lowercased input name.
-func (c *Client) resolveCharacters(ctx context.Context, names []string) (map[string]idName, error) {
+// resolveCharacters is ResolveNames keeping the canonical name; keyed by
+// lowercased input name. onProgress, when set, is called after each batch with
+// the names checked so far and len(names).
+func (c *Client) resolveCharacters(ctx context.Context, names []string, onProgress func(done, total int)) (map[string]idName, error) {
 	out := make(map[string]idName)
 	for start := 0; start < len(names); start += namesChunk {
 		chunk := names[start:min(start+namesChunk, len(names))]
@@ -170,13 +172,16 @@ func (c *Client) resolveCharacters(ctx context.Context, names []string) (map[str
 		}
 		err := c.post(ctx, "/universe/ids/", chunk, &res)
 		if se, ok := err.(*StatusError); ok && se.Status == http.StatusNotFound {
-			continue // nothing resolved
+			err = nil // nothing resolved
 		}
 		if err != nil {
 			return nil, err
 		}
 		for _, ch := range res.Characters {
 			out[strings.ToLower(ch.Name)] = idName{ID: ch.ID, Name: ch.Name}
+		}
+		if onProgress != nil {
+			onProgress(start+len(chunk), len(names))
 		}
 	}
 	return out, nil
@@ -185,7 +190,7 @@ func (c *Client) resolveCharacters(ctx context.Context, names []string) (map[str
 // ResolveNames maps character names to IDs via POST /universe/ids/. The result
 // is keyed by lowercased name; names ESI does not know are absent.
 func (c *Client) ResolveNames(ctx context.Context, names []string) (map[string]int64, error) {
-	res, err := c.resolveCharacters(ctx, names)
+	res, err := c.resolveCharacters(ctx, names, nil)
 	if err != nil {
 		return nil, err
 	}

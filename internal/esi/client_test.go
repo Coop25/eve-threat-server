@@ -384,3 +384,65 @@ func TestErrorLimitDefaultsResetWhenMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestResolverCachedMakesNoESICall(t *testing.T) {
+	f := newFakeESI(t)
+	f.addChar(1, "Alice Pilot", 10, 100)
+	now := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+	r, _ := newResolver(t, f, func() time.Time { return now })
+	ctx := context.Background()
+	if _, _, err := r.Resolve(ctx, []string{"Alice Pilot"}); err != nil {
+		t.Fatal(err)
+	}
+	// Hours later the affiliation is stale; Cached still uses it as it is.
+	now = now.Add(5 * time.Hour)
+	before := f.total()
+	found, missing, err := r.Cached(ctx, []string{"Ghost", "alice pilot", "ALICE PILOT", "ghost", "Bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.total() != before {
+		t.Fatalf("Cached made %d ESI requests", f.total()-before)
+	}
+	if len(found) != 1 || found[0].ID != 1 || found[0].Name != "Alice Pilot" || found[0].CorporationID != 10 {
+		t.Fatalf("found %+v", found)
+	}
+	if fmt.Sprint(missing) != "[Ghost Bob]" {
+		t.Fatalf("missing %v, want [Ghost Bob] (distinct, input order)", missing)
+	}
+}
+
+func TestResolverReportsProgressPerBatch(t *testing.T) {
+	f := newFakeESI(t)
+	f.addChar(1, "Alice Pilot", 10, 0)
+	r, _ := newResolver(t, f, nil)
+	ctx := context.Background()
+	if _, _, err := r.Resolve(ctx, []string{"Alice Pilot"}); err != nil {
+		t.Fatal(err)
+	}
+	// 1,200 new names (three /universe/ids/ batches) plus one cached name.
+	names := []string{"Alice Pilot"}
+	for i := range 1200 {
+		n := fmt.Sprintf("Pilot %d", i)
+		names = append(names, n)
+		if i%2 == 0 {
+			f.addChar(int64(1000+i), n, 10, 0)
+		}
+	}
+	var got [][2]int
+	found, unresolved, err := r.ResolveWithProgress(ctx, names, func(done, total int) { got = append(got, [2]int{done, total}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[[500 1200] [1000 1200] [1200 1200]]"; fmt.Sprint(got) != want {
+		t.Fatalf("progress %v, want %s", got, want)
+	}
+	if len(found) != 601 || len(unresolved) != 600 {
+		t.Fatalf("found %d unresolved %d", len(found), len(unresolved))
+	}
+	// Nothing new to look up: no progress at all.
+	got = nil
+	if _, _, err := r.ResolveWithProgress(ctx, []string{"Alice Pilot"}, func(done, total int) { got = append(got, [2]int{done, total}) }); err != nil || got != nil {
+		t.Fatalf("cached-only progress %v err %v", got, err)
+	}
+}

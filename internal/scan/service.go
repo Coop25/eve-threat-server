@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -26,7 +27,21 @@ const (
 // NameResolver resolves character names; *esi.Resolver satisfies it.
 type NameResolver interface {
 	Resolve(ctx context.Context, names []string) ([]store.Character, []string, error)
+	// Cached returns what the name cache knows, without calling ESI: the
+	// characters found and the names it has not seen.
+	Cached(ctx context.Context, names []string) ([]store.Character, []string, error)
+	// ResolveWithProgress is Resolve reporting names checked at ESI so far
+	// out of the names that needed it.
+	ResolveWithProgress(ctx context.Context, names []string, onProgress func(done, total int)) ([]store.Character, []string, error)
 }
+
+// Progress stages reported by CardWithProgress.
+const (
+	// StageNames: looking up names the server has not seen (done/total).
+	StageNames = "names"
+	// StageHistory: loading and scoring the kill history (0/0).
+	StageHistory = "history"
+)
 
 // Service builds threat cards.
 type Service struct {
@@ -60,11 +75,19 @@ type Card struct {
 	Unresolved []string      `json:"unresolved"`
 	Watch      Watch         `json:"watch"` // IDs on this card, for live re-scoring
 	Hash       string        `json:"hash"`  // sha256 of verdict+rows, to detect changes
+	// Partial marks a card scored from the name cache only (QuickCard); the
+	// final card follows.
+	Partial bool `json:"partial"`
+	// Pending are the names still being looked up on a partial card.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // Row is one pilot on the card, in input order.
 type Row struct {
 	threat.PilotScore
+	// Pending marks a name still being looked up (partial cards only): it is
+	// neither resolved nor unresolved yet, and not scored.
+	Pending          bool   `json:"pending"`
 	CorpName         string `json:"corp_name"`
 	AllianceName     string `json:"alliance_name"`
 	ZkillURL         string `json:"zkill_url"`
@@ -80,8 +103,85 @@ type Watch struct {
 }
 
 // Card resolves the names, loads their kills and scores them. systemID 0
-// means the system is unknown.
+// means the system is unknown. It is CardWithProgress without progress, and
+// logs its timings at debug level (re-scores call it).
 func (s *Service) Card(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
+	return s.card(ctx, names, systemID, set, nil, slog.LevelDebug)
+}
+
+// CardWithProgress is Card reporting its stages: StageNames with the names
+// looked up at ESI so far (only when some names needed ESI), then
+// StageHistory before the kill query. A nil onProgress is allowed. It logs
+// one info line with the counts and timings (no names).
+func (s *Service) CardWithProgress(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int)) (Card, error) {
+	return s.card(ctx, names, systemID, set, onProgress, slog.LevelInfo)
+}
+
+func (s *Service) card(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), logLevel slog.Level) (Card, error) {
+	start := time.Now()
+	needESI := 0
+	found, _, err := s.r.ResolveWithProgress(ctx, names, func(done, total int) {
+		needESI = total
+		if onProgress != nil {
+			onProgress(StageNames, done, total)
+		}
+	})
+	if err != nil {
+		return Card{}, fmt.Errorf("resolve names: %w", err)
+	}
+	resolveTook := time.Since(start)
+	if onProgress != nil {
+		onProgress(StageHistory, 0, 0)
+	}
+	card, t, err := s.build(ctx, names, systemID, set, found, nil)
+	if err != nil {
+		return Card{}, err
+	}
+	cached := distinctNames(names) - needESI
+	slog.Log(ctx, logLevel, "scan: card scored", "names", len(names), "cached", cached, "esi_resolved", len(found)-cached,
+		"resolve", resolveTook.Round(time.Millisecond), "kill_query", t.killQuery.Round(time.Millisecond),
+		"scoring", t.scoring.Round(time.Millisecond))
+	return card, nil
+}
+
+// QuickCard is Card from the name cache alone, with no ESI call: names the
+// cache does not know are pending rows (listed in Pending, not in
+// Unresolved) and the verdict is built from the known capsuleers only. The
+// card is marked Partial.
+func (s *Service) QuickCard(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
+	found, missing, err := s.r.Cached(ctx, names)
+	if err != nil {
+		return Card{}, fmt.Errorf("cached names: %w", err)
+	}
+	pending := make(map[string]bool, len(missing))
+	for _, n := range missing {
+		pending[strings.ToLower(n)] = true
+	}
+	card, _, err := s.build(ctx, names, systemID, set, found, pending)
+	if err != nil {
+		return Card{}, err
+	}
+	card.Partial = true
+	return card, nil
+}
+
+func distinctNames(names []string) int {
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		seen[strings.ToLower(n)] = true
+	}
+	return len(seen)
+}
+
+// buildTimings are how long build's main steps took.
+type buildTimings struct {
+	killQuery, scoring time.Duration
+}
+
+// build scores the names given the resolved characters. Names in pending
+// (lowercased) become pending rows: not scored, not unresolved.
+func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool) (Card, buildTimings, error) {
+	var t buildTimings
 	now := s.now()
 	snap := s.snap.Load()
 	card := Card{SystemID: systemID, Space: threat.UnknownSpace}
@@ -93,10 +193,6 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 		}
 	}
 
-	found, _, err := s.r.Resolve(ctx, names)
-	if err != nil {
-		return Card{}, fmt.Errorf("resolve names: %w", err)
-	}
 	byLower := make(map[string]store.Character, len(found))
 	for _, c := range found {
 		byLower[strings.ToLower(c.Name)] = c
@@ -111,10 +207,17 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	var charIDs, corpIDs, allianceIDs []int64
 	seenC, seenCorp, seenAl := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
 	pilots := make([]threat.PilotInput, 0, len(names))
-	for _, n := range names {
-		c, ok := byLower[strings.ToLower(n)]
+	isPending := make([]bool, len(names))
+	for i, n := range names {
+		lower := strings.ToLower(n)
+		c, ok := byLower[lower]
 		if !ok {
-			card.Unresolved = append(card.Unresolved, n)
+			if pending[lower] {
+				isPending[i] = true
+				card.Pending = append(card.Pending, n)
+			} else {
+				card.Unresolved = append(card.Unresolved, n)
+			}
 			pilots = append(pilots, threat.PilotInput{Name: n})
 			continue
 		}
@@ -138,10 +241,13 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	card.Watch = Watch{Characters: charIDs, Corporations: corpIDs, Alliances: allianceIDs}
 
 	// Kills per pilot.
+	queryStart := time.Now()
 	aks, err := s.st.AttackerKillsSince(ctx, charIDs, since)
 	if err != nil {
-		return Card{}, err
+		return Card{}, t, err
 	}
+	t.killQuery = time.Since(queryStart)
+	scoreStart := time.Now()
 	var near map[int32]int
 	if systemID != 0 && set.NearbyJumps > 0 {
 		near = snap.JumpsWithin(systemID, set.NearbyJumps)
@@ -155,16 +261,16 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 
 	recent, err := s.entityRecent(ctx, corpIDs, allianceIDs, now)
 	if err != nil {
-		return Card{}, err
+		return Card{}, t, err
 	}
 	holes, err := s.st.CoverageHolesAt(ctx, since, now)
 	if err != nil {
-		return Card{}, err
+		return Card{}, t, err
 	}
 
 	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now),
 		CoverageCaution: coverageCaution(holes, since, now), EntityRecent: recent}
-	card.Result = threat.Evaluate(pilots, tctx, set)
+	card.Result = evaluate(pilots, isPending, len(card.Pending), tctx, set)
 
 	// Names and links.
 	ids := make([]int64, 0, len(corpIDs)+len(allianceIDs))
@@ -172,11 +278,11 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	ids = append(ids, allianceIDs...)
 	ent, err := s.st.EntityNames(ctx, ids)
 	if err != nil {
-		return Card{}, err
+		return Card{}, t, err
 	}
 	card.Rows = make([]Row, len(pilots))
 	for i, p := range pilots {
-		row := Row{PilotScore: card.Result.Pilots[i]}
+		row := Row{PilotScore: card.Result.Pilots[i], Pending: isPending[i]}
 		if p.Resolved {
 			row.ZkillURL = zkillURL("character", p.CharacterID)
 			row.CorpName, row.CorpZkillURL = ent[p.CorporationID], zkillURL("corporation", p.CorporationID)
@@ -187,9 +293,46 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 	card.Result.Groups = enrichGroups(card.Result.Groups, pilots, ent)
 	card.Hash, err = hashCard(card.Result.Verdict, card.Rows)
 	if err != nil {
-		return Card{}, err
+		return Card{}, t, err
 	}
-	return card, nil
+	t.scoring = time.Since(scoreStart)
+	return card, t, nil
+}
+
+// evaluate scores the pilots, leaving pending ones (isPending, nPending of
+// them) out of the scoring and the verdict: they come back as unknown,
+// unscored entries in their place.
+func evaluate(pilots []threat.PilotInput, isPending []bool, nPending int, tctx threat.Context, set threat.Settings) threat.Result {
+	if nPending == 0 {
+		return threat.Evaluate(pilots, tctx, set)
+	}
+	scored := make([]threat.PilotInput, 0, len(pilots)-nPending)
+	for i, p := range pilots {
+		if !isPending[i] {
+			scored = append(scored, p)
+		}
+	}
+	res := threat.Evaluate(scored, tctx, set)
+	all := make([]threat.PilotScore, len(pilots))
+	j := 0
+	for i, p := range pilots {
+		if isPending[i] {
+			all[i] = threat.PilotScore{Name: p.Name, Level: threat.LevelUnknown}
+			continue
+		}
+		all[i] = res.Pilots[j]
+		j++
+	}
+	res.Pilots = all
+	lookingUp := fmt.Sprintf("%d %s", nPending, map[bool]string{true: "capsuleer", false: "capsuleers"}[nPending == 1])
+	switch {
+	case len(scored) == 0:
+		res.Verdict.Headline = "Looking up " + lookingUp
+	case res.Verdict.Level == threat.VerdictQuiet:
+		// Not safe yet: the rest of local is still being looked up.
+		res.Verdict.Headline = "Looks quiet so far, looking up " + lookingUp
+	}
+	return res
 }
 
 func zkillURL(kind string, id int64) string {
