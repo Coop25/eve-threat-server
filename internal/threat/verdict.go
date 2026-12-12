@@ -14,7 +14,21 @@ const (
 	minAllianceGroup = 3
 )
 
-var verdictRanks = map[VerdictLevel]int{VerdictUnknown: 0, VerdictQuiet: 1, VerdictCaution: 2, VerdictDanger: 3}
+// Rank orders verdict levels: quiet < unknown < caution < danger. Unknown is
+// not safe, so it ranks above quiet. static/app.js uses the same order.
+func Rank(l VerdictLevel) int {
+	switch l {
+	case VerdictQuiet:
+		return 0
+	case VerdictUnknown:
+		return 1
+	case VerdictCaution:
+		return 2
+	case VerdictDanger:
+		return 3
+	}
+	return 1 // an unrecognised level is treated as unknown
+}
 
 // Evaluate scores every pilot and builds the system verdict. Pilots come
 // back in input order.
@@ -37,7 +51,7 @@ func Evaluate(pilots []PilotInput, ctx Context, s Settings) Result {
 		// Unknown space: score both ways and keep the worse.
 		scores, v = evaluateAs(pilots, kills, ctx, s, boosts, profileGank)
 		ns, nv := evaluateAs(pilots, kills, ctx, s, boosts, profileHunt)
-		if r, nr := verdictRanks[v.Level], verdictRanks[nv.Level]; nr > r || (nr == r && totalScore(ns) > totalScore(scores)) {
+		if r, nr := Rank(v.Level), Rank(nv.Level); nr > r || (nr == r && totalScore(ns) > totalScore(scores)) {
 			scores, v = ns, nv
 		}
 	}

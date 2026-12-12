@@ -506,3 +506,13 @@ func TestUnnamedHullDoesNotPanic(t *testing.T) {
 		t.Fatalf("Reasons = %q", got)
 	}
 }
+
+func TestRankOrder(t *testing.T) {
+	// One order everywhere (the page uses the same): unknown is not safe.
+	order := []VerdictLevel{VerdictQuiet, VerdictUnknown, VerdictCaution, VerdictDanger}
+	for i := 1; i < len(order); i++ {
+		if Rank(order[i]) <= Rank(order[i-1]) {
+			t.Fatalf("Rank(%s)=%d not above Rank(%s)=%d", order[i], Rank(order[i]), order[i-1], Rank(order[i-1]))
+		}
+	}
+}

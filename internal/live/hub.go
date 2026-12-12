@@ -500,23 +500,10 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 		card, scn := r.card, sc
 		h.sendLocked(s, Event{
 			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
-			Raised: had && rank(lvl) > rank(prev.level),
+			Raised: had && threat.Rank(lvl) > threat.Rank(prev.level),
 		})
 	}
 	return first, ok
-}
-
-// rank orders verdict levels: unknown < quiet < caution < danger.
-func rank(l threat.VerdictLevel) int {
-	switch l {
-	case threat.VerdictQuiet:
-		return 1
-	case threat.VerdictCaution:
-		return 2
-	case threat.VerdictDanger:
-		return 3
-	}
-	return 0
 }
 
 // sendLocked delivers without blocking; a page whose buffer is full is

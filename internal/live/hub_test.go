@@ -412,6 +412,16 @@ func TestRaisedFlagOnWorseVerdict(t *testing.T) {
 	if ev := step(threat.VerdictCaution); !ev.Raised {
 		t.Fatal("unknown -> caution not raised")
 	}
+	// Unknown is not safe: it ranks above quiet.
+	if ev := step(threat.VerdictQuiet); ev.Raised {
+		t.Fatal("caution -> quiet raised")
+	}
+	if ev := step(threat.VerdictUnknown); !ev.Raised {
+		t.Fatal("quiet -> unknown not raised")
+	}
+	if ev := step(threat.VerdictQuiet); ev.Raised {
+		t.Fatal("unknown -> quiet raised")
+	}
 }
 
 func TestCardExpiresAfterTTL(t *testing.T) {
