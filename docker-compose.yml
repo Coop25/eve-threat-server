@@ -1,6 +1,7 @@
-# A fixed project name keeps this stack's containers, network and volume
-# (eve-threat-server_postgres_data) separate from other stacks on the same
-# host, whatever folder or UI project it is deployed from.
+# A fixed project name keeps this stack's containers and network separate
+# from other stacks on the same host, whatever folder or UI project it is
+# deployed from. The database volume is named explicitly below, so it stays
+# separate even when a tool overrides the project name (`docker compose -p`).
 name: eve-threat-server
 
 services:
@@ -17,7 +18,7 @@ services:
       timeout: 5s
       retries: 20
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ets-db:/var/lib/postgresql/data
     networks: [ets]
 
   app:
@@ -99,4 +100,5 @@ networks:
         - subnet: 172.28.0.0/24
 
 volumes:
-  postgres_data:
+  ets-db:
+    name: eve-threat-server-db
