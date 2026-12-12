@@ -1019,6 +1019,9 @@ async function start() {
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }
+  // The session box does not wait for the stream; the stream reloads it again
+  // when it opens or the session changes.
+  void loadSession();
   connect();
 }
 

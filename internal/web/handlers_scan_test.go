@@ -80,7 +80,7 @@ func (c *client) openStream() *stream {
 	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
 		c.e.t.Fatalf("content type = %q", ct)
 	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache, no-transform" {
 		c.e.t.Fatalf("cache control = %q", cc)
 	}
 	s := &stream{t: c.e.t, events: make(chan sseEvent, 100)}
@@ -483,5 +483,40 @@ func TestStreamRefusedWhenUserClosedDuringConnect(t *testing.T) {
 	st.closed()
 	if e.hub.HasUserPage(cur.Session, userID) {
 		t.Fatal("a stream opened across CloseUser stayed subscribed")
+	}
+}
+
+// A stream with nothing to send yet still writes a comment straight after its
+// headers: proxies such as the Cloudflare Tunnel hold a response's headers
+// until its first body bytes, so without it the page waited for the first
+// ping (25 s) before it saw the stream open.
+func TestStreamWritesRightAway(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.app.URL+"/api/stream", nil)
+	resp, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache, no-transform" {
+		t.Fatalf("cache control = %q", cc)
+	}
+	first := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(resp.Body).ReadString('\n')
+		first <- line
+	}()
+	select {
+	case line := <-first:
+		if !strings.HasPrefix(line, ":") {
+			t.Fatalf("first line = %q, want an SSE comment", line)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no bytes within 2 s of the stream opening")
 	}
 }
