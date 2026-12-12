@@ -520,8 +520,15 @@ func TestGapRecoveryIsNotRepeatedAfterRestart(t *testing.T) {
 	}
 }
 
+// skipCaughtUp drops caught-up stamps: a test with thousands of 404s would
+// otherwise spend its time writing them.
+type skipCaughtUp struct{ *store.Store }
+
+func (skipCaughtUp) MarkCaughtUp(context.Context, time.Time) error { return nil }
+
 func TestLaterOutageRecordsNewGap(t *testing.T) {
 	h := newHarness(t)
+	h.live = NewLive(h.src, skipCaughtUp{h.st}, func(k killmail.Killmail) { h.kills = append(h.kills, k) }, h.clk.clock())
 	h.seed(t, 10, t0.Add(-30*time.Hour))
 	h.src.pointers = []result{ptr(900), ptr(2000)}
 	h.src.on(10, manyNotFound(5)...)
