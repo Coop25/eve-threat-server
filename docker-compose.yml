@@ -1,3 +1,8 @@
+# A fixed project name keeps this stack's containers, network and volume
+# (eve-threat-server_postgres_data) separate from other stacks on the same
+# host, whatever folder or UI project it is deployed from.
+name: eve-threat-server
+
 services:
   postgres:
     image: postgres:17
