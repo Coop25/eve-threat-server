@@ -43,7 +43,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // without lookup access redirects to /access-needed.
 func (s *Server) requirePage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, ok, err := s.auth.resolveSession(r)
+		sess, ok, err := s.session(w, r)
 		if err != nil {
 			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 			return
@@ -63,7 +63,7 @@ func (s *Server) requirePage(next http.Handler) http.Handler {
 // requireAPI guards JSON endpoints: 401 without a session, 403 without perm.
 func (s *Server) requireAPI(perm Perm, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, ok, err := s.auth.resolveSession(r)
+		sess, ok, err := s.session(w, r)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "session check unavailable")
 			return
@@ -83,7 +83,7 @@ func (s *Server) requireAPI(perm Perm, next http.Handler) http.Handler {
 // requireSession guards endpoints that need only a signed-in user.
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, ok, err := s.auth.resolveSession(r)
+		sess, ok, err := s.session(w, r)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "session check unavailable")
 			return
@@ -111,7 +111,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 // handleAccessNeeded shows the signed-in user's Discord ID with a copy
 // button. Users who already have access are sent to the app.
 func (s *Server) handleAccessNeeded(w http.ResponseWriter, r *http.Request) {
-	sess, ok, err := s.auth.resolveSession(r)
+	sess, ok, err := s.session(w, r)
 	if err != nil {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
@@ -140,4 +140,16 @@ func (s *Server) handleAccessNeeded(w http.ResponseWriter, r *http.Request) {
 
 func withSession(ctx context.Context, s Session) context.Context {
 	return context.WithValue(ctx, sessionCtxKey{}, s)
+}
+
+// session resolves the request's session and, when a session cookie was sent
+// but rejected (revoked, expired, forged), clears it from the browser.
+func (s *Server) session(w http.ResponseWriter, r *http.Request) (Session, bool, error) {
+	sess, ok, err := s.auth.resolveSession(r)
+	if !ok && err == nil {
+		if _, sent := r.Cookie(sessionCookieName); sent == nil {
+			s.auth.clearCookie(w, sessionCookieName)
+		}
+	}
+	return sess, ok, err
 }

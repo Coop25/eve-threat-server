@@ -130,34 +130,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
-	cur, found, err := s.auth.users.GetUser(r.Context(), id)
+	// Merged in SQL so concurrent patches of different fields cannot lose updates.
+	u, err := s.auth.users.PatchUserPermissions(r.Context(), id, body.CanLookup, body.CanManageUsers)
 	if err != nil {
-		log.Printf("get user: %v", err)
-		writeError(w, http.StatusInternalServerError, "failed to update user")
-		return
-	}
-	if !found {
-		writeError(w, http.StatusNotFound, "user not found")
-		return
-	}
-	lookup, manage := cur.CanLookup, cur.CanManageUsers
-	if body.CanLookup != nil {
-		lookup = *body.CanLookup
-	}
-	if body.CanManageUsers != nil {
-		manage = *body.CanManageUsers
-	}
-	if err := s.auth.users.UpdateUserPermissions(r.Context(), id, lookup, manage); err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			writeError(w, http.StatusNotFound, "user not found")
 			return
 		}
 		log.Printf("update user: %v", err)
-		writeError(w, http.StatusInternalServerError, "failed to update user")
-		return
-	}
-	u, _, err := s.auth.users.GetUser(r.Context(), id)
-	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update user")
 		return
 	}

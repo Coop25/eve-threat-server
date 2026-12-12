@@ -27,6 +27,11 @@ type Config struct {
 	SuperAdminUserIDs []string `envconfig:"SUPER_ADMIN_USER_IDS"`
 	CookieSecure      bool     `envconfig:"COOKIE_SECURE"`
 
+	// TrustedProxies are CIDRs/IPs of reverse proxies whose ClientIPHeader
+	// (default CF-Connecting-IP) is believed for per-IP auth rate limits.
+	TrustedProxies []string `envconfig:"TRUSTED_PROXIES"`
+	ClientIPHeader string   `envconfig:"CLIENT_IP_HEADER"`
+
 	R2Z2RPS          float64       `envconfig:"R2Z2_RPS" default:"4"`
 	ZkillAPIInterval time.Duration `envconfig:"ZKILL_API_INTERVAL" default:"2s"`
 	BackfillDays     int           `envconfig:"BACKFILL_DAYS" default:"365"`

@@ -228,3 +228,49 @@ func (s *Store) TouchUser(ctx context.Context, d DiscordUser) (User, bool, error
 	}
 	return u, true, nil
 }
+
+// PatchUserPermissions changes only the non-nil permissions, merged in SQL so
+// concurrent patches of different fields cannot overwrite each other, and
+// bumps session_version. It returns the updated user.
+func (s *Store) PatchUserPermissions(ctx context.Context, userID string, canLookup, canManage *bool) (User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, `
+		UPDATE app_users
+		SET can_lookup = COALESCE($2, can_lookup),
+			can_manage_users = COALESCE($3, can_manage_users),
+			session_version = session_version + 1, updated_at = NOW()
+		WHERE user_id = $1
+		RETURNING `+userColumns, strings.TrimSpace(userID), canLookup, canManage))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrUserNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("patch user permissions: %w", err)
+	}
+	return u, nil
+}
+
+// EnsureUser makes sure a version-tracking row exists without granting
+// anything (both permissions false), so the user's sessions can be revoked.
+// An existing row is left untouched. Used for env-configured super-admins,
+// whose permissions come from configuration, not from this row.
+func (s *Store) EnsureUser(ctx context.Context, userID string) error {
+	id := strings.TrimSpace(userID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin ensure user: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO app_users (user_id, session_version)
+		VALUES ($1, COALESCE((SELECT session_version FROM app_user_readd_required WHERE user_id = $1), 0) + 1)
+		ON CONFLICT (user_id) DO NOTHING`, id); err != nil {
+		return fmt.Errorf("ensure user: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM app_user_readd_required WHERE user_id = $1`, id); err != nil {
+		return fmt.Errorf("clear re-add requirement: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit ensure user: %w", err)
+	}
+	return nil
+}

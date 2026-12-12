@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -72,6 +73,27 @@ func webDeps(cfg config.Config, st *store.Store) web.Deps {
 			SessionSecret:     cfg.SessionSecret,
 			SuperAdminUserIDs: cfg.SuperAdminUserIDs,
 			CookieSecure:      cfg.CookieSecure,
+			TrustedProxies:    trustedProxies(cfg.TrustedProxies),
+			ClientIPHeader:    cfg.ClientIPHeader,
 		},
 	}
+}
+
+// trustedProxies parses CIDRs or bare IPs; invalid entries are logged and skipped.
+func trustedProxies(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(e); err == nil {
+			out = append(out, p)
+		} else if a, err := netip.ParseAddr(e); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		} else {
+			log.Printf("ignoring invalid ETS_TRUSTED_PROXIES entry %q", e)
+		}
+	}
+	return out
 }

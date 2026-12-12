@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -31,6 +33,23 @@ type env struct {
 	srv     *Server
 	removed []string
 	mu      sync.Mutex
+	deps    Deps
+}
+
+func (e *env) removedIDs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.removed...)
+}
+
+// serve starts another app instance on the same store, secret and fake
+// Discord, with the given super-admins (a restart or a second replica).
+func (e *env) serve(supers []string) *httptest.Server {
+	d := e.deps
+	d.Auth.SuperAdminUserIDs = supers
+	ts := httptest.NewServer(NewServer(d))
+	e.t.Cleanup(ts.Close)
+	return ts
 }
 
 // newEnv starts the app against fake Discord token and user endpoints. The
@@ -51,7 +70,7 @@ func newEnv(t *testing.T) *env {
 		}
 	}))
 	t.Cleanup(discord.Close)
-	srv := NewServer(Deps{
+	e.deps = Deps{
 		DB: e.st, Users: e.st,
 		Static: fstest.MapFS{"access-needed.html": {Data: []byte(pageHTML)}},
 		Auth: AuthConfig{
@@ -61,13 +80,15 @@ func newEnv(t *testing.T) *env {
 			AuthorizeURL:      discord.URL + "/authorize",
 			TokenURL:          discord.URL + "/token",
 			UserURL:           discord.URL + "/me",
+			TrustedProxies:    []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")},
 		},
 		OnUserRemoved: func(id string) {
 			e.mu.Lock()
 			e.removed = append(e.removed, id)
 			e.mu.Unlock()
 		},
-	})
+	}
+	srv := NewServer(e.deps)
 	e.srv = srv
 	e.app = httptest.NewServer(srv)
 	t.Cleanup(e.app.Close)
@@ -76,15 +97,29 @@ func newEnv(t *testing.T) *env {
 
 type client struct {
 	*http.Client
-	e *env
+	e  *env
+	ip string // sent as CF-Connecting-IP (the test proxy is trusted)
+}
+
+type ipTransport struct{ c *client }
+
+func (t ipTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.c.ip != "" {
+		r = r.Clone(r.Context())
+		r.Header.Set("CF-Connecting-IP", t.c.ip)
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 func (e *env) newClient() *client {
 	jar, _ := cookiejar.New(nil)
-	return &client{e: e, Client: &http.Client{
+	c := &client{e: e}
+	c.Client = &http.Client{
+		Transport:     ipTransport{c},
 		Jar:           jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	return c
 }
 
 // login runs the OAuth dance as Discord user id and returns the callback response.
@@ -199,8 +234,8 @@ func TestAddUserRejectsNonSnowflake(t *testing.T) {
 
 func TestRemovedUserCannotSelfReturn(t *testing.T) {
 	e := newEnv(t)
-	hooked := 0
-	e.st.OnUserRemoved(func(context.Context, pgx.Tx, string) error { hooked++; return nil })
+	var hooked atomic.Int32
+	e.st.OnUserRemoved(func(context.Context, pgx.Tx, string) error { hooked.Add(1); return nil })
 	admin := e.newClient()
 	admin.login(adminID)
 	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
@@ -210,8 +245,8 @@ func TestRemovedUserCannotSelfReturn(t *testing.T) {
 	c.me()
 
 	admin.mustStatus(204, "DELETE", "/api/admin/users/"+userID, "")
-	if hooked != 1 || len(e.removed) != 1 || e.removed[0] != userID {
-		t.Fatalf("hooks = %d, callbacks = %v", hooked, e.removed)
+	if got := e.removedIDs(); hooked.Load() != 1 || len(got) != 1 || got[0] != userID {
+		t.Fatalf("hooks = %d, callbacks = %v", hooked.Load(), got)
 	}
 	c.mustStatus(401, "GET", "/api/me", "") // old session is dead
 
@@ -269,8 +304,9 @@ func TestSuperAdminFromEnv(t *testing.T) {
 	if lookup, manage, super := c.me(); !lookup || !manage || !super {
 		t.Fatalf("super-admin = %v %v %v", lookup, manage, super)
 	}
-	if users, _ := e.st.ListUsers(context.Background()); len(users) != 0 {
-		t.Fatal("test expects no app_users row for the super-admin")
+	// The version-tracking row grants nothing by itself; permissions come from env.
+	if u, found, _ := e.st.GetUser(context.Background(), adminID); !found || u.CanLookup || u.CanManageUsers {
+		t.Fatalf("super-admin row = %+v found=%v", u, found)
 	}
 	if body := c.mustStatus(200, "GET", "/api/admin/users", ""); !strings.Contains(body, adminID) || !strings.Contains(body, `"is_super_admin":true`) {
 		t.Fatalf("list = %s", body)
@@ -386,4 +422,108 @@ func TestRequirePageAndAPIGuards(t *testing.T) {
 		t.Fatalf("body = %q", body)
 	}
 	c.mustStatus(200, "GET", "/test/api", "")
+}
+
+func TestLoginFloodDoesNotBlockOthers(t *testing.T) {
+	e := newEnv(t)
+	flooder := e.newClient()
+	flooder.ip = "198.51.100.1"
+	limited := 0
+	for i := 0; i < 5000; i++ {
+		resp, err := flooder.Get(e.app.URL + "/auth/login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Fatal("per-IP limit never kicked in")
+	}
+	other := e.newClient()
+	other.ip = "198.51.100.2"
+	if cb := other.login(userID); cb.Header.Get("Location") != "/access-needed" {
+		t.Fatalf("other client login -> %d %q", cb.StatusCode, cb.Header.Get("Location"))
+	}
+}
+
+func TestOAuthStateSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	resp, _ := c.Get(e.app.URL + "/auth/login")
+	_ = resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	// The callback lands on a different instance with no shared memory.
+	second := e.serve([]string{adminID})
+	appURL, _ := url.Parse(e.app.URL)
+	secondURL, _ := url.Parse(second.URL)
+	c.Jar.SetCookies(secondURL, c.Jar.Cookies(appURL))
+	cb, err := c.Get(second.URL + "/auth/callback?code=" + userID + "&state=" + loc.Query().Get("state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cb.Body.Close()
+	if cb.StatusCode != 302 {
+		t.Fatalf("callback on second instance = %d", cb.StatusCode)
+	}
+}
+
+func TestSuperAdminLogoutRevokes(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	c.login(adminID)
+	appURL, _ := url.Parse(e.app.URL)
+	stolen := e.newClient()
+	stolen.Jar.SetCookies(appURL, c.Jar.Cookies(appURL))
+	stolen.mustStatus(200, "GET", "/api/me", "")
+	c.mustStatus(303, "POST", "/auth/logout", "")
+	stolen.mustStatus(401, "GET", "/api/me", "")
+}
+
+func TestSuperAdminRemovedFromEnvLosesAccess(t *testing.T) {
+	e := newEnv(t)
+	c := e.newClient()
+	c.login(adminID)
+	appURL, _ := url.Parse(e.app.URL)
+	// Same store, but the ID is gone from ETS_SUPER_ADMIN_USER_IDS.
+	noAdmins := e.serve(nil)
+	noURL, _ := url.Parse(noAdmins.URL)
+	c.Jar.SetCookies(noURL, c.Jar.Cookies(appURL))
+	resp, err := c.Get(noAdmins.URL + "/api/admin/users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("ex-super-admin admin API = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestRejectedSessionCookieIsCleared(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c := e.newClient()
+	c.login(userID)
+	admin.mustStatus(204, "DELETE", "/api/admin/users/"+userID, "")
+	resp, err := c.Get(e.app.URL + "/api/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	cleared := false
+	for _, ck := range resp.Cookies() {
+		if ck.Name == sessionCookieName && ck.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("rejected session cookie was not cleared")
+	}
 }

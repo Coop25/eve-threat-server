@@ -71,3 +71,44 @@ func TestTouchUnknownUserGrantsNothing(t *testing.T) {
 		t.Fatal("touch must not create a row")
 	}
 }
+
+func TestPatchUserPermissionsKeepsUnsetFields(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	const id = "123456789012345678"
+	if _, err := s.AddUser(ctx, id, true, false); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	u, err := s.PatchUserPermissions(ctx, id, nil, &yes)
+	if err != nil || !u.CanLookup || !u.CanManageUsers || u.SessionVersion != 2 {
+		t.Fatalf("patch = %+v, %v", u, err)
+	}
+	if _, err := s.PatchUserPermissions(ctx, "999999999999999999", &yes, nil); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("patch unknown = %v", err)
+	}
+}
+
+func TestEnsureUserCreatesPermissionlessRow(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	const id = "123456789012345678"
+	for i := 0; i < 2; i++ {
+		if err := s.EnsureUser(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, found, _ := s.GetUser(ctx, id)
+	if !found || u.CanLookup || u.CanManageUsers || u.SessionVersion != 1 {
+		t.Fatalf("ensure = %+v found=%v", u, found)
+	}
+	if _, err := s.AddUser(ctx, id, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureUser(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := s.GetUser(ctx, id); !u.CanLookup {
+		t.Fatal("ensure must not reset existing permissions")
+	}
+}

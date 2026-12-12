@@ -12,9 +12,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/store"
@@ -26,7 +27,6 @@ const (
 
 	defaultSessionDuration = 7 * 24 * time.Hour
 	stateTTL               = 10 * time.Minute
-	maxPendingStates       = 4096
 
 	defaultAuthorizeURL = "https://discord.com/oauth2/authorize"
 	defaultTokenURL     = "https://discord.com/api/oauth2/token"
@@ -50,6 +50,11 @@ type AuthConfig struct {
 	TokenURL     string
 	UserURL      string
 	HTTPClient   *http.Client
+
+	// TrustedProxies are the peers whose ClientIPHeader (default
+	// CF-Connecting-IP) is believed when rate limiting auth routes.
+	TrustedProxies []netip.Prefix
+	ClientIPHeader string
 }
 
 // Session is the signed-in user for the current request.
@@ -96,9 +101,6 @@ type authService struct {
 	client *http.Client
 	users  UserStore
 	admins map[string]bool
-
-	mu            sync.Mutex
-	pendingStates map[string]time.Time
 }
 
 // UserStore is the slice of the store the web layer needs.
@@ -106,10 +108,11 @@ type UserStore interface {
 	GetUser(ctx context.Context, userID string) (store.User, bool, error)
 	ListUsers(ctx context.Context) ([]store.User, error)
 	AddUser(ctx context.Context, userID string, canLookup, canManage bool) (store.User, error)
-	UpdateUserPermissions(ctx context.Context, userID string, canLookup, canManage bool) error
 	RemoveUser(ctx context.Context, userID string) error
 	BumpSessionVersion(ctx context.Context, userID string) error
 	TouchUser(ctx context.Context, d store.DiscordUser) (store.User, bool, error)
+	EnsureUser(ctx context.Context, userID string) error
+	PatchUserPermissions(ctx context.Context, userID string, canLookup, canManage *bool) (store.User, error)
 }
 
 func newAuthService(cfg AuthConfig, users UserStore) *authService {
@@ -137,7 +140,7 @@ func newAuthService(cfg AuthConfig, users UserStore) *authService {
 	}
 	return &authService{
 		cfg: cfg, secret: []byte(cfg.SessionSecret), client: client, users: users,
-		admins: admins, pendingStates: map[string]time.Time{},
+		admins: admins,
 	}
 }
 
@@ -216,26 +219,22 @@ func (a *authService) readCookie(r *http.Request, name string) (string, bool) {
 	return string(b), true
 }
 
-// rememberState records a pending OAuth state; false when too many are open.
-func (a *authService) rememberState(state string) bool {
-	now := time.Now()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for s, exp := range a.pendingStates {
-		if now.After(exp) {
-			delete(a.pendingStates, s)
-		}
+// newState returns a fresh OAuth state and the signed cookie value that
+// binds it to this browser. The cookie carries the nonce and its expiry under
+// the HMAC, so no server-side state exists to exhaust or lose on restart.
+func (a *authService) newState() (state, cookie string, err error) {
+	state, err = randomToken(32)
+	if err != nil {
+		return "", "", err
 	}
-	if len(a.pendingStates) >= maxPendingStates {
-		return false
-	}
-	a.pendingStates[state] = now.Add(stateTTL)
-	return true
+	exp := time.Now().Add(stateTTL).Unix()
+	return state, a.signedValue(state + "|" + strconv.FormatInt(exp, 10)), nil
 }
 
-// consumeState checks the callback's state against the signed cookie that
-// binds it to the initiating browser, then spends it (single use).
-func (a *authService) consumeState(r *http.Request) bool {
+// checkState verifies the callback's state against the signed state cookie
+// (matching nonce, unexpired). The handler clears the cookie either way, so a
+// browser cannot reuse it.
+func (a *authService) checkState(r *http.Request) bool {
 	q := strings.TrimSpace(r.URL.Query().Get("state"))
 	if q == "" {
 		return false
@@ -244,14 +243,16 @@ func (a *authService) consumeState(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	if v, ok := a.verifySignedValue(signed); !ok || v != q {
+	v, ok := a.verifySignedValue(signed)
+	if !ok {
 		return false
 	}
-	a.mu.Lock()
-	exp, ok := a.pendingStates[q]
-	delete(a.pendingStates, q)
-	a.mu.Unlock()
-	return ok && time.Now().Before(exp)
+	nonce, expStr, ok := strings.Cut(v, "|")
+	exp, err := strconv.ParseInt(expStr, 10, 64)
+	if !ok || err != nil || time.Now().Unix() >= exp {
+		return false
+	}
+	return hmac.Equal([]byte(nonce), []byte(q))
 }
 
 func (a *authService) issueToken(c sessionClaims) (string, error) {
@@ -301,6 +302,13 @@ func (a *authService) completeLogin(ctx context.Context, d discordProfile) (toke
 	if d.Avatar != "" {
 		avatar = "https://cdn.discordapp.com/avatars/" + d.ID + "/" + d.Avatar + ".png"
 	}
+	// Super-admin permissions come from configuration, but a version-tracking
+	// row (no permissions of its own) lets logout and bumps revoke sessions.
+	if a.isSuperAdmin(d.ID) {
+		if err = a.users.EnsureUser(ctx, d.ID); err != nil {
+			return "", time.Time{}, u, false, err
+		}
+	}
 	u, known, err = a.users.TouchUser(ctx, store.DiscordUser{ID: d.ID, Username: name, AvatarURL: avatar})
 	if err != nil {
 		return "", time.Time{}, u, false, err
@@ -344,8 +352,10 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 		if rec.Username != "" {
 			s.Username, s.AvatarURL = rec.Username, rec.AvatarURL
 		}
-	} else if c.SessionVersion != 0 {
+	} else if c.SessionVersion != 0 || a.isSuperAdmin(c.Subject) {
 		// A version-N token for a row that no longer exists: removed.
+		// Super-admins always have a row (see completeLogin), so a row-less
+		// one holds a pre-row token that cannot be revoked.
 		return Session{}, false, nil
 	}
 	if a.isSuperAdmin(c.Subject) {

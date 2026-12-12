@@ -31,6 +31,7 @@ type Server struct {
 	deps    Deps
 	mux     *http.ServeMux
 	auth    *authService
+	limiter *rateLimiter
 	handler http.Handler
 }
 
@@ -40,6 +41,7 @@ func NewServer(deps Deps) *Server {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)
+		s.limiter = newRateLimiter()
 		s.routeAuth()
 	}
 	// Refuses cross-site state-changing requests (Origin / Sec-Fetch-Site).
@@ -48,8 +50,8 @@ func NewServer(deps Deps) *Server {
 }
 
 func (s *Server) routeAuth() {
-	s.mux.HandleFunc("GET /auth/login", s.handleLogin)
-	s.mux.HandleFunc("GET /auth/callback", s.handleCallback)
+	s.mux.Handle("GET /auth/login", s.rateLimitByIP(s.handleLogin))
+	s.mux.Handle("GET /auth/callback", s.rateLimitByIP(s.handleCallback))
 	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /access-needed", s.handleAccessNeeded)
 	s.mux.Handle("GET /api/me", s.requireSession(http.HandlerFunc(s.handleMe)))

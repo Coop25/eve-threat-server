@@ -12,18 +12,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "discord login is not configured")
 		return
 	}
-	state, err := randomToken(32)
+	state, cookie, err := s.auth.newState()
 	if err != nil {
 		log.Printf("create oauth state failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to start login")
 		return
 	}
-	if !s.auth.rememberState(state) {
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusTooManyRequests, "too many pending logins; try again shortly")
-		return
-	}
-	s.auth.setCookie(w, stateCookieName, s.auth.signedValue(state), time.Now().Add(stateTTL))
+	s.auth.setCookie(w, stateCookieName, cookie, time.Now().Add(stateTTL))
 	http.Redirect(w, r, s.auth.loginURL(state), http.StatusFound)
 }
 
@@ -35,7 +30,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	// Set before any error or redirect commits the response.
 	s.auth.clearCookie(w, stateCookieName)
 
-	if !s.auth.consumeState(r) {
+	if !s.auth.checkState(r) {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
@@ -76,7 +71,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 // handleLogout is POST-only (cross-site POSTs are refused by
 // CrossOriginProtection): it revokes every session the user has.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if sess, ok, _ := s.auth.resolveSession(r); ok {
+	if sess, ok, _ := s.session(w, r); ok {
 		if err := s.auth.users.BumpSessionVersion(r.Context(), sess.UserID); err != nil {
 			log.Printf("revoke sessions on logout failed for user %s: %v", sess.UserID, err)
 		}
