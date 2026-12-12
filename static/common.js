@@ -72,24 +72,20 @@ async function api(url, init) {
 let notifyTimer = 0;
 
 /**
- * Shows a status message in #notice. Where #notice is a .toast (the scan
- * page) it pops up and hides itself after a few seconds.
+ * Shows a status message in #notice. #notice is a .toast on every page: it
+ * pops up and hides itself after a few seconds.
  * @param {string} msg @param {boolean} [isError]
  */
 function notify(msg, isError) {
   const el = byId("notice");
   if (!el) return;
   el.textContent = msg;
-  if (typeof el.className === "string" && /\btoast\b/.test(el.className)) {
-    el.className = isError ? "toast bad" : "toast";
-    el.hidden = !msg;
-    clearTimeout(notifyTimer);
-    notifyTimer = setTimeout(() => {
-      el.hidden = true;
-    }, isError ? 6000 : 3000);
-    return;
-  }
-  el.className = isError ? "notice error" : "notice";
+  el.className = isError ? "toast bad" : "toast";
+  el.hidden = !msg;
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => {
+    el.hidden = true;
+  }, isError ? 6000 : 3000);
 }
 
 /**

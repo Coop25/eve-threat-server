@@ -205,5 +205,9 @@ node --test scripts/*.test.cjs
 npx --yes -p typescript@5.9.3 tsc -p tsconfig.json
 ```
 
+To look at the pages without Discord login or a database, run
+`node scripts/preview.cjs` and open http://localhost:5180 (`/`, `/profile`,
+`/admin` with fixture data).
+
 Releases: pushing a `vX.Y.Z` tag publishes that image version; every push to
 `master` publishes `latest` (`.github/workflows/docker-publish.yml`).

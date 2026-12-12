@@ -726,6 +726,8 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
 @media (max-width: 620px) {
   .topbar .who .uname { display: none; }
   .page-h h1 { font-size: 28px; }
+  .pf-table { min-width: 0; }
+  .pf-table th, .pf-table td { padding-left: 8px; padding-right: 8px; }
   .tok-form { flex-wrap: wrap; }
   .tok-form .field { flex-basis: 100%; }
   .tok-form .btn-primary { width: 100%; }
@@ -897,5 +899,4 @@ main.page.ad { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding: 
   .htiles { grid-template-columns: 1fr; }
   .htile:last-child { grid-column: auto; }
   .ad-side { grid-template-columns: 1fr; }
-  .topbar .who .uname { display: none; }
 }

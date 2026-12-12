@@ -141,13 +141,13 @@
     const resolved = rows.filter((r) => r.resolved);
     const unresolved = rows.length - resolved.length;
     const v = { level: "quiet", headline: "", driving: [], reasons: [], coverage_warning: coverage ? "History incomplete for this window. Kills may be missing" : "" };
-    if (!resolved.length) return Object.assign(v, { level: "unknown", headline: "Unknown: no pilots resolved" });
+    if (!resolved.length) return Object.assign(v, { level: "unknown", headline: "Unknown: no capsuleers resolved" });
     const top = resolved.reduce((t, r) => (LEVEL_RANK[r.level] > LEVEL_RANK[t] ? r.level : t), "low");
     if (top !== "high" && top !== "caution") {
       if (unresolved) {
         return Object.assign(v, {
-          level: "caution", headline: "Caution: " + unresolved + " " + plural(unresolved, "pilot", "pilots") + " not resolved",
-          reasons: [unresolved + " " + plural(unresolved, "pilot", "pilots") + " not resolved, no kill data for them"],
+          level: "caution", headline: "Caution: " + unresolved + " " + plural(unresolved, "capsuleer", "capsuleers") + " not resolved",
+          reasons: [unresolved + " " + plural(unresolved, "capsuleer", "capsuleers") + " not resolved, no kill data for them"],
         });
       }
       if (coverage) return Object.assign(v, { level: "caution", headline: "Caution: kill history incomplete" });
@@ -157,7 +157,7 @@
     const n = driving.length;
     if (top === "caution") {
       v.level = "caution";
-      v.headline = "Caution: " + n + " " + plural(n, "pilot", "pilots") + " worth watching";
+      v.headline = "Caution: " + n + " " + plural(n, "capsuleer", "capsuleers") + " worth watching";
     } else {
       v.level = "danger";
       v.headline = space === "highsec" && driving.every((d) => d.ganker) ? "Danger: gankers in local" : "Danger: " + n + " likely " + plural(n, "hunter", "hunters");
@@ -168,7 +168,7 @@
         if (i < d.reasons.length && v.reasons.length < 3) v.reasons.push(d.name + ": " + d.reasons[i]);
       }
     }
-    if (unresolved && v.reasons.length < 3) v.reasons.push(unresolved + " " + plural(unresolved, "pilot", "pilots") + " not resolved, no kill data for them");
+    if (unresolved && v.reasons.length < 3) v.reasons.push(unresolved + " " + plural(unresolved, "capsuleer", "capsuleers") + " not resolved, no kill data for them");
     return v;
   }
 

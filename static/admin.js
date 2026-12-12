@@ -236,8 +236,11 @@ function renderHealth(h, updatedAt) {
     });
   }
   let missing = 0;
+  /** @type {number[]} */
+  const gapSecs = [];
   for (const g of gaps) {
     const secs = Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0;
+    gapSecs.push(secs);
     missing += secs;
     problems.push({
       level: "caution", title: "Killmail history has a coverage gap",
@@ -306,9 +309,9 @@ function renderHealth(h, updatedAt) {
     gaps.length ? "caution" : "quiet", "Coverage gaps", gaps.length ? gaps.length + " open" : "None",
     gaps.length
       ? '<div class="ht-val vc">' + escapeHtml(formatDuration(missing)) + "<small>missing</small></div>" +
-        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g) =>
+        '<ul class="ad-gaps">' + gaps.map((/** @type {any} */ g, /** @type {number} */ i) =>
           "<li><span>" + escapeHtml(formatWhen(g.from)) + " → " + escapeHtml(formatWhen(g.to)) + "</span><b>" +
-          escapeHtml(formatDuration(Math.max(0, (new Date(g.to).getTime() - new Date(g.from).getTime()) / 1000) || 0)) + "</b></li>").join("") + "</ul>"
+          escapeHtml(formatDuration(gapSecs[i])) + "</b></li>").join("") + "</ul>"
       : '<div class="ht-val">0<small>gaps</small></div>',
     gaps.length ? "Verdicts on capsuleers active then may be too low." : "Every stretch of history has killmails.",
   );
