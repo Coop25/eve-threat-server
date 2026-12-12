@@ -1,169 +1,19 @@
 // @ts-check
-// Main scan screen: live threat cards for the caller's current session.
+// Main scan screen: the sidebar, the live systems and the selected system's
+// detail for the caller's current session.
 //
-// The pure functions at the top (renderCard, tabTitle,
-// sortCards, shouldAlert, sessionLabel) touch no DOM and are tested by
-// scripts/app.test.cjs. Shared helpers (escapeHtml, api, notify, ...) live in
-// common.js. The page wiring below them only runs on the main page.
+// The pure functions at the top (tabTitle, shouldAlert, desktopState,
+// renderSessionBlock) touch no DOM and are tested by scripts/app.test.cjs.
+// The HTML builders for tiles and the detail live in scan-render.js, the
+// order/selection/raised helpers in scan-state.js, and shared helpers
+// (escapeHtml, api, notify, ...) in common.js. The page wiring below only
+// runs on the main page; the stream handlers (onCardEvent, onExpiredEvent,
+// onStreamOpen) only touch `state` and call renderAll, so tests drive them.
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
-const ZKILL_PREFIX = "https://zkillboard.com/";
-
-/** Same order as threat.Rank on the server: unknown is not safe, so it outranks quiet. */
-const VERDICT_RANK = { quiet: 0, unknown: 1, caution: 2, danger: 3 };
-const VERDICT_LABEL = { danger: "DANGER", caution: "CAUTION", quiet: "QUIET", unknown: "UNKNOWN" };
-const LEVEL_RANK = { low: 0, unknown: 1, caution: 2, high: 3 };
-const LEVEL_LABEL = { high: "HIGH", caution: "CAUTION", low: "LOW", unknown: "UNKNOWN" };
-
-/**
- * Anchor to zKillboard when the server gave a zKill URL, else plain text.
- * @param {string} text
- * @param {string | undefined} url
- * @returns {string}
- */
-function zkillLink(text, url) {
-  if (!text) return "";
-  if (typeof url === "string" && url.startsWith(ZKILL_PREFIX)) {
-    return '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(text) + "</a>";
-  }
-  return escapeHtml(text);
-}
-
-/** @param {any} card */
-function verdictOf(card) {
-  const v = card && card.result && card.result.verdict;
-  return v || { level: "unknown", headline: "", driving: [], reasons: [], coverage_warning: "" };
-}
-
-/**
- * Who scanned, as shown in the card header.
- * @param {any} scan
- * @param {string} [meId]
- */
-function scannedBy(scan, meId) {
-  if (!scan) return "";
-  if (meId && scan.submitted_by === meId) return "you";
-  return scan.scanner_character || scan.submitted_by_name || "";
-}
-
-/** @param {any} card */
-function securityText(card) {
-  if (!card || card.space === "unknown" || !card.space) return "";
-  if (card.space === "wormhole") return "wormhole";
-  return Number(card.security).toFixed(1) + " " + card.space;
-}
-
-/**
- * HTML for one system card. `card` is the server's card plus an optional
- * client-side `scan` (who/when) and `flash` (rows changed for the worse).
- * @param {any} card
- * @param {{ now?: number, meId?: string }} [opts]
- * @returns {string}
- */
-function renderCard(card, opts) {
-  const now = opts && opts.now;
-  const verdict = verdictOf(card);
-  const level = Object.prototype.hasOwnProperty.call(VERDICT_RANK, verdict.level) ? verdict.level : "unknown";
-  const driving = new Set(verdict.driving || []);
-  const rows = (card.rows || []).slice().sort(compareRows);
-
-  const sysName = card.system_name || (card.system_id ? "System " + card.system_id : "Unknown system");
-  const sec = securityText(card);
-  const by = scannedBy(card.scan, opts && opts.meId);
-  const created = card.scan && card.scan.created_at;
-  let head = '<h2 class="sys">' + escapeHtml(sysName) + (sec ? ' <span class="sec">(' + escapeHtml(sec) + ")</span>" : "") + "</h2>";
-  if (by) head += '<span class="by"> · scanned by ' + escapeHtml(by) + "</span>";
-  if (created) {
-    head += ' · <time class="age" data-age="' + escapeHtml(created) + '" datetime="' + escapeHtml(created) + '">' +
-      escapeHtml(formatAge(created, now)) + "</time>";
-  }
-
-  let html = '<article class="card level-' + level + '" data-system="' + escapeHtml(card.system_id) + '">';
-  html += '<header class="card-head">' + head + "</header>";
-  html += '<div class="verdict verdict-' + level + '" role="status"><span class="badge">' + VERDICT_LABEL[level] + "</span>" +
-    '<span class="headline">' + escapeHtml(verdict.headline) + "</span></div>";
-
-  const drivers = (card.rows || []).filter((r) => driving.has(r.character_id)).map((r) => r.name);
-  if (drivers.length || (verdict.reasons || []).length) {
-    html += '<div class="why">';
-    if (drivers.length) html += '<p class="drivers">Driving: ' + drivers.map(escapeHtml).join(", ") + "</p>";
-    if ((verdict.reasons || []).length) {
-      html += '<ul class="reasons">' + verdict.reasons.map((r) => "<li>" + escapeHtml(r) + "</li>").join("") + "</ul>";
-    }
-    html += "</div>";
-  }
-  if (verdict.coverage_warning) {
-    html += '<p class="coverage" role="alert"><span class="warn" aria-hidden="true">⚠</span> ' + escapeHtml(verdict.coverage_warning) + "</p>";
-  }
-
-  if (rows.length) {
-    html += '<div class="table-wrap"><table class="pilots"><thead><tr><th>Pilot</th><th>Corp / Alliance</th>' +
-      '<th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-    for (const r of rows) html += renderRow(r, card.flash && driving.has(r.character_id), now);
-    html += "</tbody></table></div>";
-  }
-  if ((card.unresolved || []).length) {
-    html += '<p class="unresolved"><strong>Unresolved (not found, not safe):</strong> ' +
-      card.unresolved.map(escapeHtml).join(", ") + "</p>";
-  }
-  return html + "</article>";
-}
-
-/**
- * @param {any} a
- * @param {any} b
- */
-function compareRows(a, b) {
-  const la = LEVEL_RANK[a.level] ?? 1;
-  const lb = LEVEL_RANK[b.level] ?? 1;
-  if (la !== lb) return lb - la;
-  return (b.score || 0) - (a.score || 0);
-}
-
-/**
- * @param {any} r
- * @param {boolean} flash
- * @param {number | undefined} now
- */
-function renderRow(r, flash, now) {
-  const level = Object.prototype.hasOwnProperty.call(LEVEL_RANK, r.level) ? r.level : "unknown";
-  const orgs = [];
-  if (r.corp_name) orgs.push(zkillLink(r.corp_name, r.corp_zkill_url));
-  if (r.alliance_name) orgs.push(zkillLink(r.alliance_name, r.alliance_zkill_url));
-  const tags = [];
-  if (r.hunter) tags.push("hunter");
-  if (r.ganker) tags.push("ganker");
-  const name = r.resolved === false ? escapeHtml(r.name) + ' <span class="tag">unresolved</span>' : zkillLink(r.name, r.zkill_url);
-  return '<tr class="row-' + level + (flash ? " flash" : "") + '">' +
-    '<td class="pilot">' + name + "</td>" +
-    '<td class="orgs">' + (orgs.join(" / ") || "—") + "</td>" +
-    '<td class="num">' + escapeHtml(r.kills ?? 0) + "</td>" +
-    '<td class="num">' + escapeHtml(r.ganks ?? 0) + "</td>" +
-    "<td>" + (r.last_kill ? '<time class="age" data-age="' + escapeHtml(r.last_kill) + '">' + escapeHtml(formatAge(r.last_kill, now)) + "</time>" : "none in window") + "</td>" +
-    '<td><span class="level level-' + level + '">' + LEVEL_LABEL[level] + "</span>" +
-    (tags.length ? ' <span class="tag">' + escapeHtml(tags.join(", ")) + "</span>" : "") + "</td></tr>";
-}
-
-/**
- * Newest scan first; cards without a scan time sort last. Does not mutate.
- * @param {any[]} cards
- * @returns {any[]}
- */
-function sortCards(cards) {
-  /** @param {any} c */
-  const at = (c) => {
-    const t = c && c.scan && c.scan.created_at ? new Date(c.scan.created_at).getTime() : NaN;
-    return Number.isNaN(t) ? -Infinity : t;
-  };
-  return cards.slice().sort((a, b) => {
-    const d = at(b) - at(a);
-    if (d !== 0 && !Number.isNaN(d)) return d;
-    return (a.system_id || 0) - (b.system_id || 0);
-  });
-}
 
 /**
  * Tab title from the worst verdict across the cards, e.g. "⚠ 2 HIGH · Tama".
@@ -211,29 +61,137 @@ function shouldAlert(event, settings) {
   return Boolean(event.isNew || event.raised);
 }
 
+// ---------------------------------------------------------------------------
+// Sidebar: session block and desktop indicator (pure, tested).
+
+/** A desktop token used this recently means the desktop app is running. */
+const DESKTOP_RECENT_MS = 10 * 60 * 1000;
+/** How often the desktop indicator re-reads the tokens. */
+const DESKTOP_POLL_MS = 60 * 1000;
+/** Member avatars cycle through this many token colors (.av-0 … .av-7). */
+const AVATAR_COLORS = 8;
+/** How long the Copy button says "Copied". */
+const COPIED_MS = 1600;
+
+const LINK_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.3-1.3a2.6 2.6 0 013.6 3.6L10.6 8M9 11.5l-1.3 1.3a2.6 2.6 0 01-3.6-3.6L5.4 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const PEOPLE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="11" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3M7.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+
 /**
- * The session bar's label: always says which session you are in.
- * @param {{ shared?: boolean, is_owner?: boolean, owner_name?: string, member_count?: number } | null} cur
+ * "on" when any of the user's desktop tokens was used in the last 10 minutes.
+ * @param {any[] | null | undefined} tokens GET /api/tokens `tokens`
+ * @param {number} now epoch ms
+ * @returns {"on" | "off"}
+ */
+function desktopState(tokens, now) {
+  for (const t of tokens || []) {
+    const at = t && t.last_used_at ? Date.parse(t.last_used_at) : NaN;
+    if (!Number.isNaN(at) && now - at <= DESKTOP_RECENT_MS) return "on";
+  }
+  return "off";
+}
+
+/** @param {string} name */
+function initials(name) {
+  const letters = String(name || "").replace(/[^A-Za-z0-9]/g, "");
+  return (letters.slice(0, 2) || "?").toUpperCase();
+}
+
+/**
+ * One member chip; the viewer's own chip is marked owner (only the owner
+ * gets the member list).
+ * @param {any} m {user_id, username}
+ * @param {number} i
+ * @param {string} meId
+ */
+function memberChip(m, i, meId) {
+  const name = (m && (m.username || m.user_id)) || "unknown";
+  return '<li><span class="av av-' + (i % AVATAR_COLORS) + '" aria-hidden="true">' + escapeHtml(initials(name)) + "</span>" +
+    escapeHtml(name) + (m && m.user_id === meId ? ' <span class="own">owner</span>' : "") + "</li>";
+}
+
+/**
+ * The sidebar's session block for GET /api/sessions/current. The #conn
+ * status in its header is filled in by the page.
+ * @param {any} cur
+ * @param {string} meId
  * @returns {string}
  */
-function sessionLabel(cur) {
-  if (!cur) return "Loading session…";
-  if (!cur.shared) return "Personal session";
-  const owner = (cur.owner_name || "unknown") + (cur.is_owner ? " (you)" : "");
-  const n = cur.member_count || 0;
-  return "Channel (owner: " + owner + ") · " + n + " member" + (n === 1 ? "" : "s");
+function renderSessionBlock(cur, meId) {
+  const live = '<span class="live bad" id="conn" role="status">Connecting…</span>';
+  if (!cur) {
+    return '<section class="block" id="session" aria-label="Session"><div class="block-h"><span>Session</span>' + live + "</div>" +
+      '<div class="block-b"><p class="ch-sub">Loading session…</p></div></section>';
+  }
+  if (!cur.shared) {
+    return '<section class="block" id="session" aria-labelledby="ps-title">' +
+      '<div class="block-h"><span>Personal session</span>' + live + "</div>" +
+      '<div class="block-b"><h2 class="ch-name" id="ps-title">Just you</h2>' +
+      '<p class="ch-sub">Scans are visible only to you.</p>' +
+      '<button class="btn btn-primary btn-block" id="share" type="button">' + PEOPLE_ICON + "Share as channel</button>" +
+      '<p class="personal-note">Turns this session into a channel you own. You get an invite link; everyone who joins sees each other\'s scans live.</p>' +
+      "</div></section>";
+  }
+  const n = Number(cur.member_count) || 0;
+  const count = "<b>" + n + "</b> member" + (n === 1 ? "" : "s");
+  const owner = escapeHtml(cur.owner_name || "Unknown");
+  const sub = cur.is_owner ? "You own this channel · " + count : "Owner: " + owner + " · " + count;
+  const members = cur.is_owner && (cur.members || []).length
+    ? '<ul class="members" id="members" aria-label="Members">' +
+      cur.members.map((/** @type {any} */ m, /** @type {number} */ i) => memberChip(m, i, meId)).join("") + "</ul>"
+    : "";
+  return '<section class="block session" id="session" aria-labelledby="ch-title">' +
+    '<div class="block-h"><span>Channel</span>' + live + "</div>" +
+    '<div class="block-b"><h2 class="ch-name" id="ch-title">' + owner + "'s channel</h2>" +
+    '<p class="ch-sub">' + sub + "</p>" + members +
+    '<button class="btn btn-primary btn-block" id="invite" type="button" aria-expanded="false" aria-controls="invite-panel">' +
+    LINK_ICON + "Invite to channel</button>" +
+    '<div class="invite-panel" id="invite-panel" hidden>' +
+    "<p>Anyone with lookup access who opens this link joins the channel.</p>" +
+    '<div class="copy-row"><label class="sr" for="share-url">Channel link</label>' +
+    '<input id="share-url" type="text" readonly value="' + escapeHtml(cur.share_url || "") + '">' +
+    '<button class="btn" id="copy-share" type="button">Copy</button></div></div>' +
+    '<div class="sess-actions"><button class="btn btn-ghost" id="leave" type="button">Leave</button>' +
+    (cur.is_owner ? '<button class="btn btn-danger" id="end" type="button">End channel</button>' : "") +
+    "</div></div></section>";
 }
 
 // ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
+/** localStorage key for the collapsed live-systems column. */
+const COLLAPSED_KEY = "tilesCollapsed";
+/** Width of the tile row's edge fade; a revealed tile clears it. */
+const EDGE_FADE_PX = 32;
+const CHEVRON_DOWN = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+/** Whether the live-systems column was left collapsed; false when storage is unavailable. */
+function readCollapsed() {
+  try {
+    return typeof localStorage !== "undefined" && Boolean(localStorage.getItem(COLLAPSED_KEY));
+  } catch {
+    return false;
+  }
+}
+
 const state = {
-  /** @type {Map<number, any>} */
+  /** Live cards by system_id; each carries the event's `scan` and `raisedFrom` (trackRaised). @type {Map<number, any>} */
   cards: new Map(),
+  /** The system shown in the detail. @type {number | null} */
+  selected: null,
+  /** The system the user clicked; wins back the selection when its card returns after a reopen. @type {number | null} */
+  wanted: null,
+  showLow: true,
+  /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
+  raisedMemory: new Map(),
+  collapsed: readCollapsed(),
+  /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any} | null} */
+  detailFor: null,
   /** @type {any} */
   me: null,
   /** @type {any} */
   session: null,
+  /** JSON of the session last rendered, so an unchanged reload keeps focus. */
+  sessionKey: "",
   /** @type {any} */
   settings: null,
   /** @type {EventSource | null} */
@@ -243,15 +201,383 @@ const state = {
   audio: null,
   /** @type {any} */
   retryTimer: null,
+  /** Fires onSettled when a reopened stream's first burst has settled. @type {any} */
+  settleTimer: null,
+  conn: { text: "Connecting…", ok: false },
+  inviteOpen: false,
+  membersOpen: false,
 };
 
-function renderCards() {
-  const list = sortCards([...state.cards.values()]);
-  const box = byId("cards");
-  box.innerHTML = list.map((c) => renderCard(c, { meId: state.me && state.me.user.id })).join("");
-  byId("empty").hidden = list.length > 0;
+/**
+ * Picks the selected system after the cards changed: the system the user
+ * clicked when it is live, else the current one while it exists, else the
+ * worst. While a stream's first burst settles, the current selection only
+ * counts when it is the picked system: otherwise it is the worst so far
+ * (the burst arrives oldest first, so the first card would stick).
+ */
+function reselect() {
+  const cards = [...state.cards.values()];
+  let keep = state.selected;
+  if (state.wanted != null && state.cards.has(state.wanted)) keep = state.wanted;
+  else if (Date.now() < state.settleUntil) keep = null;
+  state.selected = pickSelected(cards, keep);
+}
+
+/**
+ * The user picked a system: show it, and keep it picked across reopens.
+ * @param {number} id
+ * @returns {boolean} false when that system is not live
+ */
+function selectSystem(id) {
+  if (!state.cards.has(id)) return false;
+  state.wanted = id;
+  state.selected = id;
+  renderAll();
+  return true;
+}
+
+// ---------- live systems column ----------
+
+/** True when the tile list is one sideways row with more than fits. */
+function tilesScrollSideways() {
+  const ul = byId("tiles");
+  return Boolean(ul) && ul.scrollWidth > ul.clientWidth + 1 && getComputedStyle(ul).flexDirection === "row";
+}
+
+/** Edge fades only on the side that has more. */
+function updateEdges() {
+  const ul = byId("tiles");
+  if (!ul) return;
+  const row = tilesScrollSideways();
+  ul.classList.toggle("more-left", row && ul.scrollLeft > 2);
+  ul.classList.toggle("more-right", row && ul.scrollLeft + ul.clientWidth < ul.scrollWidth - 2);
+}
+
+/**
+ * Wide layout: "▾ N more" over the column's bottom edge while tiles sit
+ * below its visible area. Not in the sideways row (the edge fades cover
+ * that) or when the column does not scroll (phones).
+ */
+function updateTilesBelow() {
+  const col = byId("tiles-col");
+  const ul = byId("tiles");
+  const hint = byId("tiles-below");
+  if (!col || !ul || !hint) return;
+  let n = 0;
+  if (getComputedStyle(ul).flexDirection === "column" && col.scrollHeight > col.clientHeight + 1) {
+    const edge = col.getBoundingClientRect().bottom;
+    n = moreBelowCount(Array.from(ul.querySelectorAll(".tile")).map((t) => {
+      const r = t.getBoundingClientRect();
+      return r.top + r.height / 2;
+    }), edge);
+  }
+  hint.hidden = n === 0;
+  hint.innerHTML = "<span>" + CHEVRON_DOWN + n + " more</span>";
+}
+
+let tilesBelowFrame = 0;
+function scheduleTilesBelow() {
+  if (tilesBelowFrame) return;
+  tilesBelowFrame = requestAnimationFrame(() => {
+    tilesBelowFrame = 0;
+    updateTilesBelow();
+  });
+}
+
+/** Scrolls the tile row sideways so a partly hidden tile is fully in view. @param {HTMLElement} tile */
+function revealTile(tile) {
+  const ul = byId("tiles");
+  if (!ul || !tilesScrollSideways()) return;
+  const r = /** @type {HTMLElement} */ (tile.parentElement || tile).getBoundingClientRect();
+  const box = ul.getBoundingClientRect();
+  if (r.left < box.left + EDGE_FADE_PX) ul.scrollLeft -= box.left + EDGE_FADE_PX - r.left;
+  else if (r.right > box.right - EDGE_FADE_PX) ul.scrollLeft += r.right - (box.right - EDGE_FADE_PX);
+  updateEdges();
+}
+
+/** @param {any[]} list sorted cards */
+function renderTiles(list) {
+  const ul = byId("tiles");
+  if (!ul) return;
+  const meId = state.me ? state.me.user.id : "";
+  const now = Date.now();
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
+  const focused = active && ul.contains(active) ? active.dataset.system : undefined;
+  const left = ul.scrollLeft;
+  ul.innerHTML = list.length
+    ? list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now })).join("")
+    : renderSystemsEmpty();
+  ul.scrollLeft = left;
+  byId("tiles-n").textContent = String(list.length);
+  if (focused !== undefined) {
+    const again = /** @type {HTMLElement | null} */ (ul.querySelector('.tile[data-system="' + focused + '"]'));
+    if (again) again.focus({ preventScroll: true });
+  }
+  updateEdges();
+  updateTilesBelow();
+}
+
+/**
+ * The mouse wheel scrolls the tile row sideways while it can still move that
+ * way. Phones (single column, the page scrolls) keep the wheel for the page.
+ * @param {WheelEvent} e
+ */
+function onTilesWheel(e) {
+  if (window.matchMedia("(max-width: 760px)").matches) return;
+  const ul = /** @type {HTMLElement} */ (e.currentTarget);
+  if (!tilesScrollSideways() || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const max = ul.scrollWidth - ul.clientWidth;
+  if ((e.deltaY < 0 && ul.scrollLeft <= 0) || (e.deltaY > 0 && ul.scrollLeft >= max)) return;
+  e.preventDefault();
+  ul.scrollLeft += e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+}
+
+/** @param {MouseEvent} e */
+function onTileClick(e) {
+  const tile = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".tile"));
+  if (!tile) return;
+  const id = Number(tile.dataset.system);
+  if (!selectSystem(id)) return;
+  const again = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[data-system="' + id + '"]'));
+  if (again) {
+    again.focus({ preventScroll: true });
+    revealTile(again);
+  }
+  // Phones: the detail is below the row; take the reader there.
+  if (window.matchMedia("(max-width: 760px)").matches) byId("detail").scrollIntoView({ block: "start" });
+}
+
+function applyCollapsed() {
+  byId("app").classList.toggle("tiles-collapsed", state.collapsed);
+  const btn = byId("tiles-toggle");
+  btn.setAttribute("aria-expanded", String(!state.collapsed));
+  btn.setAttribute("aria-label", state.collapsed ? "Expand live systems" : "Collapse live systems");
+}
+
+function toggleCollapsed() {
+  state.collapsed = !state.collapsed;
+  try {
+    localStorage.setItem(COLLAPSED_KEY, state.collapsed ? "1" : "");
+  } catch {
+    // Not remembered; the toggle still works for this page.
+  }
+  applyCollapsed();
+  updateEdges();
+  updateTilesBelow();
+  updateBelow();
+  const sel = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[aria-current="true"]'));
+  if (sel) revealTile(sel);
+}
+
+// ---------- detail ----------
+
+/**
+ * Renders the selected system's detail when what it shows changed. The
+ * same system re-rendered keeps its table scroll.
+ * @param {boolean} [force]
+ */
+function renderDetailArea(force) {
+  const box = byId("detail");
+  if (!box) return;
+  const card = state.selected == null ? null : state.cards.get(state.selected) || null;
+  const prev = state.detailFor;
+  if (!card) {
+    if (prev || !box.firstChild || force) {
+      hideTip();
+      box.innerHTML = renderEmptyDetail();
+    }
+    state.detailFor = null;
+    return;
+  }
+  if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings) return;
+  const oldWrap = byId("tbl-wrap");
+  const same = Boolean(prev && prev.card && prev.card.system_id === card.system_id);
+  const keepScroll = same && oldWrap ? oldWrap.scrollTop : 0;
+  const keepFocus = same ? detailFocusKey(box) : null;
+  hideTip();
+  box.innerHTML = renderDetail(card, {
+    meId: state.me ? state.me.user.id : "",
+    now: Date.now(),
+    showLow: state.showLow,
+    raised: card.raisedFrom,
+    settings: state.settings,
+  });
+  state.detailFor = { card, showLow: state.showLow, settings: state.settings };
+  const wrap = byId("tbl-wrap");
+  if (wrap) {
+    wrap.scrollTop = keepScroll;
+    wrap.addEventListener("scroll", scheduleBelow, { passive: true });
+  }
+  if (keepFocus) restoreDetailFocus(box, keepFocus);
+  updateBelow();
+}
+
+/** The focusable controls of a capsuleer row, by class. */
+const ROW_CONTROLS = ["p-name", "tag-hunter", "tag-ganker", "raised-tag", "lvl"];
+
+/**
+ * Where keyboard focus sits in the detail, so a rebuild of the same system
+ * can put it back: a row (data-row) plus which control in it, or an id.
+ * @param {HTMLElement} box
+ * @returns {{row: string, control: string, org: number} | {id: string} | null}
+ */
+function detailFocusKey(box) {
+  const a = /** @type {HTMLElement | null} */ (document.activeElement);
+  if (!a || a === box || !box.contains(a)) return null;
+  const tr = /** @type {HTMLElement | null} */ (a.closest("tr[data-row]"));
+  if (tr) {
+    const control = ROW_CONTROLS.find((c) => a.classList.contains(c)) || "";
+    const org = control ? -1 : Array.from(tr.querySelectorAll(".org a")).indexOf(a);
+    return { row: tr.dataset.row || "", control, org };
+  }
+  return a.id ? { id: a.id } : null;
+}
+
+/**
+ * Focuses the element a detailFocusKey named, if the rebuilt detail still has it.
+ * @param {HTMLElement} box
+ * @param {{row: string, control: string, org: number} | {id: string}} key
+ */
+function restoreDetailFocus(box, key) {
+  /** @type {HTMLElement | null} */
+  let el = null;
+  if ("id" in key) el = byId(key.id);
+  else {
+    const rows = /** @type {HTMLElement[]} */ (Array.from(box.querySelectorAll("tr[data-row]")));
+    const tr = rows.find((r) => r.dataset.row === key.row);
+    if (tr) el = key.control ? tr.querySelector("." + key.control) : /** @type {HTMLElement | null} */ (tr.querySelectorAll(".org a")[key.org] || null);
+  }
+  if (el) el.focus({ preventScroll: true });
+}
+
+/** "▾ N more below" when table rows sit under the visible edge. */
+function updateBelow() {
+  const wrap = byId("tbl-wrap");
+  const below = byId("below");
+  if (!wrap || !below) return;
+  const edge = wrap.getBoundingClientRect().bottom;
+  const mids = Array.from(wrap.querySelectorAll('tbody tr[class^="row-"]')).map((tr) => {
+    const r = tr.getBoundingClientRect();
+    return r.top + r.height / 2;
+  });
+  const n = moreBelowCount(mids, edge);
+  below.hidden = n === 0;
+  below.innerHTML = "<span>" + CHEVRON_DOWN + n + " more below</span>";
+}
+
+let belowFrame = 0;
+function scheduleBelow() {
+  if (belowFrame) return;
+  belowFrame = requestAnimationFrame(() => {
+    belowFrame = 0;
+    updateBelow();
+  });
+}
+
+/** Turns "Show low threat" on or off and keeps the switch focused. @param {boolean} on */
+function setShowLow(on) {
+  state.showLow = on;
+  renderDetailArea();
+  const sw = byId("low-tg");
+  if (sw) sw.focus();
+}
+
+/** @param {MouseEvent} e */
+function onDetailClick(e) {
+  const target = /** @type {HTMLElement} */ (e.target);
+  if (target.closest("#more-low")) setShowLow(true);
+  else if (target.closest("#below")) {
+    const wrap = byId("tbl-wrap");
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (wrap) wrap.scrollBy({ top: wrap.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  }
+}
+
+// ---------- shared rich tooltip (#ftip) for [data-tip] ----------
+
+/** The element the tooltip describes right now. @type {HTMLElement | null} */
+let tipFor = null;
+
+/**
+ * Shows the tooltip for an element. data-tip holds tooltip HTML whose
+ * server strings were escaped by the builders (scan-render.js); the
+ * attribute was escaped once more, which dataset undoes, so it goes to
+ * innerHTML unchanged.
+ * @param {HTMLElement} el
+ */
+function showTip(el) {
+  const tip = byId("ftip");
+  if (!tip) return;
+  tip.innerHTML = el.dataset.tip || "";
+  tip.classList.add("on");
+  if (tipFor && tipFor !== el) tipFor.removeAttribute("aria-describedby");
+  tipFor = el;
+  el.setAttribute("aria-describedby", "ftip");
+  positionFloating(tip, el.getBoundingClientRect());
+}
+
+/**
+ * A scroll anywhere hides the tooltip, unless its element has keyboard focus:
+ * focusing a row scrolls the table, so the tooltip follows its element and
+ * hides only once the element has left the visible box of the scroller.
+ * @param {Event} e
+ */
+function onTipScroll(e) {
+  if (!tipFor) return;
+  if (tipFor !== document.activeElement) {
+    hideTip();
+    return;
+  }
+  const r = tipFor.getBoundingClientRect();
+  const sc = /** @type {any} */ (e.target);
+  const inside = sc && sc !== tipFor && typeof sc.contains === "function" && typeof sc.getBoundingClientRect === "function" && sc.contains(tipFor);
+  const box = inside ? sc.getBoundingClientRect() : { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth };
+  if (r.bottom <= box.top || r.top >= box.bottom || r.right <= box.left || r.left >= box.right) {
+    hideTip();
+    return;
+  }
+  const tip = byId("ftip");
+  if (tip) positionFloating(tip, r);
+}
+
+function hideTip() {
+  const tip = byId("ftip");
+  if (tip) tip.classList.remove("on");
+  if (tipFor) tipFor.removeAttribute("aria-describedby");
+  tipFor = null;
+}
+
+/** @param {EventTarget | null} t */
+function tipTarget(t) {
+  return t instanceof Element ? /** @type {HTMLElement | null} */ (t.closest("[data-tip]")) : null;
+}
+
+function wireRichTips() {
+  document.addEventListener("mouseover", (e) => {
+    const el = tipTarget(e.target);
+    if (el) showTip(el);
+  });
+  document.addEventListener("mouseout", (e) => {
+    const el = tipTarget(e.target);
+    if (el && !el.contains(/** @type {Node | null} */ (e.relatedTarget))) hideTip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = tipTarget(e.target);
+    if (el) showTip(el);
+    else hideTip();
+  });
+  document.addEventListener("scroll", onTipScroll, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTip();
+  });
+}
+
+/** Re-renders the systems column and the detail from state, and the tab title. */
+function renderAll() {
+  const list = sortSystems([...state.cards.values()]);
+  renderTiles(list);
+  renderDetailArea();
   document.title = tabTitle(list);
-  for (const c of list) c.flash = false;
 }
 
 function tickAges() {
@@ -259,20 +585,103 @@ function tickAges() {
   for (const el of document.querySelectorAll("time.age[data-age]")) {
     el.textContent = formatAge(el.getAttribute("data-age"), now);
   }
+  for (const el of document.querySelectorAll("time.exp[data-expires]")) {
+    const left = expiresIn(el.getAttribute("data-expires") || "", now);
+    // The card_expired event removes the system; until then say 0s, not "expired".
+    el.textContent = left === "expired" ? "0s" : left;
+  }
+}
+
+/**
+ * How many member chips to show when they are capped at three rows. Chips on
+ * rows one to three show; when there are more rows, the count shrinks until
+ * the "+N more" chip placed after them still fits on row three.
+ * @param {number[]} tops each chip's offsetTop, in order
+ * @param {(shown: number) => boolean} moreFits whether "+N more" after the first `shown` chips stays on row three
+ * @returns {number} the chips to show; all of them when they fit in three rows
+ */
+function membersShown(tops, moreFits) {
+  const rows = [...new Set(tops)].sort((a, b) => a - b);
+  if (rows.length <= 3) return tops.length;
+  let shown = tops.filter((t) => t <= rows[2]).length;
+  while (shown > 0 && !moreFits(shown)) shown--;
+  return shown;
+}
+
+/**
+ * Member chips fill at most three rows (membersShown); the last visible slot
+ * is then "+N more". Open: the same three-row box scrolls and shows everyone
+ * plus "Show less".
+ * @param {HTMLElement} ul
+ * @param {boolean} open
+ */
+function layoutMembers(ul, open) {
+  for (const extra of Array.from(ul.querySelectorAll("li.more-chip"))) extra.remove();
+  const items = /** @type {HTMLElement[]} */ (Array.from(ul.children));
+  for (const li of items) li.hidden = false;
+  ul.classList.remove("expanded");
+  const tops = items.map((li) => li.offsetTop);
+  if (new Set(tops).size <= 3) return;
+  if (open) {
+    ul.classList.add("expanded");
+    ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="less">Show less</button></li>');
+    return;
+  }
+  ul.scrollTop = 0;
+  const row3 = [...new Set(tops)].sort((a, b) => a - b)[2];
+  ul.insertAdjacentHTML("beforeend", '<li class="more-chip"><button type="button" data-mem="more"></button></li>');
+  const more = /** @type {HTMLElement} */ (ul.lastElementChild);
+  const btn = /** @type {HTMLElement} */ (more.firstElementChild);
+  /** @param {number} shown */
+  const show = (shown) => {
+    items.forEach((li, i) => {
+      li.hidden = i >= shown;
+    });
+    btn.textContent = "+" + (items.length - shown) + " more";
+  };
+  const shown = membersShown(tops, (k) => {
+    show(k);
+    return more.offsetTop <= row3;
+  });
+  show(shown);
+}
+
+function relayoutMembers() {
+  const ul = byId("members");
+  if (ul && !state.membersOpen) layoutMembers(ul, false);
+}
+
+function applyConnection() {
+  const el = byId("conn");
+  if (!el) return;
+  el.textContent = state.conn.text;
+  el.className = state.conn.ok ? "live" : "live bad";
+}
+
+/** @param {boolean} open */
+function setInviteOpen(open) {
+  const panel = byId("invite-panel");
+  const btn = byId("invite");
+  state.inviteOpen = Boolean(open && panel);
+  if (!panel || !btn) return;
+  panel.hidden = !state.inviteOpen;
+  btn.setAttribute("aria-expanded", String(state.inviteOpen));
 }
 
 function renderSession() {
   const cur = state.session;
-  byId("session-label").textContent = sessionLabel(cur);
   const shared = Boolean(cur && cur.shared);
-  byId("session-bar").classList.toggle("channel", shared);
-  byId("share").hidden = !cur || shared;
-  byId("leave").hidden = !shared;
-  byId("end").hidden = !(shared && cur.is_owner);
-  byId("members").textContent = shared && cur.is_owner && cur.members.length
-    ? "In channel: " + cur.members.map((/** @type {any} */ m) => m.username || m.user_id).join(", ")
-    : "";
-  if (!shared) byId("share-panel").hidden = true;
+  byId("scan-dest").textContent = shared ? "Shared to channel" : "Personal";
+  const key = JSON.stringify(cur);
+  if (key === state.sessionKey) return;
+  state.sessionKey = key;
+  byId("session-box").innerHTML = renderSessionBlock(cur, state.me ? state.me.user.id : "");
+  applyConnection();
+  setInviteOpen(state.inviteOpen);
+  const end = byId("end");
+  if (end) confirmButton(end, "Click again to end", () => void endChannel());
+  const ul = byId("members");
+  if (ul) layoutMembers(ul, state.membersOpen);
 }
 
 async function loadSession() {
@@ -281,6 +690,38 @@ async function loadSession() {
     renderSession();
   } catch (e) {
     notify("Could not load the session: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/** @param {"on" | "off"} s */
+function renderDesktop(s) {
+  byId("desktop").innerHTML = s === "on"
+    ? '<span class="live">Desktop app</span>'
+    : '<a class="desk-off" href="/profile" title="No desktop token used in the last 10 minutes. Set it up on your profile.">No desktop app</a>';
+}
+
+async function pollDesktop() {
+  /** @type {"on" | "off"} */
+  let s = "off";
+  try {
+    const out = await api("/api/tokens");
+    s = desktopState(out && out.tokens, Date.now());
+  } catch {
+    // The indicator is a hint; treat errors as no desktop app.
+  }
+  renderDesktop(s);
+}
+
+/** Places a .tip's popup next to its button; the popup is position: fixed so no column clips it. */
+function wireTips() {
+  for (const tip of Array.from(document.querySelectorAll(".tip"))) {
+    const place = () => {
+      const btn = tip.querySelector(".tip-btn");
+      const pop = /** @type {HTMLElement | null} */ (tip.querySelector(".tip-pop"));
+      if (btn && pop) positionFloating(pop, btn.getBoundingClientRect());
+    };
+    tip.addEventListener("mouseenter", place);
+    tip.addEventListener("focusin", place);
   }
 }
 
@@ -321,26 +762,56 @@ function onCardEvent(data) {
   }
   if (!ev || !ev.card) return;
   const isNew = !state.cards.has(ev.system_id) && Date.now() > state.settleUntil;
-  const card = Object.assign({}, ev.card, { scan: ev.scan || null, flash: Boolean(ev.raised) });
+  const card = Object.assign({}, ev.card, { system_id: ev.system_id, scan: ev.scan || null });
+  card.raisedFrom = trackRaised(state.raisedMemory, card);
   state.cards.set(ev.system_id, card);
-  renderCards();
+  reselect();
+  renderAll();
   if (shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings)) beep();
 }
 
 /** @param {string} data */
 function onExpiredEvent(data) {
+  let id;
   try {
-    state.cards.delete(JSON.parse(data).system_id);
+    id = JSON.parse(data).system_id;
   } catch {
     return;
   }
-  renderCards();
+  state.cards.delete(id);
+  if (state.wanted === id) state.wanted = null;
+  reselect();
+  renderAll();
 }
 
+/**
+ * A stream (re)opened: the server resends every live card, so start the
+ * cards from a clean slate (expired cards or the old session's do not
+ * linger). The raised memory and the user's pick are kept. The page keeps
+ * showing the old cards until the first new one arrives, so a reopen does
+ * not flash the empty state (onSettled shows it if none arrives).
+ */
+function onStreamOpen() {
+  state.cards.clear();
+  state.settleUntil = Date.now() + SETTLE_MS;
+  reselect();
+  clearTimeout(state.settleTimer);
+  state.settleTimer = setTimeout(onSettled, SETTLE_MS);
+}
+
+/**
+ * The first burst after a (re)open has settled: drop a pick whose system
+ * did not come back, and show the empty state if no card came at all.
+ */
+function onSettled() {
+  if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
+  if (state.cards.size === 0) renderAll();
+}
+
+/** @param {string} text @param {boolean} ok */
 function setConnection(text, ok) {
-  const el = byId("conn");
-  el.textContent = text;
-  el.className = ok ? "conn ok" : "conn bad";
+  state.conn = { text, ok };
+  applyConnection();
 }
 
 function connect() {
@@ -349,12 +820,8 @@ function connect() {
   const es = new EventSource("/api/stream");
   state.es = es;
   es.addEventListener("open", () => {
-    // The server resends every live card; start from a clean slate so cards
-    // that expired or belong to the old session do not linger.
-    state.cards.clear();
-    state.settleUntil = Date.now() + SETTLE_MS;
-    renderCards();
-    setConnection("● Live", true);
+    onStreamOpen();
+    setConnection("Live", true);
     void loadSession();
   });
   es.addEventListener("card", (e) => onCardEvent(/** @type {MessageEvent} */ (e).data));
@@ -362,7 +829,7 @@ function connect() {
   es.addEventListener("session_changed", () => void loadSession());
   es.addEventListener("error", () => {
     if (state.es !== es) return;
-    setConnection("○ Reconnecting…", false);
+    setConnection("Reconnecting…", false);
     if (es.readyState === EventSource.CLOSED) {
       // The browser gave up (for example a 401 or 403): check who we are, then retry.
       state.retryTimer = setTimeout(async () => {
@@ -426,23 +893,28 @@ function suggestSystems() {
 
 async function share() {
   try {
-    const out = await api("/api/sessions/share", { method: "POST", body: "{}" });
-    byId("share-url").value = out.share_url;
-    byId("share-panel").hidden = false;
-    byId("share-url").select();
+    await api("/api/sessions/share", { method: "POST", body: "{}" });
+    // Open the invite link right away: that is what sharing is for.
+    state.inviteOpen = true;
+    state.sessionKey = "";
     await loadSession();
+    const input = byId("share-url");
+    if (input) input.select();
   } catch (e) {
     notify("Could not share: " + /** @type {Error} */ (e).message, true);
   }
 }
 
-async function copyShare() {
+/** @param {HTMLButtonElement} btn */
+async function copyShare(btn) {
   const input = byId("share-url");
   input.select();
-  try {
-    await navigator.clipboard.writeText(input.value);
-    notify("Link copied.");
-  } catch {
+  if (await copyText(input.value)) {
+    btn.textContent = "Copied";
+    setTimeout(() => {
+      btn.textContent = "Copy";
+    }, COPIED_MS);
+  } else {
     notify("Press Ctrl+C to copy the selected link.");
   }
 }
@@ -457,7 +929,7 @@ async function leave() {
 }
 
 async function endChannel() {
-  if (!state.session || !window.confirm("End this channel for everyone in it?")) return;
+  if (!state.session) return;
   try {
     await api("/api/sessions/" + encodeURIComponent(state.session.session) + "/end", { method: "POST", body: "{}" });
     await loadSession();
@@ -466,15 +938,35 @@ async function endChannel() {
   }
 }
 
+/** Clicks inside the session block (it is re-rendered, so one delegated listener). @param {MouseEvent} e */
+function onSessionClick(e) {
+  const target = /** @type {HTMLElement} */ (e.target);
+  const btn = /** @type {HTMLButtonElement | null} */ (target.closest("button"));
+  if (!btn) return;
+  if (btn.id === "share") void share();
+  else if (btn.id === "invite") {
+    setInviteOpen(!state.inviteOpen);
+    if (state.inviteOpen) byId("share-url").select();
+  } else if (btn.id === "copy-share") void copyShare(btn);
+  else if (btn.id === "leave") void leave();
+  else if (btn.dataset.mem) {
+    const ul = byId("members");
+    state.membersOpen = btn.dataset.mem === "more";
+    layoutMembers(ul, state.membersOpen);
+    if (!state.membersOpen) ul.scrollTop = 0;
+    const again = ul.querySelector("[data-mem]");
+    if (again) again.focus();
+  }
+}
+
 async function start() {
   document.addEventListener("click", armAudio, { once: true });
   document.addEventListener("keydown", armAudio, { once: true });
-  byId("share").addEventListener("click", () => void share());
-  byId("copy-share").addEventListener("click", () => void copyShare());
-  byId("leave").addEventListener("click", () => void leave());
-  byId("end").addEventListener("click", () => void endChannel());
+  renderSession();
+  byId("session-box").addEventListener("click", onSessionClick);
   byId("settings").addEventListener("change", () => void saveSettings());
-  byId("scan-form").addEventListener("submit", (e) => {
+  byId("settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
+  byId("scan-form").addEventListener("submit", (/** @type {Event} */ e) => {
     e.preventDefault();
     void submitScan();
   });
@@ -485,7 +977,38 @@ async function start() {
     }
   });
   byId("system").addEventListener("input", suggestSystems);
+  wireTips();
+  wireRichTips();
+  applyCollapsed();
+  renderAll();
+  const tiles = byId("tiles");
+  tiles.addEventListener("click", onTileClick);
+  tiles.addEventListener("wheel", onTilesWheel, { passive: false });
+  tiles.addEventListener("scroll", updateEdges, { passive: true });
+  byId("tiles-toggle").addEventListener("click", toggleCollapsed);
+  const detail = byId("detail");
+  detail.addEventListener("click", onDetailClick);
+  detail.addEventListener("change", (e) => {
+    const t = /** @type {HTMLInputElement} */ (e.target);
+    if (t.id === "low-tg") setShowLow(t.checked);
+  });
+  window.addEventListener("resize", () => {
+    updateEdges();
+    updateTilesBelow();
+    updateBelow();
+  });
+  const col = byId("tiles-col");
+  col.addEventListener("scroll", scheduleTilesBelow, { passive: true });
+  byId("tiles-below").addEventListener("click", () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    col.scrollBy({ top: col.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  });
+  window.addEventListener("resize", relayoutMembers);
+  if (document.fonts) void document.fonts.ready.then(relayoutMembers);
   setInterval(tickAges, AGE_TICK_MS);
+  renderDesktop("off");
+  void pollDesktop();
+  setInterval(() => void pollDesktop(), DESKTOP_POLL_MS);
 
   try {
     state.me = await api("/api/me");

@@ -68,18 +68,56 @@ async function api(url, init) {
   return data;
 }
 
-/** @param {string} msg @param {boolean} [isError] */
+/** Timer that hides a toast notice. */
+let notifyTimer = 0;
+
+/**
+ * Shows a status message in #notice. #notice is a .toast on every page: it
+ * pops up and hides itself after a few seconds.
+ * @param {string} msg @param {boolean} [isError]
+ */
 function notify(msg, isError) {
   const el = byId("notice");
+  if (!el) return;
   el.textContent = msg;
-  el.className = isError ? "notice error" : "notice";
+  el.className = isError ? "toast bad" : "toast";
+  el.hidden = !msg;
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => {
+    el.hidden = true;
+  }, isError ? 6000 : 3000);
+}
+
+/**
+ * The radio inputs named `name` (the scan sidebar's segmented controls).
+ * @param {string} name
+ * @returns {any[]}
+ */
+function radioGroup(name) {
+  return Array.from(document.querySelectorAll('input[name="' + name + '"]'));
+}
+
+/**
+ * The checked value of the radio group `name` (the scan sidebar's segmented
+ * controls), or "" when none is checked.
+ * @param {string} name
+ * @returns {string}
+ */
+function choiceValue(name) {
+  const on = radioGroup(name).find((r) => r.checked);
+  return on ? on.value : "";
+}
+
+/** @param {string} name @param {string} value */
+function setChoice(name, value) {
+  for (const r of radioGroup(name)) r.checked = r.value === value;
 }
 
 /** @returns {any} */
 function readSettingsForm() {
   return {
-    window: byId("window").value,
-    space_filter: byId("space").value,
+    window: choiceValue("window"),
+    space_filter: choiceValue("space"),
     include_structures: byId("structures").checked,
     include_deployables: byId("deployables").checked,
     include_padding: byId("padding").checked,
@@ -91,8 +129,8 @@ function readSettingsForm() {
 
 /** @param {any} s */
 function fillSettingsForm(s) {
-  byId("window").value = s.window;
-  byId("space").value = s.space_filter;
+  setChoice("window", s.window);
+  setChoice("space", s.space_filter);
   byId("structures").checked = s.include_structures;
   byId("deployables").checked = s.include_deployables;
   byId("padding").checked = s.include_padding;
@@ -113,4 +151,62 @@ async function copyText(text) {
   } catch {
     return false;
   }
+}
+
+/** Gap between a floating element and its anchor, and the viewport margin. */
+const FLOAT_GAP = 8;
+
+/**
+ * Places a position: fixed element (a tooltip or popover) above the anchor,
+ * centred on it, or below when there is no room above, kept 8 px inside the
+ * viewport.
+ * @param {HTMLElement} el
+ * @param {{left: number, top: number, bottom: number, width: number}} anchor viewport rect
+ */
+function positionFloating(el, anchor) {
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let top = anchor.top - FLOAT_GAP - h;
+  if (top < FLOAT_GAP) top = anchor.bottom + FLOAT_GAP;
+  top = Math.max(FLOAT_GAP, Math.min(top, vh - h - FLOAT_GAP));
+  let left = anchor.left + anchor.width / 2 - w / 2;
+  left = Math.max(FLOAT_GAP, Math.min(left, vw - w - FLOAT_GAP));
+  el.style.left = Math.round(left) + "px";
+  el.style.top = Math.round(top) + "px";
+}
+
+/** How long a two-click confirmation waits for the second click. */
+const CONFIRM_RESET_MS = 3000;
+
+/**
+ * Makes a button ask before acting: the first click swaps its label to
+ * confirmLabel, a second click within 3 s runs onConfirm; otherwise it resets.
+ * Used instead of window.confirm.
+ * @param {HTMLButtonElement} btn
+ * @param {string} confirmLabel
+ * @param {() => void} onConfirm
+ */
+function confirmButton(btn, confirmLabel, onConfirm) {
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  let label = "";
+  const reset = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    btn.textContent = label;
+    delete btn.dataset.confirming;
+  };
+  btn.addEventListener("click", () => {
+    if (timer === null) {
+      label = btn.textContent;
+      btn.textContent = confirmLabel;
+      btn.dataset.confirming = "true";
+      timer = setTimeout(reset, CONFIRM_RESET_MS);
+      return;
+    }
+    reset();
+    onConfirm();
+  });
 }

@@ -100,14 +100,18 @@ const (
 
 // PilotScore is the scored result for one pilot.
 type PilotScore struct {
-	CharacterID int64      `json:"character_id"`
-	Name        string     `json:"name"`
-	Resolved    bool       `json:"resolved"`
-	Kills       int        `json:"kills"`
-	Ganks       int        `json:"ganks"`
-	LastKill    *time.Time `json:"last_kill"`
-	Hunter      bool       `json:"hunter"`
-	Ganker      bool       `json:"ganker"`
+	CharacterID  int64  `json:"character_id"`
+	Name         string `json:"name"`
+	Resolved     bool   `json:"resolved"`
+	Kills        int    `json:"kills"`
+	Ganks        int    `json:"ganks"`
+	HuntingKills int    `json:"hunting_kills"`
+	// GankHullKills counts highsec kills in an attack battlecruiser
+	// (Catalyst, Talos, Tornado, ...); two make a Ganker on their own.
+	GankHullKills int        `json:"gank_hull_kills"`
+	LastKill      *time.Time `json:"last_kill"`
+	Hunter        bool       `json:"hunter"`
+	Ganker        bool       `json:"ganker"`
 	// Score is 0-100 and never decreases with Level.
 	Score int   `json:"score"`
 	Level Level `json:"level"`

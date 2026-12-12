@@ -71,6 +71,23 @@ func TestFleetKillsBarelyCount(t *testing.T) {
 	}
 }
 
+func TestHuntingKillsCounted(t *testing.T) {
+	r := Evaluate([]PilotInput{soloBargeHunter()}, ctxIn(Nullsec), DefaultSettings())
+	if got := r.Pilots[0].HuntingKills; got != 4 {
+		t.Fatalf("HuntingKills = %d, want 4", got)
+	}
+	var kills []KillFact
+	for i := 0; i < 200; i++ {
+		k := kill(10*day, 463, -1, "#:100+")
+		k.AttackerCount = 150
+		kills = append(kills, k)
+	}
+	r = Evaluate([]PilotInput{pilot(1, "Blob", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	if got := r.Pilots[0].HuntingKills; got != 0 {
+		t.Fatalf("fleet HuntingKills = %d, want 0", got)
+	}
+}
+
 func TestSoloPvEHunterIsDanger(t *testing.T) {
 	r := Evaluate([]PilotInput{soloBargeHunter()}, ctxIn(Nullsec), DefaultSettings())
 	p := r.Pilots[0]
@@ -153,6 +170,12 @@ func TestGankHullKillsMakeGanker(t *testing.T) {
 	r := Evaluate([]PilotInput{pilot(1, "Brutix", kills...)}, ctxIn(Highsec), DefaultSettings())
 	if !r.Pilots[0].Ganker || r.Verdict.Level != VerdictDanger {
 		t.Fatalf("ganker %v verdict %s", r.Pilots[0].Ganker, r.Verdict.Level)
+	}
+	if got := r.Pilots[0].GankHullKills; got != 2 {
+		t.Fatalf("GankHullKills = %d, want 2", got)
+	}
+	if got := r.Pilots[0].Ganks; got != 0 {
+		t.Fatalf("Ganks = %d, want 0 (flagged by gank hulls alone)", got)
 	}
 }
 
@@ -256,7 +279,7 @@ func TestAllUnresolvedIsUnknown(t *testing.T) {
 		{CharacterID: 0, Name: "Nobody"},
 		{CharacterID: 0, Name: "Ghost"},
 	}, ctxIn(Nullsec), DefaultSettings())
-	if r.Verdict.Level != VerdictUnknown || r.Verdict.Headline != "Unknown: no pilots resolved" {
+	if r.Verdict.Level != VerdictUnknown || r.Verdict.Headline != "Unknown: no capsuleers resolved" {
 		t.Fatalf("verdict %s %q", r.Verdict.Level, r.Verdict.Headline)
 	}
 	for _, p := range r.Pilots {
@@ -413,7 +436,7 @@ func TestLevelsAndScoresMonotonic(t *testing.T) {
 
 func TestCautionVerdict(t *testing.T) {
 	r := Evaluate([]PilotInput{pilot(3, "Partial", kill(20*day, 463, -1)), pilot(4, "Quiet")}, ctxIn(Nullsec), DefaultSettings())
-	if r.Verdict.Level != VerdictCaution || r.Verdict.Headline != "Caution: 1 pilot worth watching" {
+	if r.Verdict.Level != VerdictCaution || r.Verdict.Headline != "Caution: 1 capsuleer worth watching" {
 		t.Fatalf("verdict %s %q", r.Verdict.Level, r.Verdict.Headline)
 	}
 	if len(r.Verdict.Driving) != 1 || r.Verdict.Driving[0] != 3 {
@@ -428,8 +451,8 @@ func TestUnresolvedPilotsBlockQuiet(t *testing.T) {
 		headline   string
 		reason     string
 	}{
-		{"one", 1, "Caution: 1 pilot not resolved", "1 pilot not resolved, no kill data for them"},
-		{"nine", 9, "Caution: 9 pilots not resolved", "9 pilots not resolved, no kill data for them"},
+		{"one", 1, "Caution: 1 capsuleer not resolved", "1 capsuleer not resolved, no kill data for them"},
+		{"nine", 9, "Caution: 9 capsuleers not resolved", "9 capsuleers not resolved, no kill data for them"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -460,7 +483,7 @@ func TestUnresolvedReasonAddedWhenRoom(t *testing.T) {
 	if v.Level != VerdictDanger || v.Headline != "Danger: 1 likely hunter" {
 		t.Fatalf("verdict %s %q", v.Level, v.Headline)
 	}
-	if n := len(v.Reasons); n != 2 || v.Reasons[1] != "1 pilot not resolved, no kill data for them" {
+	if n := len(v.Reasons); n != 2 || v.Reasons[1] != "1 capsuleer not resolved, no kill data for them" {
 		t.Fatalf("Reasons = %q", v.Reasons)
 	}
 	// Danger with three reasons already: no room.

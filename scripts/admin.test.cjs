@@ -6,7 +6,7 @@ const { loadPage } = require("./app-source.cjs");
 function el(extra = {}) {
   return {
     value: "", checked: false, hidden: false, disabled: false, textContent: "", innerHTML: "", className: "",
-    addEventListener() {},
+    addEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {},
     ...extra,
   };
 }
@@ -25,6 +25,7 @@ function page(files, elements, fetchImpl) {
     localStorage: { setItem: (...a) => writes.push(a), getItem: () => null },
     sessionStorage: { setItem: (...a) => writes.push(a), getItem: () => null },
     window: { confirm: () => true, location: {} },
+    setTimeout, clearTimeout,
   });
   return { ctx, calls, writes };
 }
@@ -58,8 +59,8 @@ test("admin add-user form rejects non-numeric id", async () => {
 test("profile shows plain token once then hides it", async () => {
   const elements = {
     "token-name": el({ value: "Main PC" }), "token-error": el(), "token-create": el(),
-    "new-token": el(), "new-token-panel": el({ hidden: true }),
-    "token-rows": el(), "token-empty": el({ hidden: true }), notice: el(),
+    "new-token": el(), "new-token-panel": el({ hidden: true }), "secret-for": el(),
+    "token-rows": el({ querySelectorAll: () => [] }), "token-empty": el({ hidden: true }), "token-table": el(), "token-count": el(), notice: el(),
   };
   const listed = [{ id: "t1", name: "Main PC", created_at: "2026-12-11T11:00:00Z", last_used_at: null }];
   const { ctx, writes } = page(["common.js", "profile.js"], elements, (url, init) => {
@@ -99,7 +100,17 @@ test("profile token names are 1 to 64 characters and the server string is escape
   assert.ok(html.includes("never"), html);
 });
 
-test("admin health shows the ban reason prominently", () => {
+const HEALTHY = {
+  live: { checkpoint: 98213744, lag_seconds: 42, last_kill_time: "2026-12-12T21:46:00Z", last_success: "2026-12-12T21:47:00Z", banned: false, ban_reason: "", error: "" },
+  backfill: { done: 365, total: 365, partial: 0, unavailable: 0, failed: 0 },
+  gaps: [],
+  labels: { ganked_match: 0.942, padding_match: 0.978, ganked_sample: 1284, padding_sample: 3912 },
+  enrichment: { queued: 12 },
+};
+const GAP = [{ from: "2026-12-08T03:10:00Z", to: "2026-12-10T02:55:00Z" }];
+const count = (html, re) => (html.match(re) || []).length;
+
+test("admin health shows the ban reason prominently and stops the summary", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const html = ctx.renderHealth({
     live: { checkpoint: 5, lag_seconds: null, error: "", banned: true, ban_reason: "<b>403 ACCESS DENIED</b>" },
@@ -108,44 +119,79 @@ test("admin health shows the ban reason prominently", () => {
     labels: { ganked_match: 0.975, padding_match: 0.5, ganked_sample: 120, padding_sample: 340 },
     enrichment: { queued: 7 },
   });
-  assert.match(html, /alert-banner[^>]*role="alert"/);
+  assert.match(html, /class="ad-alert ad-alert-danger"/);
   assert.ok(html.includes("&lt;b&gt;403 ACCESS DENIED&lt;/b&gt;"), html);
   assert.ok(!html.includes("<b>403"), html);
-  assert.ok(html.indexOf("alert-banner") < html.indexOf("Live feed lag"), "ban comes first");
-  for (const want of ["no kills ingested yet", "300 of 365", "1 partial", "2 failed", "2026-12-09 00:00 UTC", "97.5%", "120 kills", "340 kills", "7 pilots"]) {
+  assert.match(html, /Ingest stopped/i);
+  assert.ok(html.indexOf("ad-alert-danger") < html.indexOf("htiles"), "alerts come before the tiles");
+  assert.match(html, /htile v-danger[\s\S]*?Banned/);
+  for (const want of ["300", "365", "Partial", "Failed", "2026-12-09 00:00 UTC", "97.5%", "120 kills", "340 kills", "7", "capsuleers waiting"]) {
     assert.ok(html.includes(want), want + " missing from " + html);
   }
+  assert.ok(!html.includes("pilots"), "capsuleers, not pilots");
   assert.ok(html.includes('aria-valuenow="300"'));
 });
 
-test("admin health without ban, with lag and no label stats yet", () => {
+test("renderHealth shows one alert line per problem and the worst state in the summary", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
-  const html = ctx.renderHealth({
-    live: { checkpoint: null, lag_seconds: 7500, banned: false, ban_reason: "", error: "" },
-    backfill: { done: 0, total: 0 }, gaps: [], labels: null, enrichment: { queued: 0 },
-  });
-  assert.ok(!html.includes("alert-banner"));
-  assert.ok(html.includes("2h 5m behind"), html);
-  assert.ok(html.includes("none yet") && html.includes("not available yet"), html);
+  const one = ctx.renderHealth({ ...HEALTHY, gaps: GAP });
+  assert.match(one, /1 warning/i);
+  assert.strictEqual(count(one, /class="ad-alert/g), 1, one);
+  assert.ok(one.includes("2026-12-08 03:10 UTC"), one);
+  assert.match(one, /htile v-caution warn[\s\S]*?1 open/);
+
+  const two = ctx.renderHealth({ ...HEALTHY, gaps: GAP, live: { ...HEALTHY.live, lag_seconds: 7500, error: "ESI timeout <x>" } });
+  assert.match(two, /3 warnings/i, two);
+  assert.strictEqual(count(two, /class="ad-alert/g), 3, two);
+  assert.ok(two.includes("ESI timeout &lt;x&gt;") && !two.includes("<x>"), two);
+  assert.ok(two.includes("2h 5m"), two);
 });
 
-test("admin users table: super-admins are not editable, names escaped", () => {
+test("renderHealth is all quiet when nothing is wrong", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.renderHealth(HEALTHY, "21:47:12");
+  assert.ok(!html.includes("ad-alert"), html);
+  assert.match(html, /Healthy/);
+  assert.strictEqual(count(html, /<li class="htile /g), 5);
+  assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
+  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue"]) assert.ok(html.includes(name), name);
+  assert.ok(html.includes("42s") && html.includes("behind") && html.includes("21:47:12"), html);
+  assert.ok(html.includes('aria-valuenow="365"'));
+});
+
+test("renderHealth without a lag value, backfill trouble and no label stats yet", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.renderHealth({
+    live: { checkpoint: null, lag_seconds: null, banned: false, ban_reason: "", error: "" },
+    backfill: { done: 10, total: 365, partial: 1, unavailable: 0, failed: 2 }, gaps: [], labels: null, enrichment: { queued: 0 },
+  });
+  assert.match(html, /2 warnings/i, html);
+  assert.ok(html.includes("No kills ingested yet") && html.includes("none yet") && html.includes("not available yet"), html);
+  assert.ok(html.includes("1 partial") && html.includes("2 failed"), html);
+});
+
+test("admin users table: super-admins are not editable, names escaped, switches keep the checkbox", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const users = [
     { user_id: "100000000000000001", username: "boss", is_super_admin: true, can_lookup: true, can_manage_users: true },
     { user_id: "200000000000000002", username: "<script>x</script>", can_lookup: true, can_manage_users: false, last_active_at: "2026-12-11T11:00:00Z" },
     { user_id: "300000000000000003", username: "me", can_lookup: true, can_manage_users: true },
+    { user_id: "400000000000000004", username: "", can_lookup: false, can_manage_users: false },
   ];
   const tokens = { "200000000000000002": [{ id: "tok1", name: "<i>pc</i>", last_used_at: null }] };
   const html = ctx.renderUsers(users, tokens, "300000000000000003", NOW);
   assert.ok(!html.includes("<script>") && !html.includes("<i>pc"), html);
-  assert.ok(html.includes("super-admin"));
+  assert.ok(html.includes("super-admin") && html.includes("Managed in the server configuration"));
   assert.ok(!html.includes('data-remove="100000000000000001"'), "super-admin cannot be removed");
   assert.ok(!html.includes('data-user="100000000000000001"'), "super-admin has no toggles");
   assert.ok(html.includes('data-remove="200000000000000002"'));
   assert.ok(!html.includes('data-remove="300000000000000003"'), "no self-removal button");
   assert.ok(html.includes('data-revoke-token="tok1"'));
   assert.ok(html.includes('data-perm="can_lookup" data-user="200000000000000002" checked'));
+  assert.ok(html.includes('<label class="switch"><input type="checkbox" data-perm="can_manage_users"'), html);
+  assert.ok(html.includes('class="ad-badge-you">you<'), "you badge");
+  assert.ok(html.includes("not signed in yet") && html.includes("no lookup"), html);
+  assert.ok(html.includes("never used"), html);
 });
 
 test("admin channels table escapes names and offers end", () => {
@@ -155,7 +201,48 @@ test("admin channels table escapes names and offers end", () => {
     NOW,
   );
   assert.ok(!html.includes("<u>"), html);
-  assert.ok(html.includes('data-end-channel="c1"') && html.includes("1h ago"), html);
+  assert.ok(html.includes('data-end-channel="c1"') && html.includes("started 1h ago") && html.includes("owner"), html);
+});
+
+// bindConfirms hooks the two-click confirmation onto freshly rendered buttons.
+function buttonRoot(selector, dataset, label) {
+  const handlers = [];
+  const btn = { dataset: { ...dataset }, textContent: label, addEventListener: (_, h) => handlers.push(h), click: () => handlers.forEach((h) => h()) };
+  const root = { querySelectorAll: (sel) => (sel === selector ? [btn] : []) };
+  return { root, btn };
+}
+const flush = () => new Promise((r) => setTimeout(r, 5));
+
+test("remove, revoke and end ask twice in the page and never use window.confirm", async () => {
+  const elements = {
+    "user-rows": el({ querySelectorAll: () => [] }), "user-meta": el(), "channel-rows": el({ querySelectorAll: () => [] }), "channel-empty": el(), "ch-count": el(), notice: el(),
+  };
+  const { ctx, calls } = page(["common.js", "admin.js"], elements, (url, init) => {
+    if (init && init.method === "DELETE") return json(204, null);
+    if (url === "/api/admin/users") return json(200, { users: [] });
+    if (url === "/api/admin/channels") return json(200, { channels: [] });
+    return json(200, {});
+  });
+  ctx.window.confirm = () => { throw new Error("window.confirm must not be used"); };
+  const cases = [
+    ["wireUserActions", "[data-remove]", { remove: "200000000000000002" }, "Remove", "Click again to remove", "DELETE /api/admin/users/200000000000000002"],
+    ["wireUserActions", "[data-revoke-token]", { revokeToken: "tok1" }, "x", "Click again to revoke", "DELETE /api/admin/tokens/tok1"],
+    ["wireChannelActions", "[data-end-channel]", { endChannel: "c1" }, "End", "Click again to end", "POST /api/admin/channels/c1/end"],
+  ];
+  for (const [fn, selector, dataset, label, confirmLabel, want] of cases) {
+    const { root, btn } = buttonRoot(selector, dataset, label);
+    ctx[fn](root);
+    const before = calls.length;
+    btn.click();
+    await flush();
+    assert.strictEqual(btn.textContent, confirmLabel);
+    assert.strictEqual(calls.length, before, "first click only asks: " + confirmLabel);
+    btn.click();
+    await flush();
+    const first = calls[before];
+    assert.strictEqual(first.init.method + " " + first.url, want);
+    assert.strictEqual(btn.textContent, label, "label restored after confirming");
+  }
 });
 
 test("pages use no inline handlers and load scripts from /static", () => {
@@ -170,7 +257,68 @@ test("pages use no inline handlers and load scripts from /static", () => {
 
 test("admin health shows computing while label stats are being computed", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
-  const base = { live: { banned: false }, backfill: { done: 0, total: 0 }, gaps: [], enrichment: { queued: 0 } };
+  const base = { live: { banned: false, lag_seconds: 1 }, backfill: { done: 0, total: 0 }, gaps: [], enrichment: { queued: 0 } };
   assert.ok(ctx.renderHealth({ ...base, labels: null, labels_computing: true }).includes("computing…"));
   assert.ok(!ctx.renderHealth({ ...base, labels: null, labels_computing: false }).includes("computing…"));
+});
+
+test("the admin page is rebuilt on the shared top bar and has no leftover legacy markup", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "admin.html"), "utf8");
+  assert.ok(/class="tabs"[\s\S]*href="\/admin" aria-current="page"/.test(src), "Admin tab is current");
+  assert.ok(src.includes('id="notice" class="toast"'), "notice is a toast");
+  for (const gone of ["page-bar", 'class="panel"', "table-wrap", "alert-banner"]) assert.ok(!src.includes(gone), gone);
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.ok(!/LEGACY/.test(css), "legacy CSS section removed");
+});
+
+// healthPage loads the admin scripts with a #health box, a #notice toast and a
+// fetch that answers /api/admin/health from the `next` list in order.
+function healthPage(next) {
+  const elements = { health: el(), notice: el() };
+  const ctx = loadPage(["common.js", "admin.js"], {
+    document: { body: { dataset: {} }, getElementById: (id) => elements[id] || null, querySelectorAll: () => [], addEventListener() {} },
+    fetch: async () => {
+      const h = next.shift();
+      return h ? json(200, h) : json(500, { error: "db down" });
+    },
+    window: { location: {} },
+    setTimeout: () => 0, clearTimeout() {},
+  });
+  return { ctx, notice: elements.notice, health: elements.health };
+}
+
+test("data health is not a live region and announces only a change of its worst level", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "admin.html"), "utf8");
+  assert.ok(/<div id="health" class="ad-health-body">/.test(src), "#health has no aria-live");
+
+  const banned = { ...HEALTHY, live: { ...HEALTHY.live, banned: true, ban_reason: "x" } };
+  const { ctx, notice, health } = healthPage([HEALTHY, HEALTHY, banned, banned, null, HEALTHY]);
+  const step = async () => {
+    notice.textContent = "";
+    await ctx.loadHealth();
+    return notice.textContent;
+  };
+  assert.strictEqual(await step(), "", "a healthy first load says nothing");
+  assert.ok(!/role="(status|alert)"|aria-live/.test(health.innerHTML), "the re-rendered block holds no live region");
+  assert.strictEqual(await step(), "", "an unchanged refresh says nothing");
+  assert.match(await step(), /ingest stopped/i);
+  assert.strictEqual(notice.className, "toast bad");
+  assert.ok(!/role="(status|alert)"|aria-live/.test(health.innerHTML), "nor does a danger render");
+  assert.strictEqual(await step(), "", "still banned says nothing");
+  assert.match(await step(), /could not load data health/i);
+  assert.match(await step(), /healthy/i);
+
+  const first = healthPage([banned]);
+  first.notice.textContent = "";
+  await first.ctx.loadHealth();
+  assert.match(first.notice.textContent, /ingest stopped/i, "a problem on the first load is announced");
+  const warn = healthPage([{ ...HEALTHY, gaps: GAP }, HEALTHY]);
+  await warn.ctx.loadHealth();
+  assert.strictEqual(warn.notice.textContent, "", "warnings on the first load are on screen, not announced");
+  await warn.ctx.loadHealth();
+  assert.match(warn.notice.textContent, /healthy again/i);
 });

@@ -11,16 +11,23 @@ import (
 // staticTypes are the asset types served under /static/. HTML pages are
 // served by their own guarded routes, never from here.
 var staticTypes = map[string]string{
-	".js":  "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".woff2": "font/woff2",
 }
+
+// immutableCache is sent for font files, which never change under a name:
+// browsers keep them for a year without asking again, so a replaced font
+// must ship under a new file name (and the @font-face url in styles.css must
+// change with it), or users keep the old file.
+const immutableCache = "public, max-age=31536000, immutable"
 
 // handleIndex serves the main scan screen.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	s.serveStatic(w, "index.html", "text/html; charset=utf-8")
 }
 
-// handleStaticAsset serves a script or stylesheet from the embedded files.
+// handleStaticAsset serves a script, stylesheet or font from the embedded files.
 func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	ct, ok := staticTypes[path.Ext(name)]
@@ -43,7 +50,11 @@ func (s *Server) serveStatic(w http.ResponseWriter, name, contentType string) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "no-cache")
+	if path.Ext(name) == ".woff2" {
+		w.Header().Set("Cache-Control", immutableCache)
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(b)
 }

@@ -239,7 +239,7 @@ func explain(kills []killInfo, ctx Context, p profile, groupReason string) []str
 		add(tierGankHull, b.kills, fmt.Sprintf("%d highsec %s in %s", n, plural(n, "kill", "kills"), ship))
 	}
 	if fleet := filter(kills, func(k killInfo) bool { return k.gang == gangFleet }); len(fleet) > 0 {
-		add(tierFleet, fleet, fmt.Sprintf("%d fleet %s (50+ pilots)", len(fleet), plural(len(fleet), "kill", "kills")))
+		add(tierFleet, fleet, fmt.Sprintf("%d fleet %s (50+ capsuleers)", len(fleet), plural(len(fleet), "kill", "kills")))
 	}
 	other := filter(kills, func(k killInfo) bool {
 		return !k.hunting() && !k.ganked && !k.gankHull && k.gang != gangFleet

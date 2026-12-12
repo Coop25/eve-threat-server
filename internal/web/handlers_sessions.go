@@ -44,6 +44,7 @@ func (s *Server) handleCurrentSession(w http.ResponseWriter, r *http.Request) {
 			ownerName = u.Username
 		}
 		out["owner_name"], out["member_count"] = ownerName, len(ids)
+		out["share_url"] = s.shareURL(cur.ShareToken)
 		if isOwner {
 			for _, id := range ids {
 				m := memberJSON{UserID: id}
@@ -56,6 +57,11 @@ func (s *Server) handleCurrentSession(w http.ResponseWriter, r *http.Request) {
 	}
 	out["members"] = members
 	writeJSON(w, http.StatusOK, out)
+}
+
+// shareURL is the public invite link for a channel's share token.
+func (s *Server) shareURL(token string) string {
+	return strings.TrimRight(s.deps.PublicBaseURL, "/") + "/s/" + token
 }
 
 // handleShare turns the caller's personal session into a new channel seeded
@@ -77,7 +83,7 @@ func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
 	}
 	s.deps.Hub.SessionChanged([]string{sess.UserID})
 	writeJSON(w, http.StatusOK, map[string]string{
-		"share_url": strings.TrimRight(s.deps.PublicBaseURL, "/") + "/s/" + ch.ShareToken,
+		"share_url": s.shareURL(ch.ShareToken),
 		"session":   ch.ID,
 	})
 }

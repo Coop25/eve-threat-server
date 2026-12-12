@@ -94,7 +94,7 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 	}
 	switch {
 	case !resolved:
-		v.Level, v.Headline = VerdictUnknown, "Unknown: no pilots resolved"
+		v.Level, v.Headline = VerdictUnknown, "Unknown: no capsuleers resolved"
 		return v
 	case top == LevelHigh:
 		v.Level = VerdictDanger
@@ -103,7 +103,7 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 	case unresolved > 0:
 		// Unresolved pilots have no data, so they are never shown as safe.
 		v.Level = VerdictCaution
-		v.Headline = fmt.Sprintf("Caution: %d %s not resolved", unresolved, plural(unresolved, "pilot", "pilots"))
+		v.Headline = fmt.Sprintf("Caution: %d %s not resolved", unresolved, plural(unresolved, "capsuleer", "capsuleers"))
 		v.Reasons = []string{unresolvedReason(unresolved)}
 		return v
 	case ctx.CoverageHoles:
@@ -130,7 +130,7 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 	n := len(driving)
 	switch {
 	case v.Level == VerdictCaution:
-		v.Headline = fmt.Sprintf("Caution: %d %s worth watching", n, plural(n, "pilot", "pilots"))
+		v.Headline = fmt.Sprintf("Caution: %d %s worth watching", n, plural(n, "capsuleer", "capsuleers"))
 	case p == profileGank:
 		v.Headline = "Danger: gankers in local"
 	default:
@@ -153,7 +153,7 @@ func verdict(scores []PilotScore, ctx Context, p profile) Verdict {
 }
 
 func unresolvedReason(n int) string {
-	return fmt.Sprintf("%d %s not resolved, no kill data for them", n, plural(n, "pilot", "pilots"))
+	return fmt.Sprintf("%d %s not resolved, no kill data for them", n, plural(n, "capsuleer", "capsuleers"))
 }
 
 func appendOnce(ids []int64, id int64) []int64 {

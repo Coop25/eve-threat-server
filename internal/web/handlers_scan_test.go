@@ -42,6 +42,7 @@ type cardData struct {
 		SubmittedByName string    `json:"submitted_by_name"`
 		Source          string    `json:"source"`
 		CreatedAt       time.Time `json:"created_at"`
+		ExpiresAt       time.Time `json:"expires_at"`
 	} `json:"scan"`
 }
 
@@ -241,6 +242,9 @@ func TestStreamSendsInitialCards(t *testing.T) {
 	d := got[sysTama]
 	if d.Scan.SubmittedBy != adminID || d.Scan.SubmittedByName == "" || d.Scan.Source != "paste" || d.Scan.CreatedAt.IsZero() {
 		t.Fatalf("scan meta = %+v", d.Scan)
+	}
+	if want := d.Scan.CreatedAt.Add(15 * time.Minute); !d.Scan.ExpiresAt.Equal(want) {
+		t.Fatalf("expires_at = %v, want created_at + 15m = %v", d.Scan.ExpiresAt, want)
 	}
 	st.quiet()
 
