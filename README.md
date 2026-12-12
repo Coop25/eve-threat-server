@@ -77,9 +77,11 @@ On first start the app:
 - follows the R2Z2 live feed from the current sequence.
 - backfills the last `ETS_BACKFILL_DAYS` (365) days from the R2Z2 daily
   archives in the background, one day file at a time at no more than
-  `ETS_R2Z2_RPS` requests per second. Expect a full year to take several
-  hours (it depends on your bandwidth and disk); the admin page's data health
-  panel shows progress by day. After that it re-checks hourly for new days.
+  `ETS_R2Z2_RPS` requests per second. One day of archive took under 2 minutes
+  at the default 4 requests per second, so a full year should take on the order
+  of hours (about 12 hours at most, likely less; bandwidth and disk matter); the
+  admin page's data health panel shows progress by day. After that it re-checks
+  hourly for new days.
 
 The site works immediately. Until the window is covered, verdicts say that
 coverage is incomplete rather than calling a system safe. Days after the live
@@ -145,9 +147,15 @@ app.
 
 ### Disk usage
 
-**To be measured.** The design estimate is 10–20 GB for a year of kills with
-indexes; the real figure (`SELECT pg_database_size(current_database())`
-after one day of backfill, extrapolated to 365 days) will be recorded here.
+Measured against the real zKillboard feed (2026-12-11/12): one full archive day
+(12,624 killmails, 51,413 attacker rows) plus about 7 minutes of live data used
+about 13 MB of killmail data (`killmail_attackers` ~9.9 MB and `killmails`
+~3.1 MB, both with indexes), so about 13 MB per day. Static reference data is a
+fixed ~8 MB on top (the whole database was 27 MB).
+
+Extrapolated, a 365-day window comes to about 4.7 GB. That sample day was quiet,
+so plan for 10 GB or more. To check your own database, run
+`SELECT pg_database_size(current_database())`.
 
 ## Development
 
