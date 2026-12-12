@@ -151,6 +151,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to update user")
 		return
 	}
+	// The patch revoked the user's sessions; end their open streams too.
+	if s.deps.OnUserAccessChanged != nil {
+		s.deps.OnUserAccessChanged(id)
+	}
 	writeJSON(w, http.StatusOK, s.userView(u))
 }
 

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -368,6 +369,32 @@ func BenchmarkCard100Pilots(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		if _, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestCardJSONIsSnakeCase(t *testing.T) {
+	last := testNow
+	c := Card{SystemID: sysJita, SystemName: "Jita", Hash: "h"}
+	c.Watch.Characters = []int64{1}
+	c.Result.Verdict = threat.Verdict{Level: threat.VerdictDanger, Driving: []int64{1}, CoverageWarning: "w"}
+	c.Result.Groups = []threat.GroupSignal{{Label: "g", MemberIDs: []int64{1}}}
+	c.Rows = []Row{{PilotScore: threat.PilotScore{CharacterID: 1, Name: "Bob", LastKill: &last, Level: threat.LevelHigh}, CorpName: "C", ZkillURL: "z"}}
+	c.Result.Pilots = []threat.PilotScore{c.Rows[0].PilotScore}
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		`"system_id":`, `"system_name":`, `"security":`, `"space":`, `"unresolved":`, `"hash":`,
+		`"watch":{"characters":[1],"corporations":null,"alliances":null}`,
+		`"result":{"pilots":[`, `"verdict":{"level":"danger","headline":"","driving":[1],"reasons":null,"coverage_warning":"w"}`,
+		`"groups":[{"label":"g","member_ids":[1]}]`,
+		`"rows":[{"character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"last_kill":`,
+		`"hunter":false,"ganker":false,"score":0,"level":"high","reasons":null,"corp_name":"C","alliance_name":"","zkill_url":"z","corp_zkill_url":"","alliance_zkill_url":""}`,
+	} {
+		if !strings.Contains(string(b), key) {
+			t.Errorf("card JSON lacks %s:\n%s", key, b)
 		}
 	}
 }

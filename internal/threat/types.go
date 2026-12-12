@@ -100,19 +100,19 @@ const (
 
 // PilotScore is the scored result for one pilot.
 type PilotScore struct {
-	CharacterID int64
-	Name        string
-	Resolved    bool
-	Kills       int
-	Ganks       int
-	LastKill    *time.Time
-	Hunter      bool
-	Ganker      bool
+	CharacterID int64      `json:"character_id"`
+	Name        string     `json:"name"`
+	Resolved    bool       `json:"resolved"`
+	Kills       int        `json:"kills"`
+	Ganks       int        `json:"ganks"`
+	LastKill    *time.Time `json:"last_kill"`
+	Hunter      bool       `json:"hunter"`
+	Ganker      bool       `json:"ganker"`
 	// Score is 0-100 and never decreases with Level.
-	Score int
-	Level Level
+	Score int   `json:"score"`
+	Level Level `json:"level"`
 	// Reasons are plain language, most important first, at most 3.
-	Reasons []string
+	Reasons []string `json:"reasons"`
 }
 
 // VerdictLevel is the system verdict.
@@ -127,24 +127,24 @@ const (
 
 // Verdict is the per-system answer.
 type Verdict struct {
-	Level    VerdictLevel
-	Headline string
+	Level    VerdictLevel `json:"level"`
+	Headline string       `json:"headline"`
 	// Driving are the pilots at the verdict's level, highest score first.
-	Driving []int64
+	Driving []int64 `json:"driving"`
 	// Reasons are the driving pilots' top reasons, prefixed with the name.
-	Reasons         []string
-	CoverageWarning string
+	Reasons         []string `json:"reasons"`
+	CoverageWarning string   `json:"coverage_warning"`
 }
 
 // GroupSignal is a set of pilots in local who share a corp or alliance.
 type GroupSignal struct {
-	Label     string
-	MemberIDs []int64
+	Label     string  `json:"label"`
+	MemberIDs []int64 `json:"member_ids"`
 }
 
 // Result is the output of Evaluate.
 type Result struct {
-	Pilots  []PilotScore
-	Verdict Verdict
-	Groups  []GroupSignal
+	Pilots  []PilotScore  `json:"pilots"`
+	Verdict Verdict       `json:"verdict"`
+	Groups  []GroupSignal `json:"groups"`
 }

@@ -45,20 +45,23 @@ type Clock struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// Viewer is one open page's user and scoring settings.
+// Viewer is one open page's user and scoring settings. Epoch is Hub.Epoch()
+// read before the caller checked the user's access and current session:
+// Subscribe refuses the page if the user's pages were closed since.
 type Viewer struct {
 	UserID   string
 	Settings threat.Settings
+	Epoch    uint64
 }
 
 // Event is pushed to a subscription. Card and Scan are set for "card"
 // events; Scan is the scan the card was built from.
 type Event struct {
-	Type     string // "card", "card_expired", "session_changed"
-	SystemID int32
-	Card     *scan.Card
-	Scan     *store.Scan
-	Raised   bool // the viewer's verdict level for this system went up
+	Type     string      `json:"type"` // "card", "card_expired", "session_changed"
+	SystemID int32       `json:"system_id"`
+	Card     *scan.Card  `json:"card,omitempty"`
+	Scan     *store.Scan `json:"scan,omitempty"`
+	Raised   bool        `json:"raised"` // the viewer's verdict level for this system went up
 }
 
 // Subscription is one open page. Read Events until it is closed.
@@ -74,6 +77,7 @@ type Subscription struct {
 
 type shown struct {
 	gen   uint64
+	seq   uint64 // entry.seq of the scoring that produced it
 	hash  string
 	level threat.VerdictLevel
 }
@@ -102,7 +106,8 @@ type entry struct {
 	chars   map[int64]struct{}
 	corps   map[int64]struct{}
 	allies  map[int64]struct{}
-	pending bool // a re-score is scheduled
+	pending bool   // a re-score is scheduled
+	seq     uint64 // scorings started for this generation
 }
 
 func (e *entry) setWatch(w scan.Watch) {
@@ -148,6 +153,8 @@ type Hub struct {
 	mu      sync.Mutex
 	stopped bool
 	gen     uint64
+	epoch   uint64                                // bumped by SessionChanged and CloseUser
+	changed map[string]uint64                     // user -> epoch of their last close
 	subs    map[string]map[*Subscription]struct{} // by session
 	cards   map[cardKey]*entry
 }
@@ -166,6 +173,7 @@ func NewHub(src CardSource, debounce, cardTTL time.Duration, clock Clock) *Hub {
 	h := &Hub{
 		src: src, debounce: debounce, ttl: cardTTL, clock: clock, ctx: ctx, cancel: cancel,
 		subs: map[string]map[*Subscription]struct{}{}, cards: map[cardKey]*entry{},
+		changed: map[string]uint64{},
 	}
 	h.wg.Add(1)
 	go h.expireLoop()
@@ -204,7 +212,9 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	s := &Subscription{hub: h, session: sessionID, viewer: v, ch: make(chan Event, subscriptionBuffer), shown: map[int32]shown{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stopped {
+	if h.stopped || h.changed[v.UserID] > v.Epoch {
+		// Shut down, or the user was moved or removed while the caller
+		// was checking access: the page reconnects and checks again.
 		s.closed = true
 		close(s.ch)
 		return s
@@ -258,6 +268,12 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	go func() {
 		defer h.wg.Done()
 		for _, j := range jobs {
+			h.mu.Lock()
+			gone := s.closed
+			h.mu.Unlock()
+			if gone {
+				return
+			}
 			ctx, cancel := context.WithTimeout(h.ctx, scoreTimeout)
 			h.scoreAndDeliver(ctx, cardKey{sessionID, j.sc.SystemID}, j.gen, j.sc, []*Subscription{s}, false)
 			cancel()
@@ -293,6 +309,13 @@ func (h *Hub) subsLocked(session string) []*Subscription {
 		out = append(out, s)
 	}
 	return out
+}
+
+// Epoch returns the current close epoch; see Viewer.Epoch.
+func (h *Hub) Epoch() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.epoch
 }
 
 // HasUserPage reports whether the user has a page open on the session.
@@ -392,11 +415,21 @@ type scored struct {
 // scoreAndDeliver scores sc once per distinct settings among targets
 // (without the lock) and sends each target its card, provided the
 // (session, system) card is still generation gen. A re-score is only sent
-// to a page whose card hash changed.
+// to a page whose card hash changed. Scorings are numbered when they start,
+// and a page never gets a result older than one it already has.
 func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, rescore bool) {
 	if len(targets) == 0 {
 		return
 	}
+	h.mu.Lock()
+	e := h.cards[k]
+	if e == nil || e.gen != gen {
+		h.mu.Unlock()
+		return
+	}
+	e.seq++
+	seq := e.seq
+	h.mu.Unlock()
 	cards := map[threat.Settings]scored{}
 	for _, s := range targets {
 		if _, ok := cards[s.viewer.Settings]; ok {
@@ -411,7 +444,7 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	e := h.cards[k]
+	e = h.cards[k]
 	if e == nil || e.gen != gen {
 		return // replaced or expired meanwhile
 	}
@@ -427,11 +460,11 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 			continue
 		}
 		prev, had := s.shown[k.system]
-		if rescore && had && prev.gen == gen && prev.hash == r.card.Hash {
-			continue
+		if had && prev.gen == gen && (seq < prev.seq || rescore && prev.hash == r.card.Hash) {
+			continue // older than what the page has, or unchanged
 		}
 		lvl := r.card.Result.Verdict.Level
-		s.shown[k.system] = shown{gen: gen, hash: r.card.Hash, level: lvl}
+		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: lvl}
 		card, scn := r.card, sc
 		h.sendLocked(s, Event{
 			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
@@ -499,6 +532,10 @@ func (h *Hub) closeUsers(userIDs []string, notify bool) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.epoch++
+	for u := range users {
+		h.changed[u] = h.epoch
+	}
 	for _, set := range h.subs {
 		for s := range set {
 			if !users[s.viewer.UserID] {

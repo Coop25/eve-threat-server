@@ -510,7 +510,82 @@ func TestCloseEndsSubscriptions(t *testing.T) {
 	h.Close()
 	closed(t, s)
 	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob")) // no panic
-	if late := h.Subscribe("S", viewer("ua"), nil); late != nil {
-		closed(t, late)
+	closed(t, h.Subscribe("S", viewer("ua"), nil))
+}
+
+func TestSubscribeRefusedAfterUserChanged(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	before := h.Epoch()
+	h.CloseUser("ua") // e.g. removed while the stream handler was reading the store
+	v := viewer("ua")
+	v.Epoch = before
+	closed(t, h.Subscribe("S", v, nil))
+	if h.HasUserPage("S", "ua") {
+		t.Fatal("refused subscription counts as a page")
 	}
+	before = h.Epoch()
+	h.SessionChanged([]string{"ua"})
+	v.Epoch = before
+	closed(t, h.Subscribe("S", v, nil))
+
+	// Other users and a fresh epoch are unaffected.
+	other := viewer("ub")
+	other.Epoch = before
+	s := h.Subscribe("S", other, nil)
+	v.Epoch = h.Epoch()
+	s2 := h.Subscribe("S", v, nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, s)
+	next(t, s2)
+}
+
+// gatedSource blocks chosen calls (by call number) after scoring them.
+type gatedSource struct {
+	*fakeSource
+	mu    sync.Mutex
+	n     int
+	gates map[int]chan struct{}
+}
+
+func (g *gatedSource) Card(ctx context.Context, names []string, sys int32, s threat.Settings) (scan.Card, error) {
+	c, err := g.fakeSource.Card(ctx, names, sys, s)
+	g.mu.Lock()
+	g.n++
+	gate := g.gates[g.n]
+	g.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	return c, err
+}
+
+func TestOlderRescoreNotDeliveredAfterNewer(t *testing.T) {
+	src := &gatedSource{fakeSource: newFakeSource(), gates: map[int]chan struct{}{2: make(chan struct{})}}
+	fc := newFakeClock()
+	h := NewHub(src, 2*time.Second, 15*time.Minute, fc.clock())
+	t.Cleanup(h.Close)
+	fc.blockUntil(t, 1)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob")) // call 1
+	next(t, s)
+
+	// Re-score A scores caution, then stalls.
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.KillCommitted(killBy(1, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	waitCalls(t, src.fakeSource, 2)
+
+	// Re-score B starts later, scores danger and is delivered.
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.KillCommitted(killBy(1, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := next(t, s); ev.Card.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("event = %+v", ev)
+	}
+
+	// A finishes last; its older result must not replace B's.
+	close(src.gates[2])
+	none(t, s)
 }

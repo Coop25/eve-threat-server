@@ -226,7 +226,13 @@ func TestStreamSendsInitialCards(t *testing.T) {
 	st := admin.openStream()
 	got := map[int32]cardData{}
 	for range 3 {
-		d := st.next().card(t)
+		ev := st.next()
+		for _, key := range []string{`"system_id":`, `"card":{"system_id":`, `"verdict":{"level":"quiet"`, `"hash":`, `"scan":{"id":`} {
+			if !strings.Contains(ev.data, key) {
+				t.Fatalf("event data lacks %s: %s", key, ev.data)
+			}
+		}
+		d := ev.card(t)
 		got[d.SystemID] = d
 	}
 	if len(got) != 3 || got[sysTama].Card.Hash != "Bob,Alice" || got[sysJita].Card.Hash != "Carol" || got[0].Card.Hash != "Dave" {
@@ -446,4 +452,32 @@ func TestRemovedUserStreamClosed(t *testing.T) {
 	// A bumped session version is rejected when the stream connects.
 	admin.mustStatus(200, "PATCH", "/api/admin/users/"+otherID, `{"can_manage_users":false}`)
 	member.mustStatus(401, "GET", "/api/stream", "")
+}
+
+func TestAccessChangeClosesOpenStream(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	st := u.openStream()
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_lookup":false}`)
+	st.closed()
+	u.mustStatus(401, "GET", "/api/stream", "")
+}
+
+func TestStreamRefusedWhenUserClosedDuringConnect(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	u := e.signedIn(admin, userID)
+	cur := u.current()
+	// The user is removed after the handler checked access, before it subscribed.
+	e.mu.Lock()
+	e.beforeSubscribe = func() { e.hub.CloseUser(userID) }
+	e.mu.Unlock()
+	st := u.openStream()
+	st.closed()
+	if e.hub.HasUserPage(cur.Session, userID) {
+		t.Fatal("a stream opened across CloseUser stayed subscribed")
+	}
 }

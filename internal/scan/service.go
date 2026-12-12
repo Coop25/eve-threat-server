@@ -53,26 +53,33 @@ func (s *Service) SetSnapshot(snap *staticdata.Snapshot) { s.snap.Store(snap) }
 
 // Card is the scored picture of one system's local.
 type Card struct {
-	SystemID   int32
-	SystemName string
-	Security   float64
-	Space      threat.Space
-	Result     threat.Result
-	Rows       []Row
-	Unresolved []string
-	Watch      Watch  // IDs on this card, for live re-scoring
-	Hash       string // sha256 of verdict+rows, to detect changes
+	SystemID   int32         `json:"system_id"`
+	SystemName string        `json:"system_name"`
+	Security   float64       `json:"security"`
+	Space      threat.Space  `json:"space"`
+	Result     threat.Result `json:"result"`
+	Rows       []Row         `json:"rows"`
+	Unresolved []string      `json:"unresolved"`
+	Watch      Watch         `json:"watch"` // IDs on this card, for live re-scoring
+	Hash       string        `json:"hash"`  // sha256 of verdict+rows, to detect changes
 }
 
 // Row is one pilot on the card, in input order.
 type Row struct {
 	threat.PilotScore
-	CorpName, AllianceName                   string
-	ZkillURL, CorpZkillURL, AllianceZkillURL string
+	CorpName         string `json:"corp_name"`
+	AllianceName     string `json:"alliance_name"`
+	ZkillURL         string `json:"zkill_url"`
+	CorpZkillURL     string `json:"corp_zkill_url"`
+	AllianceZkillURL string `json:"alliance_zkill_url"`
 }
 
 // Watch lists the IDs on a card.
-type Watch struct{ Characters, Corporations, Alliances []int64 }
+type Watch struct {
+	Characters   []int64 `json:"characters"`
+	Corporations []int64 `json:"corporations"`
+	Alliances    []int64 `json:"alliances"`
+}
 
 // Card resolves the names, loads their kills and scores them. systemID 0
 // means the system is unknown.

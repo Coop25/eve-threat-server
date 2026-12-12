@@ -52,6 +52,7 @@ func Run(ctx context.Context, cfg config.Config, version string) error {
 	deps.Hub = hub
 	deps.Systems = func() web.SystemIndex { return snap }
 	deps.OnUserRemoved = hub.CloseUser
+	deps.OnUserAccessChanged = hub.CloseUser
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           web.NewServer(deps),

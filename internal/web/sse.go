@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -23,9 +24,9 @@ type streamScanJSON struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
-// streamEventJSON is an event's data. "card" has card and scan (the card's
-// fields keep their Go names); "card_expired" has system_id;
-// "session_changed" is empty.
+// streamEventJSON is an event's data. "card" has system_id, raised, card
+// (scan.Card's snake_case JSON) and scan; "card_expired" has system_id;
+// "session_changed" carries nothing useful.
 type streamEventJSON struct {
 	SystemID int32           `json:"system_id"`
 	Raised   bool            `json:"raised,omitempty"`
@@ -33,10 +34,24 @@ type streamEventJSON struct {
 	Scan     *streamScanJSON `json:"scan,omitempty"`
 }
 
+type hubEpochKey struct{}
+
+// withHubEpoch records the hub's epoch before the access check, so a user
+// removed or moved between the check and Subscribe is refused (and the page
+// reconnects) instead of keeping a stale stream.
+func (s *Server) withHubEpoch(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), hubEpochKey{}, s.deps.Hub.Epoch())
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // handleStream is the SSE stream of the caller's current session. The
 // session is checked against the database when the stream connects (the
-// route's guard); a removed user's streams are closed by the hub, and a
-// session change closes the stream so the page reconnects to the new one.
+// route's guard); removal or an access change closes the user's streams, and
+// a session change closes the stream so the page reconnects to the new one.
+// A subscription refused because of a change during connect ends the stream
+// at once; EventSource reconnects and is checked again.
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
 	ctx := r.Context()
@@ -58,7 +73,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load cards")
 		return
 	}
-	sub := s.deps.Hub.Subscribe(cur.ID, live.Viewer{UserID: sess.UserID, Settings: settings.Settings}, initial)
+	epoch, _ := r.Context().Value(hubEpochKey{}).(uint64)
+	sub := s.deps.Hub.Subscribe(cur.ID, live.Viewer{UserID: sess.UserID, Settings: settings.Settings, Epoch: epoch}, initial)
 	defer sub.Close()
 
 	rc := http.NewResponseController(w)

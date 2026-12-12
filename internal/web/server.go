@@ -28,6 +28,9 @@ type Deps struct {
 	// OnUserRemoved runs after RemoveUser commits, for non-database cleanup
 	// such as closing the user's live streams.
 	OnUserRemoved func(userID string)
+	// OnUserAccessChanged runs after a user's permissions change (their
+	// sessions are revoked), e.g. to close their live streams.
+	OnUserAccessChanged func(userID string)
 
 	// Sessions and Hub enable the scan, session and stream routes (with Users).
 	Sessions SessionStore
@@ -116,7 +119,7 @@ func (s *Server) routeAuth() {
 
 func (s *Server) routeLive() {
 	lookup := func(h http.HandlerFunc) http.Handler { return s.requireAPI(PermLookup, h) }
-	s.mux.Handle("GET /api/stream", lookup(s.handleStream))
+	s.mux.Handle("GET /api/stream", s.withHubEpoch(lookup(s.handleStream)))
 	s.mux.Handle("POST /api/scans", lookup(s.handlePostScan))
 	s.mux.Handle("GET /api/systems", lookup(s.handleSystems))
 	s.mux.Handle("GET /api/sessions/current", lookup(s.handleCurrentSession))

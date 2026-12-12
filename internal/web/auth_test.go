@@ -38,6 +38,26 @@ type env struct {
 	mu      sync.Mutex
 	deps    Deps
 	hub     *live.Hub
+	// beforeSubscribe, when set, runs once in the stream handler's last
+	// store read, just before it subscribes.
+	beforeSubscribe func()
+}
+
+// hookedSessions runs the env's beforeSubscribe hook inside LatestScansBySystem.
+type hookedSessions struct {
+	SessionStore
+	e *env
+}
+
+func (h hookedSessions) LatestScansBySystem(ctx context.Context, sessionID string, since time.Time) ([]store.Scan, error) {
+	h.e.mu.Lock()
+	hook := h.e.beforeSubscribe
+	h.e.beforeSubscribe = nil
+	h.e.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return h.e.st.LatestScansBySystem(ctx, sessionID, since)
 }
 
 func (e *env) removedIDs() []string {
@@ -95,11 +115,12 @@ func newEnv(t *testing.T) *env {
 			e.mu.Unlock()
 			e.hub.CloseUser(id)
 		},
-		Sessions:      e.st,
-		Hub:           e.hub,
-		Systems:       func() SystemIndex { return snap },
-		PublicBaseURL: "https://ets.example",
-		CardTTL:       15 * time.Minute,
+		OnUserAccessChanged: func(id string) { e.hub.CloseUser(id) },
+		Sessions:            hookedSessions{SessionStore: e.st, e: e},
+		Hub:                 e.hub,
+		Systems:             func() SystemIndex { return snap },
+		PublicBaseURL:       "https://ets.example",
+		CardTTL:             15 * time.Minute,
 	}
 	srv := NewServer(e.deps)
 	e.srv = srv
