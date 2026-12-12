@@ -28,9 +28,9 @@ it feeds the threat level under the viewer's settings (same rules as
 | `hunting_hull` | non-fleet kill in a hunter hull | yes (hunter) | "Hunting: flew a <hull group>" |
 | `pod` | stand-alone pod outside highsec (`soloPod`) | yes (hunter) | "Killed a pod on its own: finishes the player" |
 | `pod_followup` | pod right after own kill of that ship | no (part of the ship kill) | "Pod of a ship they had just killed: part of that kill" |
-| `anti_gank` | highsec, victim flew a gank ship (gank hull type/group, or Thrasher/destroyer group 420 with no gank label) or was the pod of such a victim within 5 min | no | "Shot a ganker: victim flew a gank ship in highsec (criminal, legal to shoot)" |
+| `anti_gank` | highsec, victim flew a gank ship (gank hull type/group, or a Thrasher, type 16242) or was the pod of such a victim within 5 min of their own kill of that ship; other destroyers are not taken for gankers | no | "Shot a ganker: victim flew a gank ship in highsec (criminal, legal to shoot)" |
 | `legal_highsec` | highsec, not a gank | no | "Legal highsec kill: the victim was shootable (war target, suspect, criminal, duel or kill right)" |
-| `pvp` | anything else (combat ship outside highsec) | no | "PvP against a combat ship: not hunting" |
+| `pvp` | anything else (combat ship outside highsec; a PvE ship or a lone pod killed by a gang of 10+ or of unknown size) | no | "PvP against a combat ship: not hunting" / "Killed a Mining Barge in a gang of 10+: too big to count as hunting" |
 
 Recent + nearby (when Nearby > 0) is shown as an extra note on the kill
 ("2 jumps away, 3h ago: counts as a nearby kill") because it can raise a

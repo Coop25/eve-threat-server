@@ -152,15 +152,18 @@ function kbKillRow(k, now) {
  * The whole dialog for a loaded breakdown: header with the summary sentence,
  * the categories (counting ones first, as sent) and the newest kills.
  * @param {any} data a scan.Breakdown
- * @param {any} row the table row the badge belongs to (fallback names)
+ * @param {any} row the table row the badge belongs to (its level, fallback names)
  * @param {number} [now]
  * @returns {string}
  */
 function renderBreakdown(data, row, now) {
   const t = now == null ? Date.now() : now;
   const s = data.summary || {};
-  const cap = data.capsuleer && data.capsuleer.name ? data.capsuleer : kbCapFromRow(row);
-  let h = kbHead(cap, s.level, '<p class="kb-sum">' + escapeHtml(breakdownSentence(s)) + "</p>");
+  const cap = data.capsuleer && data.capsuleer.name ? data.capsuleer : kbCapFromRow(row || {});
+  // The table badge's level: with no known system the server scores the
+  // capsuleer alone and can pick another profile than the room did.
+  const level = row && row.level ? row.level : s.level;
+  let h = kbHead(cap, level, '<p class="kb-sum">' + escapeHtml(breakdownSentence(s)) + "</p>");
   const kills = data.kills || [];
   const cats = s.by_category || [];
   if (cats.length) {

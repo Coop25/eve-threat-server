@@ -107,12 +107,23 @@ func TestBreakdownAntiGank(t *testing.T) {
 	// The same victim's pod a minute later.
 	itsPod := pod(time.Hour, 51, Highsec)
 	// A Thrasher (destroyer group 420) with no gank label.
-	thrasher := shipOf(2*time.Hour, 420, 52, Highsec)
-	thrasher.VictimShipType = 16242
+	thrasher := shipOf(2*time.Hour, DestroyerGroupForTest, 52, Highsec)
+	thrasher.VictimShipType = ThrasherType
 	got := ExplainKills([]KillFact{tornado, itsPod, thrasher}, ctxIn(Highsec), DefaultSettings())
 	wantCategory(t, "tornado victim", got[0], CategoryAntiGank, false, "Shot a ganker")
 	wantCategory(t, "ganker's pod", got[1], CategoryAntiGank, false, "Shot a ganker")
 	wantCategory(t, "thrasher victim", got[2], CategoryAntiGank, false, "legal to shoot")
+	// A Corax (another destroyer) and its pod are a plain legal highsec kill.
+	corax := shipOf(3*time.Hour+time.Minute, DestroyerGroupForTest, 54, Highsec)
+	corax.VictimShipType = 32876
+	got = ExplainKills([]KillFact{corax, pod(3*time.Hour, 54, Highsec)}, ctxIn(Highsec), DefaultSettings())
+	wantCategory(t, "corax victim", got[0], CategoryLegalHighsec, false, "Legal highsec kill")
+	wantCategory(t, "corax pod", got[1], CategoryLegalHighsec, false, "Legal highsec kill")
+	// The Thrasher's pod is anti-ganking too.
+	thrasherPod := pod(2*time.Hour-time.Minute, 52, Highsec)
+	got = ExplainKills([]KillFact{thrasher, thrasherPod}, ctxIn(Highsec), DefaultSettings())
+	wantCategory(t, "thrasher", got[0], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "thrasher pod", got[1], CategoryAntiGank, false, "Shot a ganker")
 	// A pod with no gank ship before it is a plain legal highsec kill.
 	wantCategory(t, "other pod", explainOne(t, pod(time.Hour, 53, Highsec), DefaultSettings()), CategoryLegalHighsec, false, "Legal highsec kill")
 }
@@ -124,6 +135,22 @@ func TestBreakdownLegalHighsec(t *testing.T) {
 
 func TestBreakdownPvP(t *testing.T) {
 	wantCategory(t, "cruiser", explainOne(t, kill(day, 26, -1), DefaultSettings()), CategoryPvP, false, "PvP against a combat ship: not hunting")
+}
+
+func TestBreakdownTooBigGangIsNotHunting(t *testing.T) {
+	barge := kill(day, 463, -1, "#:10+")
+	barge.AttackerCount = 14
+	wantCategory(t, "gang barge", explainOne(t, barge, DefaultSettings()), CategoryPvP, false,
+		"Killed a Mining Barge in a gang of 10+: too big to count as hunting")
+	p := pod(day, 71, Nullsec)
+	p.Labels, p.AttackerCount = []string{"#:25+"}, 30
+	wantCategory(t, "gang pod", explainOne(t, p, DefaultSettings()), CategoryPvP, false,
+		"Killed a pod in a gang of 10+: too big to count as hunting")
+	// No size label and no attacker count: the size is unknown.
+	unknown := kill(day, 463, -1, "")
+	unknown.Labels, unknown.AttackerCount = nil, 0
+	wantCategory(t, "unknown size barge", explainOne(t, unknown, DefaultSettings()), CategoryPvP, false,
+		"Killed a Mining Barge in a gang of unknown size: too big to count as hunting")
 }
 
 func TestBreakdownKeepsInputOrderAndIndex(t *testing.T) {
@@ -177,8 +204,8 @@ func TestBreakdownCountsMatchEvaluate(t *testing.T) {
 	bomber.AttackerCount, bomber.AttackerShipGroup = 2, 834
 	tornado := shipOf(6*day+time.Minute, GankHullGroup, 51, Highsec)
 	tornado.VictimShipType = 4310
-	thrasher := shipOf(7*day, 420, 52, Highsec)
-	thrasher.VictimShipType = 16242
+	thrasher := shipOf(7*day, DestroyerGroupForTest, 52, Highsec)
+	thrasher.VictimShipType = ThrasherType
 	structure := kill(8*day, 1657, -1)
 	structure.VictimCategory = StructureCategory
 
@@ -196,25 +223,23 @@ func TestBreakdownCountsMatchEvaluate(t *testing.T) {
 	}
 	s := DefaultSettings()
 	s.IncludeStructures = false
-	for _, space := range []Space{Highsec, Nullsec, UnknownSpace} {
-		ctx := ctxIn(space)
-		exps := ExplainKills(kills, ctx, s)
-		cats := map[string]bool{}
-		for _, e := range exps {
-			cats[e.Category] = true
+	ctx := ctxIn(Highsec) // the space only picks the scoring profile, not what counts
+	exps := ExplainKills(kills, ctx, s)
+	cats := map[string]bool{}
+	for _, e := range exps {
+		cats[e.Category] = true
+	}
+	for _, c := range Categories {
+		if !cats[c] {
+			t.Errorf("fixture misses category %s", c)
 		}
-		for _, c := range Categories {
-			if !cats[c] {
-				t.Errorf("fixture misses category %s", c)
-			}
-		}
-		all := counted(Evaluate([]PilotInput{pilot(1, "Mix", kills...)}, ctx, s).Pilots[0])
-		for i, e := range exps {
-			rest := append(append([]KillFact{}, kills[:i]...), kills[i+1:]...)
-			without := counted(Evaluate([]PilotInput{pilot(1, "Mix", rest...)}, ctx, s).Pilots[0])
-			if lowers := without < all; lowers != e.Counts {
-				t.Errorf("%s kill %d (%s): counts %v, but removing it lowers Evaluate's count: %v (%d -> %d)", space, i, e.Category, e.Counts, lowers, all, without)
-			}
+	}
+	all := counted(Evaluate([]PilotInput{pilot(1, "Mix", kills...)}, ctx, s).Pilots[0])
+	for i, e := range exps {
+		rest := append(append([]KillFact{}, kills[:i]...), kills[i+1:]...)
+		without := counted(Evaluate([]PilotInput{pilot(1, "Mix", rest...)}, ctx, s).Pilots[0])
+		if lowers := without < all; lowers != e.Counts {
+			t.Errorf("kill %d (%s): counts %v, but removing it lowers Evaluate's count: %v (%d -> %d)", i, e.Category, e.Counts, lowers, all, without)
 		}
 	}
 }
@@ -234,3 +259,6 @@ func TestEveryCategoryHasALabelAndText(t *testing.T) {
 		t.Fatalf("%d categories, want 11", len(Categories))
 	}
 }
+
+// DestroyerGroupForTest is the Destroyer group (Thrasher, Corax, Catalyst).
+const DestroyerGroupForTest int32 = 420

@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { loadApp } = require("./app-source.cjs");
 
 const app = loadApp();
@@ -117,6 +118,16 @@ test("renderBreakdown has the title, level word, sentence, categories and kill t
   assert.ok(html.includes("3h ago"), "the kill's age");
   const all = app.renderBreakdown(breakdown({ summary: { ...breakdown().summary, kills: 2 } }), row(), NOW);
   assert.ok(!all.includes("Showing newest"), "no cap note when every kill is listed");
+});
+
+test("the window's level badge is the table badge's level", () => {
+  // With no known system the server scores the capsuleer alone and can pick
+  // another profile than the room did; the header shows the badge's level.
+  const html = app.renderBreakdown(breakdown(), row({ level: "caution" }), NOW);
+  assert.ok(/class="lvl lvl-caution"[^>]*>CAUTION</.test(html), html);
+  assert.ok(!/class="lvl lvl-low"/.test(html), html);
+  const fallback = app.renderBreakdown(breakdown(), null, NOW);
+  assert.ok(/class="lvl lvl-low"[^>]*>LOW</.test(fallback), "the summary level without a row");
 });
 
 test("renderBreakdown shows the counting kinds with a word and a mark", () => {
@@ -290,4 +301,24 @@ test("the dialog honours reduced motion", () => {
   assert.ok(/\.kb-back\s*\{/.test(css) && /\.kb\s*\{/.test(css), "dialog styles");
   const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g) || [];
   assert.ok(reduced.some((b) => /\*, \*::before, \*::after \{ animation: none !important; transition: none !important; \}/.test(b)), "the global reduced-motion rule covers it");
+});
+
+test("clicking a threat badge opens the breakdown of that row for the shown system", () => {
+  const ctx = loadApp();
+  const state = vm.runInContext("state", ctx);
+  const r7 = row({ character_id: 7 });
+  const r8 = row({ character_id: 8, name: "Other" });
+  state.cards.set(30002813, { system_id: 30002813, rows: [r8, r7] });
+  state.selected = 30002813;
+  const opened = [];
+  ctx.openBreakdown = (r, sys, opener) => { opened.push([r, sys, opener]); return Promise.resolve(); };
+  const badge = { dataset: { breakdown: "7" } };
+  const target = { closest: (sel) => (sel === "[data-breakdown]" ? badge : null) };
+  ctx.onDetailClick({ target });
+  assert.strictEqual(opened.length, 1);
+  assert.strictEqual(opened[0][0], r7, "the clicked row");
+  assert.strictEqual(opened[0][1], 30002813, "scored for the shown system");
+  assert.strictEqual(opened[0][2], badge, "focus goes back to the badge");
+  ctx.onDetailClick({ target: { closest: (sel) => (sel === "[data-breakdown]" ? { dataset: { breakdown: "99" } } : null) } });
+  assert.strictEqual(opened.length, 1, "a badge with no row in the card opens nothing");
 });

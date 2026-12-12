@@ -27,10 +27,6 @@ var Categories = []string{
 	CategoryPod, CategoryPodFollowUp, CategoryAntiGank, CategoryLegalHighsec, CategoryPvP,
 }
 
-// DestroyerGroup is Destroyer (Thrasher, Catalyst, ...): a highsec victim in
-// one is treated as a ganker when the kill is not itself a gank.
-const DestroyerGroup = 420
-
 // categoryInfo is a category's short label and its general explanation.
 var categoryInfo = map[string][2]string{
 	CategoryFiltered:     {"Left out by your settings", "Not counted by your settings (window, space, structures, deployables or shuttles and rookie ships)"},
@@ -73,9 +69,10 @@ type KillExplanation struct {
 }
 
 // isGankShipVictim reports whether a highsec victim flew a gank ship: a gank
-// hull or any destroyer.
+// hull (Catalyst, Talos, Tornado, attack battlecruiser) or a Thrasher. Other
+// destroyers are not taken for gankers.
 func isGankShipVictim(k killInfo) bool {
-	return IsGankHull(k.VictimShipType, k.VictimShipGroup) || k.VictimShipGroup == DestroyerGroup
+	return IsGankHull(k.VictimShipType, k.VictimShipGroup) || k.VictimShipType == ThrasherType
 }
 
 // ExplainKills classifies each of a capsuleer's kills the way Evaluate
@@ -145,9 +142,27 @@ func categorize(k killInfo, gankShips map[int64][]time.Time) (string, string) {
 		return CategoryAntiGank, CategoryText(CategoryAntiGank)
 	case k.Space == Highsec:
 		return CategoryLegalHighsec, CategoryText(CategoryLegalHighsec)
+	case k.pve:
+		return CategoryPvP, "Killed " + article(groupName(k.VictimShipGroup).one) + " " + bigGang(k) + ": too big to count as hunting"
+	case IsCapsule(k.VictimShipGroup) && !k.followUp:
+		return CategoryPvP, "Killed a pod " + bigGang(k) + ": too big to count as hunting"
 	default:
 		return CategoryPvP, CategoryText(CategoryPvP)
 	}
+}
+
+// bigGang words a kill's gang that is too big for hunting but not a fleet:
+// 10-49 capsuleers, or a size neither the labels nor the count tell.
+func bigGang(k killInfo) string {
+	for _, l := range k.Labels {
+		if _, ok := gangLabels[l]; ok {
+			return "in a gang of 10+"
+		}
+	}
+	if k.AttackerCount >= 10 {
+		return "in a gang of 10+"
+	}
+	return "in a gang of unknown size"
 }
 
 // shortAge is "30m" under an hour, else whole hours ("3h"), else days.
