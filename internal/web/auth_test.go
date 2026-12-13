@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/live"
-	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/standings"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -149,9 +149,9 @@ func newEnv(t *testing.T) *env {
 			}
 			return 0, "", false, nil
 		},
-		Systems:             func() SystemIndex { return snap },
-		PublicBaseURL:       "https://ets.example",
-		CardTTL:             15 * time.Minute,
+		Systems:       func() SystemIndex { return snap },
+		PublicBaseURL: "https://ets.example",
+		CardTTL:       15 * time.Minute,
 		Now: func() time.Time {
 			e.mu.Lock()
 			defer e.mu.Unlock()

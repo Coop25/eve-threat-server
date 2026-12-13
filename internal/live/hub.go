@@ -172,13 +172,13 @@ type Hub struct {
 	mu      sync.Mutex
 	stopped bool
 	gen     uint64
-	epoch   uint64                                // bumped by SessionChanged and CloseUser
-	changed map[string]uint64                     // user -> epoch of their last close
+	epoch   uint64            // bumped by SessionChanged and CloseUser
+	changed map[string]uint64 // user -> epoch of their last close
 	// allChanged is the epoch of the last close of every page (a server
 	// list edit): pages that checked access before it are refused.
 	allChanged uint64
-	subs    map[string]map[*Subscription]struct{} // by session
-	cards   map[cardKey]*entry
+	subs       map[string]map[*Subscription]struct{} // by session
+	cards      map[cardKey]*entry
 
 	onCardBuilt func(scan.Card) // see SetOnCardBuilt
 }
