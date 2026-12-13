@@ -201,7 +201,7 @@ function kbHulls(hulls) {
     hulls.map((h) => {
       const n = Number(h.count) || 0;
       const tag = Object.prototype.hasOwnProperty.call(KB_HULL_TAG, h.tag) ? '<span class="kb-htag kb-htag-' + h.tag + '">' + KB_HULL_TAG[/** @type {keyof typeof KB_HULL_TAG} */ (h.tag)] + "</span>" : "";
-      return '<li><span class="kb-hname">' + escapeHtml(h.name) + tag + "</span>" +
+      return '<li><span class="kb-hname"><span class="kb-hn">' + escapeHtml(h.name) + "</span>" + tag + "</span>" +
         '<span class="kb-hbar" aria-hidden="true"><span style="width:' + Math.round((n / top) * 100) + '%"></span></span>' +
         '<span class="kb-n">' + thousands(n) + "</span></li>";
     }).join("") + "</ul></section>";
@@ -221,11 +221,12 @@ function kbHours(hours, nowHour) {
   const cols = h.map((n, i) =>
     '<span class="kb-hr' + (i === nowHour ? " kb-hr-now" : "") + '" title="' + eveHour(i) + " EVE: " + n + (n === 1 ? " kill" : " kills") + '">' +
     '<span style="height:' + (n ? Math.max(8, Math.round((n / top) * 100)) : 0) + '%"></span></span>').join("");
+  const said = h.map((n, i) => (n ? eveHour(i) + " " + n : "")).filter(Boolean).join(", ") || "none";
   const line = best
     ? "Most active " + eveHour(best.start) + "–" + eveHour(best.end) + " EVE · now " + eveHour(nowHour)
     : "No kills in this window · now " + eveHour(nowHour) + " EVE";
   return '<section class="kb-sec" aria-labelledby="kb-act-h"><h3 id="kb-act-h">Activity<span>kills by hour, EVE time</span></h3>' +
-    '<div class="kb-hours" role="img" aria-label="' + escapeHtml(line) + '">' + cols + "</div>" +
+    '<div class="kb-hours" role="img" aria-label="' + escapeHtml("Kills by hour, EVE time: " + said) + '">' + cols + "</div>" +
     '<div class="kb-hlabels" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>' +
     '<p class="kb-hline">' + escapeHtml(line) + "</p></section>";
 }

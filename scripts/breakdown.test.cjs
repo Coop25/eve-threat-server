@@ -360,6 +360,36 @@ test("hours mark the current hour", () => {
   assert.match(app.kbHours(hours({}), 3), /No kills in this window/);
 });
 
+test("busiest stretch tie: the one starting earliest in the day beats one wrapping midnight", () => {
+  // 22–02 and 23–03 (wrapping) tie with 00–04 at 2 kills; 00:00 starts earliest in the day.
+  assert.deepStrictEqual({ ...app.busiestStretch(hours({ 22: 2, 2: 2 })) }, { start: 0, end: 4, count: 2 });
+});
+
+test("a long hull name truncates only the name, never its tag", () => {
+  const html = app.kbHulls([{ ship_type_id: 1, name: "A Very Long Ship Name Indeed", count: 12345, tag: "hunter" }]);
+  assert.match(html, /<span class="kb-hname"><span class="kb-hn">A Very Long Ship Name Indeed<\/span><span class="kb-htag kb-htag-hunter">/);
+  assert.match(html, /<span class="kb-n">12,345<\/span>/);
+});
+
+test("the activity strip gives screen readers the hourly counts once", () => {
+  const html = app.kbHours(hours({ 19: 4, 20: 2 }), 19);
+  assert.match(html, /role="img" aria-label="Kills by hour, EVE time: 19:00 4, 20:00 2"/);
+  const line = "Most active 17:00–21:00 EVE · now 19:00";
+  assert.strictEqual(html.split(line).length - 1, 1, "the summary line is read once, from the paragraph");
+  assert.match(app.kbHours(hours({}), 3), /aria-label="Kills by hour, EVE time: none"/);
+});
+
+test("hull rows fit big counts and keep tags visible; hunter colours come from variables", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  const li = (css.match(/\.kb-hulls li \{[^}]*\}/) || [""])[0];
+  assert.ok(li && !/ 48px;/.test(li), "the count column grows with the number: " + li);
+  assert.match(css, /\.kb-hn \{[^}]*text-overflow: ellipsis/);
+  assert.match(css, /\.kb-htag \{[^}]*flex: none/);
+  assert.strictEqual((css.match(/#ffb2ab/gi) || []).length, 1, "hunter text colour defined once");
+  assert.strictEqual((css.match(/#5e2b28/gi) || []).length, 1, "hunter edge colour defined once");
+  assert.match(css, /\.kb-htag-hunter \{[^}]*var\(--hunter-text\)/);
+});
+
 test("losses link zKill by id in a new tab", () => {
   const html = app.kbLosses([{ killmail_id: 77, time: "2026-12-11T10:00:00Z", system_id: 1, system_name: "Tama", security: 0.3, space: "lowsec",
     ship_type_id: 11, ship_name: "Sabre", attackers: 5, value: 123456789, zkill_url: "https://zkillboard.com/kill/77/" }], NOW);

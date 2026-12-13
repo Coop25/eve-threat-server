@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestBreakdownHullsTopFive(t *testing.T) {
 	}
 	var got []string
 	for _, h := range b.Hulls {
-		got = append(got, h.Name+":"+string(rune('0'+h.Count))+":"+h.Tag)
+		got = append(got, h.Name+":"+strconv.Itoa(h.Count)+":"+h.Tag)
 	}
 	want := "Vexor Navy Issue:3:,Rifter:2:,Stealth Bomber:2:hunter,Tornado:2:gank,Hauler:1:"
 	if strings.Join(got, ",") != want {

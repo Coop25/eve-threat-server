@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +78,53 @@ func TestVictimIndexMigrationRollsBackCleanly(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("%d victim indexes left after rollback", n)
+	}
+}
+
+// Rows with no victim character (structures, deployables) are never looked
+// up, so the index leaves them out, and the losses query still uses it with
+// a generic plan (a prepared statement that no longer knows the id).
+func TestVictimIndexIsPartialAndUsed(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	var def string
+	if err := s.Pool().QueryRow(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'killmails_victim_char_idx'`).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(def, "WHERE (victim_character_id <> 0)") {
+		t.Fatalf("index = %s, want it partial on victim_character_id <> 0", def)
+	}
+	tx, err := s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	// Prepare the exact query and force the plan that ignores $1's value.
+	// (Exec with no arguments sends the text as is, $n placeholders included.)
+	for _, q := range []string{`SET LOCAL plan_cache_mode = force_generic_plan`, "PREPARE losses_q AS " + lossesSQL} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := tx.Query(ctx, `EXPLAIN EXECUTE losses_q(42, now(), 10)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "killmails_victim_char_idx") {
+		t.Fatalf("losses query does not use the victim index:\n%s", strings.Join(plan, "\n"))
 	}
 }
