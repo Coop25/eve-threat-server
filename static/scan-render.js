@@ -46,16 +46,58 @@ function scannedBy(scan, meId) {
 }
 
 /**
- * Worst level first, then highest score; names still being looked up last.
+ * Worst level first, then (with arrived) capsuleers new since the previous
+ * scan, then highest score; names still being looked up last.
  * @param {any} a
  * @param {any} b
+ * @param {Set<string>} [arrived] lower-case names from arrivedSet
  */
-function compareRows(a, b) {
+function compareRows(a, b, arrived) {
   if (Boolean(a.pending) !== Boolean(b.pending)) return a.pending ? 1 : -1;
   const la = LEVEL_RANK[a.level] ?? 1;
   const lb = LEVEL_RANK[b.level] ?? 1;
   if (la !== lb) return lb - la;
+  if (arrived && arrived.size) {
+    const na = arrived.has(String(a.name).toLowerCase());
+    const nb = arrived.has(String(b.name).toLowerCase());
+    if (na !== nb) return na ? -1 : 1;
+  }
   return (b.score || 0) - (a.score || 0);
+}
+
+/**
+ * Lower-case names that arrived since the system's previous scan; empty when
+ * the server did not compare this scan with one.
+ * @param {any} card
+ * @returns {Set<string>}
+ */
+function arrivedSet(card) {
+  if (!card || !card.compared) return new Set();
+  return new Set((card.arrived || []).map((/** @type {string} */ n) => String(n).toLowerCase()));
+}
+
+/** Names shown on the "Left local" line before "+N". */
+const LEFT_SHOWN = 8;
+
+/**
+ * The faded "Left local" line: capsuleers in the previous scan who are not
+ * in this one, linked to zKillboard by ID when known.
+ * @param {any} card
+ * @returns {string}
+ */
+function renderLeft(card) {
+  const left = card && card.compared ? card.left || [] : [];
+  if (!left.length) return "";
+  const names = left.slice(0, LEFT_SHOWN).map((/** @type {any} */ d) => {
+    const id = Number(d.character_id) || 0;
+    return id > 0
+      ? '<a href="' + ZKILL_PREFIX + "character/" + id + '/" target="_blank" rel="noopener">' + escapeHtml(d.name) + "</a>"
+      : "<span>" + escapeHtml(d.name) + "</span>";
+  });
+  const more = left.length - LEFT_SHOWN;
+  const all = left.map((/** @type {any} */ d) => String(d.name)).join(", ");
+  return '<p class="left-local" title="' + escapeHtml("Left since the previous scan: " + all) + '"><b>Left local</b> ' +
+    names.join(", ") + (more > 0 ? ' <span class="more">+' + thousands(more) + "</span>" : "") + "</p>";
 }
 
 /** @param {any} level */
@@ -207,6 +249,13 @@ function renderTile(card, opts) {
   const by = scannedBy(card.scan, opts.meId);
   const created = card.scan && card.scan.created_at;
   const who = [by ? "by <b>" + escapeHtml(by) + "</b>" : "", created ? ageTime(created, opts.now) : ""].filter(Boolean).join(" · ");
+  const nIn = card.compared ? (card.arrived || []).length : 0;
+  const nOut = card.compared ? (card.left || []).length : 0;
+  const churn = nIn || nOut
+    ? '<span class="churn" title="Since the previous scan: ' + nIn + " arrived, " + nOut + ' left">' +
+      (nIn ? '<b class="in">+' + thousands(nIn) + "</b>" : "") + (nIn && nOut ? " " : "") +
+      (nOut ? '<b class="out">−' + thousands(nOut) + "</b>" : "") + "</span>"
+    : "";
   return '<li><button type="button" class="tile v-' + level + (opts.alerting ? " alerting" : "") + '" data-system="' + escapeHtml(card.system_id) + '" aria-current="' + (opts.selected ? "true" : "false") + '">' +
     '<span class="t-top"><span class="t-sys">' + escapeHtml(systemName(card)) + "</span>" +
     (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + '</span><span class="t-space">' + escapeHtml(card.space) + "</span>" : "") +
@@ -215,7 +264,7 @@ function renderTile(card, opts) {
     '<span class="t-drv">' + drv + "</span>" +
     mixBar(counts, "mix", "span") +
     (opts.progress ? progressBar(opts.progress, "t-prog") : "") +
-    '<span class="t-meta"><span>' + who + "</span><span>" + plural(rows.length, "capsuleer") + "</span></span>" +
+    '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(rows.length, "capsuleer") + "</span></span>" +
     "</button></li>";
 }
 
@@ -353,7 +402,7 @@ function raisedTip(row, from, sysName, now) {
  * @param {any} row
  * @param {string | undefined} raisedFrom the level they rose from on this scan
  * @param {any} settings
- * @param {{systemName?: string, now?: number}} [extra]
+ * @param {{systemName?: string, now?: number, arrived?: Set<string>}} [extra]
  * @returns {string}
  */
 function renderRow(row, raisedFrom, settings, extra) {
@@ -367,6 +416,9 @@ function renderRow(row, raisedFrom, settings, extra) {
   let tags = "";
   if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
   if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
+  if (extra && extra.arrived && extra.arrived.has(String(row.name).toLowerCase())) {
+    tags += '<span class="tag tag-new" title="Not in the previous scan of this system">new</span>';
+  }
   if (raisedFrom) tags += '<span class="raised-tag"' + tipAttr(raisedTip(row, raisedFrom, (extra && extra.systemName) || "this system", now)) + ">&#9650; Raised</span>";
 
   const orgText = [row.corp_name, row.alliance_name].filter(Boolean).join(" · ");
@@ -464,7 +516,8 @@ function renderDetail(card, opts) {
   const raised = opts.raised || new Map();
   const v = verdictOf(card);
   const level = verdictKey(v.level);
-  const rows = (card.rows || []).slice().sort(compareRows);
+  const arrived = arrivedSet(card);
+  const rows = (card.rows || []).slice().sort((a, b) => compareRows(a, b, arrived));
   const counts = levelCounts(rows);
   const total = rows.length;
   const visible = opts.showLow ? rows : rows.filter((r) => levelKey(r.level) !== "low");
@@ -538,12 +591,13 @@ function renderDetail(card, opts) {
   h += '<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap"><table><thead><tr><th>Capsuleer</th><th>Corp / Alliance</th><th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
   if (!total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
   else if (!visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
-  const extra = { systemName: sysName, now };
+  const extra = { systemName: sysName, now, arrived };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
   if (!opts.showLow && counts.low) {
     h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +
       (counts.low === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
   }
   h += '</tbody></table></div><button type="button" class="below" id="below" hidden tabindex="-1"></button></div>';
+  h += renderLeft(card);
   return h;
 }

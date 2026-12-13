@@ -199,6 +199,18 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag-hunter { color: #ffb2ab; border-color: #5e2b28; }
 .tag-ganker { color: #f7d28c; border-color: var(--caution-line); }
 .tag-nearby { color: var(--accent); border-color: var(--accent-line); }
+.tag-new { color: var(--accent); border-color: var(--accent-line); text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; }
+
+/* "Left local" line under the capsuleer table */
+.left-local { margin: 8px 0 0; font-size: 13px; color: var(--faint); }
+.left-local b { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.left-local a { color: var(--faint); }
+.left-local a:hover { color: var(--muted); }
+
+/* tile: arrived / left counts since the previous scan */
+.churn { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.t-meta .churn .in { color: var(--accent); }
+.t-meta .churn .out { color: var(--faint); font-weight: 600; }
 .raised-tag {
   display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 5px; font-size: 10.5px; vertical-align: 1px;
   font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #ffd0cc; background: #4a1714; border: 1px solid #8a2b25;
