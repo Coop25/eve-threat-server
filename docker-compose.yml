@@ -38,6 +38,12 @@ services:
       # that port (see docker-compose.ports.yml) to enable. Never expose it to
       # the internet.
       ETS_LOCAL_ADDR: ${ETS_LOCAL_ADDR:-}
+      # Optional Prometheus metrics listener (e.g. :9090), reachable inside
+      # the stack's network at http://app:9090/metrics. Blank disables it.
+      ETS_METRICS_ADDR: ${ETS_METRICS_ADDR:-}
+      # Optional Discord webhook for ban, stalled feed and gap alerts.
+      ETS_ALERT_WEBHOOK_URL: ${ETS_ALERT_WEBHOOK_URL:-}
+      ETS_ALERT_STALL: ${ETS_ALERT_STALL:-15m}
       ETS_PUBLIC_BASE_URL: ${ETS_PUBLIC_BASE_URL:-}
       ETS_DATABASE_URL: postgres://${POSTGRES_USER:-ets}:${POSTGRES_PASSWORD:-ets}@postgres:5432/${POSTGRES_DB:-ets}?sslmode=disable
       ETS_DISCORD_CLIENT_ID: ${ETS_DISCORD_CLIENT_ID:-}
@@ -79,6 +85,98 @@ services:
       retries: 3
       start_period: 15s
 
+  # Nightly pg_dump of the database, keeping the newest ETS_BACKUP_KEEP.
+  # Dumps go to ETS_BACKUP_DIR (a host folder) or, left blank, to the named
+  # volume eve-threat-server-backups. See "Backups" in the README to restore.
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-ets}
+      PGUSER: ${POSTGRES_USER:-ets}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-ets}
+      ETS_BACKUP_HOUR: ${ETS_BACKUP_HOUR:-3}
+      ETS_BACKUP_KEEP: ${ETS_BACKUP_KEEP:-7}
+      ETS_BACKUP_ON_START: ${ETS_BACKUP_ON_START:-false}
+      ETS_BACKUP_TIMEOUT: ${ETS_BACKUP_TIMEOUT:-2h}
+    volumes:
+      - ${ETS_BACKUP_DIR:-ets-backups}:/backups
+    networks: [ets]
+    # Tested by scripts/backup.test.sh, which reads it between the markers.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # backup-script-begin
+        dir="$${BACKUP_DIR:-/backups}"
+        hour="$${ETS_BACKUP_HOUR:-3}"
+        keep="$${ETS_BACKUP_KEEP:-7}"
+        limit="$${ETS_BACKUP_TIMEOUT:-2h}"
+        case "$$hour" in ''|*[!0-9]*) hour=99 ;; esac
+        if [ "$$hour" -gt 23 ]; then
+          echo "backup: ETS_BACKUP_HOUR must be 0-23 (got '$${ETS_BACKUP_HOUR:-}')"; exit 1
+        fi
+        case "$$keep" in ''|*[!0-9]*) keep=0 ;; esac
+        if [ "$$keep" -lt 1 ]; then
+          echo "backup: ETS_BACKUP_KEEP must be 1 or more (got '$${ETS_BACKUP_KEEP:-}')"; exit 1
+        fi
+        # A whole number with an optional s, m, h or d (timeout's format).
+        if ! expr "$$limit" : '[0-9][0-9]*[smhd]\{0,1\}$$' >/dev/null || [ "$$(expr "$$limit" : '\([0-9]*\)')" -eq 0 ]; then
+          echo "backup: ETS_BACKUP_TIMEOUT must be a time like 90m or 2h (got '$$limit')"; exit 1
+        fi
+        # Shell arithmetic reads 08 as bad octal: drop leading zeros.
+        hour=$$(expr "$$hour" + 0); keep=$$(expr "$$keep" + 0)
+        rm -f "$$dir"/*.partial
+        # Waits run in the background so a stop (SIGTERM; as PID 1 the shell
+        # would otherwise ignore it) ends them at once and cleans up.
+        child=
+        stop() {
+          [ -n "$$child" ] && kill "$$child" 2>/dev/null
+          rm -f "$$dir"/*.partial
+          echo "backup: stopping"
+          exit 0
+        }
+        trap stop TERM INT
+        run_backup() {
+          f="$$dir/ets-$$(date -u +%Y%m%d-%H%M%S).dump"
+          timeout "$$limit" pg_dump -Fc -f "$$f.partial" &
+          child=$$!
+          wait "$$child"; rc=$$?
+          child=
+          if [ "$$rc" -eq 0 ]; then
+            mv "$$f.partial" "$$f"
+            echo "backup: wrote $$f"
+            # Only the dumps this writes rotate; hand-named ones are kept.
+            ls -1 "$$dir"/ets-*.dump | grep -E '/ets-[0-9]{8}-[0-9]{6}\.dump$$' | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+              rm -f "$$old" && echo "backup: removed $$old"
+            done
+          elif [ "$$rc" -eq 124 ]; then
+            rm -f "$$f.partial"
+            echo "backup: pg_dump timed out after $$limit; older dumps kept"
+          else
+            rm -f "$$f.partial"
+            echo "backup: pg_dump failed; older dumps kept"
+          fi
+        }
+        # The same true values as the app's own settings.
+        case "$${ETS_BACKUP_ON_START:-false}" in 1|t|T|true|TRUE|True) run_backup ;; esac
+        while :; do
+          now=$$(date -u +%s)
+          next=$$((now - now % 86400 + hour * 3600))
+          [ "$$next" -le "$$now" ] && next=$$((next + 86400))
+          echo "backup: next run in $$((next - now))s"
+          sleep $$((next - now)) &
+          child=$$!
+          wait "$$child" || exit 1
+          child=
+          run_backup
+        done
+        # backup-script-end
+
   cloudflared:
     image: cloudflare/cloudflared:${CLOUDFLARED_IMAGE_TAG:-2026.10.7}
     restart: unless-stopped
@@ -96,3 +194,5 @@ networks:
 volumes:
   ets-db:
     name: eve-threat-server-db
+  ets-backups:
+    name: eve-threat-server-backups

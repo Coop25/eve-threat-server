@@ -424,3 +424,19 @@ func TestRecentUnavailableDaysRetrySooner(t *testing.T) {
 		t.Fatalf("old day due after 50m: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestIngestStatusCaughtUp(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	if err := s.MarkCaughtUp(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.IngestStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.CaughtUpAt == nil || !st.CaughtUpAt.Equal(at) {
+		t.Fatalf("CaughtUpAt = %v", st.CaughtUpAt)
+	}
+}

@@ -53,9 +53,13 @@ type Options struct {
 	// StreamIdleTimeout cancels a streamed day file that sends no bytes for
 	// this long. Default 60s.
 	StreamIdleTimeout time.Duration
-	HTTP              *http.Client
-	Now               func() time.Time
-	Sleep             func(context.Context, time.Duration) error
+	// Observe, when set, is told the outcome of every HTTP attempt: kind is
+	// "r2z2" or "api"; outcome is "2xx", "403", "404", "429", "5xx",
+	// "other" or "error" (no response).
+	Observe func(kind, outcome string)
+	HTTP    *http.Client
+	Now     func() time.Time
+	Sleep   func(context.Context, time.Duration) error
 }
 
 // Client talks to R2Z2 and the zKill query API. Safe for concurrent use.
@@ -191,7 +195,11 @@ func (c *Client) get(ctx context.Context, s *spacer, url string, lim bodyLimit) 
 	} else {
 		rctx, cancel = context.WithTimeout(ctx, c.o.RequestTimeout)
 	}
-	resp, err := c.do(rctx, url)
+	kind := "r2z2"
+	if s == &c.api {
+		kind = "api"
+	}
+	resp, err := c.do(rctx, kind, url)
 	if err != nil {
 		cancel()
 		if idle != nil {
@@ -246,7 +254,7 @@ func (w *idleWatch) wrap(err error) error {
 }
 
 // do sends the request and maps status codes. On success the caller closes the body.
-func (c *Client) do(ctx context.Context, url string) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, kind, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -255,8 +263,10 @@ func (c *Client) do(ctx context.Context, url string) (*http.Response, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.o.HTTP.Do(req)
 	if err != nil {
+		c.observe(kind, "error")
 		return nil, err
 	}
+	c.observe(kind, outcome(resp.StatusCode))
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
 	}
@@ -281,4 +291,23 @@ func (c *Client) do(ctx context.Context, url string) (*http.Response, error) {
 		return nil, &RetryAfterError{Wait: wait}
 	}
 	return nil, fmt.Errorf("zkill: %s: unexpected status %d", url, resp.StatusCode)
+}
+
+func (c *Client) observe(kind, outcome string) {
+	if c.o.Observe != nil {
+		c.o.Observe(kind, outcome)
+	}
+}
+
+// outcome buckets an HTTP status for Options.Observe.
+func outcome(code int) string {
+	switch {
+	case code >= 200 && code < 300:
+		return "2xx"
+	case code == http.StatusForbidden, code == http.StatusNotFound, code == http.StatusTooManyRequests:
+		return strconv.Itoa(code)
+	case code >= 500:
+		return "5xx"
+	}
+	return "other"
 }
