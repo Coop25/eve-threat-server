@@ -163,6 +163,9 @@ type Verdict struct {
 	// Reasons are the driving pilots' top reasons, prefixed with the name.
 	Reasons         []string `json:"reasons"`
 	CoverageWarning string   `json:"coverage_warning"`
+	// LabelWarning, when set, says estimated labels on this room's kills may
+	// be wrong; it never changes Level. Set by the scan service.
+	LabelWarning string `json:"label_warning,omitempty"`
 }
 
 // GroupSignal is a set of pilots in local who share a corp or alliance.

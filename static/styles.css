@@ -601,6 +601,8 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .note svg { flex: none; margin-top: 2px; }
 .note-cov { border-color: var(--caution-line); background: var(--caution-tint); color: #f6d593; }
 .note-cov svg { color: var(--caution); }
+.note-labels { border-color: var(--line); color: var(--muted); }
+.note-labels svg { color: var(--caution); }
 .note-unres { border-color: #47302f; background: #140d0e; color: var(--text); }
 .note-unres svg { color: var(--danger); }
 .note-unres b { color: var(--danger); font-weight: 600; }

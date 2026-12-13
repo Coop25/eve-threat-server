@@ -273,6 +273,18 @@ test("renderDetail escapes server strings and shows notes", () => {
   assert.ok(html.includes("Driving:") && html.includes('href="https://zkillboard.com/character/1/"'));
 });
 
+test("renderDetail shows the label warning, escaped, after the coverage note", () => {
+  const c = withVerdict("danger", { rows: [row()] });
+  c.result.verdict.coverage_warning = "holes";
+  c.result.verdict.label_warning = "Gank labels <b>estimated</b>";
+  const html = app.renderDetail(c, detailOpts());
+  assert.ok(html.includes('class="note note-labels"'));
+  assert.ok(html.includes("Gank labels &lt;b&gt;estimated") && !html.includes("<b>estimated"));
+  assert.ok(html.indexOf("note-cov") < html.indexOf("note-labels"));
+  const none = app.renderDetail(withVerdict("danger", { rows: [row()] }), detailOpts());
+  assert.ok(!none.includes("note-labels"));
+});
+
 test("renderDetail with showLow false hides low rows and offers +N more", () => {
   const rows = [row(), row({ character_id: 5, name: "Low One", level: "low", hunter: false }), row({ character_id: 6, name: "Low Two", level: "low", hunter: false })];
   const shown = app.renderDetail(withVerdict("danger", { rows }), detailOpts());

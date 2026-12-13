@@ -591,6 +591,7 @@ function renderDetail(card, opts) {
 
   // notes
   if (v.coverage_warning) h += '<p class="note note-cov" role="alert">' + WARN_ICON + "<span>" + escapeHtml(v.coverage_warning) + "</span></p>";
+  if (v.label_warning) h += '<p class="note note-labels">' + Q_ICON + "<span>" + escapeHtml(v.label_warning) + "</span></p>";
   const unresolved = card.unresolved || [];
   if (unresolved.length) {
     h += '<p class="note note-unres">' + Q_ICON + "<span><b>Not found, not safe:</b> " +

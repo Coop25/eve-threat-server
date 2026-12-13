@@ -234,8 +234,55 @@ func TestEnrichQueueDedup(t *testing.T) {
 	if n := e.QueueLen(); n != 2000 {
 		t.Fatalf("len after overflow = %d, want cap 2000", n)
 	}
-	if id, _ := e.pop(); id != 1 {
-		t.Fatalf("FIFO head = %d", id)
+	// The newest scan is at the front; the oldest waiting IDs made room.
+	if id, _ := e.pop(); id != 100 {
+		t.Fatalf("head = %d, want 100 (newest scan first)", id)
+	}
+}
+
+func popAll(e *Enricher) []int64 {
+	var out []int64
+	for {
+		id, ok := e.pop()
+		if !ok {
+			return out
+		}
+		out = append(out, id)
+	}
+}
+
+func TestEnrichNewestScanFirst(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2})
+	e.Queue([]int64{3, 4})
+	if got := popAll(e); !slices.Equal(got, []int64{3, 4, 1, 2}) {
+		t.Fatalf("order = %v, want [3 4 1 2]", got)
+	}
+}
+
+func TestEnrichQueueMovesUp(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2, 3})
+	e.Queue([]int64{3})
+	if got := popAll(e); !slices.Equal(got, []int64{3, 1, 2}) {
+		t.Fatalf("order = %v, want [3 1 2]", got)
+	}
+}
+
+func TestEnrichFullEvictsOldest(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.capacity = 3
+	e.Queue([]int64{1, 2, 3})
+	e.Queue([]int64{4})
+	if n := e.QueueLen(); n != 3 {
+		t.Fatalf("len = %d, want 3", n)
+	}
+	if got := popAll(e); !slices.Equal(got, []int64{4, 1, 2}) {
+		t.Fatalf("order = %v, want [4 1 2]", got)
+	}
+	e.Queue([]int64{3}) // evicted earlier, so it can be queued again
+	if got := popAll(e); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("re-queued = %v, want [3]", got)
 	}
 }
 
@@ -361,5 +408,63 @@ func TestEnrichCooldown(t *testing.T) {
 	e.Queue([]int64{7})
 	if e.QueueLen() != 1 {
 		t.Fatal("character not queued after the cooldown")
+	}
+}
+
+// A capsuleer being enriched right now is not queued again by a new scan:
+// that would run a second full pass straight after the first.
+func TestEnrichSkipsInFlight(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1})
+	if id, ok := e.pop(); !ok || id != 1 {
+		t.Fatalf("pop = %d, %v", id, ok)
+	}
+	e.Queue([]int64{1, 2})
+	if got := popAll(e); !slices.Equal(got, []int64{2}) {
+		t.Fatalf("queued while 1 is in flight = %v, want [2]", got)
+	}
+	// A failed attempt sets no cooldown: once it ends, 1 can be queued again.
+	e.finished(1, false)
+	e.Queue([]int64{1})
+	if got := popAll(e); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("after a failed attempt = %v, want [1]", got)
+	}
+	// A finished attempt starts the cooldown.
+	e.finished(1, true)
+	e.Queue([]int64{1})
+	if n := e.QueueLen(); n != 0 {
+		t.Fatalf("queue after a finished attempt = %d, want 0 (cooldown)", n)
+	}
+}
+
+// Moving waiting capsuleers up changes nothing the worker needs to know, so
+// it is not woken; a newly added capsuleer wakes it.
+func TestEnrichWakesOnlyForNewWork(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2})
+	<-e.wake
+	e.Queue([]int64{2})
+	if len(e.wake) != 0 {
+		t.Fatal("woken for a move up")
+	}
+	e.Queue([]int64{3})
+	if len(e.wake) != 1 {
+		t.Fatal("not woken for a new capsuleer")
+	}
+}
+
+// One scan bigger than the whole queue keeps its first capsuleers (the top
+// of local) and drops the rest of itself along with everything older.
+func TestEnrichHugeScanKeepsItsHead(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.capacity = 3
+	e.Queue([]int64{9})
+	e.Queue([]int64{1, 2, 3, 4, 5})
+	if got := popAll(e); !slices.Equal(got, []int64{1, 2, 3}) {
+		t.Fatalf("queue = %v, want [1 2 3]", got)
+	}
+	e.Queue([]int64{4, 9})
+	if got := popAll(e); !slices.Equal(got, []int64{4, 9}) {
+		t.Fatalf("dropped capsuleers can be queued again: got %v, want [4 9]", got)
 	}
 }

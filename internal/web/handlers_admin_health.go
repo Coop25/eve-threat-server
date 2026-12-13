@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
@@ -57,6 +58,10 @@ type labelStats struct {
 	GankedSample  int     `json:"ganked_sample"`
 	PaddingSample int     `json:"padding_sample"`
 	Sample        int     `json:"sample"`
+	// CardsWarn is true when cards show the estimated-labels warning, which
+	// they do below WarnBelow.
+	CardsWarn bool    `json:"cards_warn"`
+	WarnBelow float64 `json:"warn_below"`
 }
 
 // labelCache holds the last label stats and refreshes them in the
@@ -92,7 +97,9 @@ func (c *labelCache) refresh(src HealthSource, now time.Time) {
 		log.Printf("health: label match rate: %v", err)
 		return // keep any stale value; retried on a later request
 	}
-	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np}
+	q := scan.LabelQuality{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np}
+	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np,
+		CardsWarn: q.GankedLow() || q.PaddingLow(), WarnBelow: scan.LabelWarnBelow}
 	c.at = now
 }
 
@@ -196,6 +203,13 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out.Labels, out.LabelsComputing = s.labels.get(src, now)
+	if out.Labels != nil && s.deps.LabelQuality != nil {
+		// Say what the cards actually do. Copy: the cached stats are shared.
+		lb := *out.Labels
+		q := s.deps.LabelQuality()
+		lb.CardsWarn = q.GankedLow() || q.PaddingLow()
+		out.Labels = &lb
+	}
 	if !isNil(s.deps.Enricher) {
 		out.Enrichment.Queued = s.deps.Enricher.QueueLen()
 	}

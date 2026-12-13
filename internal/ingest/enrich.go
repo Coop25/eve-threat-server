@@ -49,6 +49,7 @@ type Enricher struct {
 	queue    []int64
 	queued   map[int64]struct{}
 	tried    map[int64]time.Time // completed attempts, for the cooldown
+	inflight int64               // the character being enriched now, or 0
 	full     bool                // the overflow was already logged
 	stopped  bool                // zKill banned us: accept no more work
 	wake     chan struct{}
@@ -87,8 +88,12 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Queue adds characters for enrichment. IDs already waiting are ignored; new
-// IDs are dropped (and logged once) while the queue is full or after a ban.
+// Queue puts a scan's characters at the front of the queue, in the order
+// given, so the newest scan (the capsuleers on screen now) is enriched
+// first. Characters already waiting move up with it; the character being
+// enriched right now and characters inside the cooldown are skipped. When
+// the queue is over capacity the oldest waiting characters are dropped
+// (logged once per overflow). Nothing is queued after a ban.
 func (e *Enricher) Queue(characterIDs []int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -96,39 +101,57 @@ func (e *Enricher) Queue(characterIDs []int64) {
 		return
 	}
 	now := e.clock.Now()
-	added := false
+	var front []int64
+	inFront := map[int64]bool{}
+	added := false // something not already waiting
 	for _, id := range characterIDs {
-		if id == 0 {
+		if id == 0 || id == e.inflight || inFront[id] {
 			continue
 		}
-		if _, ok := e.queued[id]; ok {
-			continue
-		}
-		if at, ok := e.tried[id]; ok {
-			if now.Sub(at) < enrichCooldown {
-				continue
+		if _, waiting := e.queued[id]; !waiting {
+			if at, ok := e.tried[id]; ok {
+				if now.Sub(at) < enrichCooldown {
+					continue
+				}
+				delete(e.tried, id)
 			}
-			delete(e.tried, id)
+			added = true
 		}
-		if len(e.queue) >= e.capacity {
-			if !e.full {
-				e.full = true
-				log.Printf("enrich: queue full (%d), dropping new characters", e.capacity)
-			}
-			continue
-		}
-		e.queued[id] = struct{}{}
-		e.queue = append(e.queue, id)
-		added = true
+		inFront[id] = true
+		front = append(front, id)
 	}
-	if len(e.queue) < e.capacity {
+	if len(front) == 0 {
+		return
+	}
+	queue := make([]int64, 0, len(front)+len(e.queue))
+	queue = append(queue, front...)
+	for _, id := range e.queue {
+		if !inFront[id] {
+			queue = append(queue, id)
+		}
+	}
+	for _, id := range front {
+		e.queued[id] = struct{}{}
+	}
+	if len(queue) > e.capacity {
+		for _, id := range queue[e.capacity:] {
+			delete(e.queued, id)
+		}
+		queue = queue[:e.capacity]
+		if !e.full {
+			e.full = true
+			log.Printf("enrich: queue full (%d), dropping the oldest waiting characters", e.capacity)
+		}
+	} else if len(queue) < e.capacity {
 		e.full = false
 	}
-	if added {
-		select {
-		case e.wake <- struct{}{}:
-		default:
-		}
+	e.queue = queue
+	if !added {
+		return // only moved up: the worker already knows about them
+	}
+	select {
+	case e.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -156,7 +179,20 @@ func (e *Enricher) pop() (int64, bool) {
 	id := e.queue[0]
 	e.queue = e.queue[1:]
 	delete(e.queued, id)
+	e.inflight = id
 	return id, true
+}
+
+// finished ends the attempt on id; a successful one starts its cooldown.
+func (e *Enricher) finished(id int64, succeeded bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inflight == id {
+		e.inflight = 0
+	}
+	if succeeded {
+		e.tried[id] = e.clock.Now()
+	}
 }
 
 func (e *Enricher) stop() {
@@ -183,11 +219,9 @@ func (e *Enricher) Run(ctx context.Context) error {
 			return err
 		}
 		err := e.enrichCharacter(ctx, id)
+		e.finished(id, err == nil)
 		switch {
 		case err == nil:
-			e.mu.Lock()
-			e.tried[id] = e.clock.Now()
-			e.mu.Unlock()
 		case errors.Is(err, zkill.ErrBanned):
 			log.Printf("enrich: zKill banned this client, stopping enrichment")
 			if serr := e.st.SetIngestError(ctx, err.Error(), true); serr != nil {
