@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,6 +125,58 @@ type entry struct {
 	allies  map[int64]struct{}
 	pending bool   // a re-score is scheduled
 	seq     uint64 // scorings started for this generation
+
+	// The difference from the previous live scan of this system, stamped
+	// on every card of this scan; ids maps lower-case names on the latest
+	// scored card to character IDs, for the next scan's Left list.
+	compared bool
+	arrived  []string
+	left     []scan.Departed
+	ids      map[string]int64
+
+	// base is the scan this one was compared with: the last scan of the
+	// system whose final card reached a page. A scan replaced before that
+	// happens hands its base on, so its arrivals are not lost.
+	base      []string
+	baseIDs   map[string]int64
+	baseAt    time.Time
+	hasBase   bool
+	delivered bool // a final card of this scan was sent to a page
+}
+
+// sameScan reports whether a and b are the same stored scan.
+func sameScan(a, b store.Scan) bool { return a.ID == b.ID && a.CreatedAt.Equal(b.CreatedAt) }
+
+// stamp copies the entry's scan difference onto a card about to be sent.
+func (e *entry) stamp(c *scan.Card) {
+	c.Compared, c.Arrived, c.Left = e.compared, e.arrived, e.left
+}
+
+// diffScans returns the names in next but not prev (as spelled in next) and
+// those in prev but not next (with their IDs from ids), comparing case-
+// insensitively and keeping each list in scan order without duplicates.
+func diffScans(prev, next []string, ids map[string]int64) (arrived []string, left []scan.Departed) {
+	inPrev := make(map[string]bool, len(prev))
+	for _, n := range prev {
+		inPrev[strings.ToLower(n)] = true
+	}
+	inNext := make(map[string]bool, len(next))
+	for _, n := range next {
+		k := strings.ToLower(n)
+		if !inNext[k] && !inPrev[k] {
+			arrived = append(arrived, n)
+		}
+		inNext[k] = true
+	}
+	seen := make(map[string]bool, len(prev))
+	for _, n := range prev {
+		k := strings.ToLower(n)
+		if !inNext[k] && !seen[k] {
+			left = append(left, scan.Departed{Name: n, CharacterID: ids[k]})
+		}
+		seen[k] = true
+	}
+	return arrived, left
 }
 
 func (e *entry) setWatch(w scan.Watch) {
@@ -300,6 +353,75 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	return s
 }
 
+// HasCard reports whether the hub has a live card for the system in the
+// session.
+func (h *Hub) HasCard(sessionID string, systemID int32) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.cards[cardKey{sessionID, systemID}]
+	return e != nil && !h.expired(e.scan, h.clock.Now())
+}
+
+// Seed gives the hub a system's last scan from the store when it has none
+// (after a restart), so the next scan of the system is compared with it. It
+// is not scored or sent; a page that opens scores it as usual.
+func (h *Hub) Seed(sc store.Scan) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	k := cardKey{sc.SessionID, sc.SystemID}
+	if h.stopped || h.cards[k] != nil || h.expired(sc, h.clock.Now()) {
+		return
+	}
+	h.putLocked(k, sc)
+}
+
+// fillLeftIDs looks up, in the name cache, the IDs of capsuleers on the
+// Left list that the base scan had none for (nobody saw it scored, or it was
+// seeded from the store), so their zKillboard links work.
+func (h *Hub) fillLeftIDs(ctx context.Context, k cardKey, gen uint64) {
+	h.mu.Lock()
+	e := h.cards[k]
+	if e == nil || e.gen != gen {
+		h.mu.Unlock()
+		return
+	}
+	var missing []string
+	for _, d := range e.left {
+		if d.CharacterID == 0 {
+			missing = append(missing, d.Name)
+		}
+	}
+	h.mu.Unlock()
+	if len(missing) == 0 {
+		return
+	}
+	c, err := h.src.QuickCard(ctx, missing, k.system, threat.DefaultSettings())
+	if err != nil {
+		log.Printf("live: left IDs (session %s, system %d): %v", k.session, k.system, err)
+		return
+	}
+	ids := make(map[string]int64, len(c.Rows))
+	for _, r := range c.Rows {
+		if r.Resolved && r.CharacterID != 0 {
+			ids[strings.ToLower(r.Name)] = r.CharacterID
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e = h.cards[k]; e == nil || e.gen != gen {
+		return
+	}
+	// A new slice: cards already sent share the old one.
+	left := make([]scan.Departed, len(e.left))
+	for i, d := range e.left {
+		if d.CharacterID == 0 {
+			d.CharacterID = ids[strings.ToLower(d.Name)]
+		}
+		left[i] = d
+	}
+	e.left = left
+}
+
 func newer(a, b store.Scan) bool {
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.After(b.CreatedAt)
@@ -316,6 +438,26 @@ func (h *Hub) putLocked(k cardKey, sc store.Scan) *entry {
 	if old := h.cards[k]; old != nil {
 		// Keep the old IDs until the new card is scored.
 		e.chars, e.corps, e.allies = old.chars, old.corps, old.allies
+		switch {
+		case sameScan(old.scan, sc):
+			// Put again (a page read it from the store before the submit
+			// reached the hub): keep what was worked out for it.
+			e.compared, e.arrived, e.left, e.ids = old.compared, old.arrived, old.left, old.ids
+			e.base, e.baseIDs, e.baseAt, e.hasBase, e.delivered = old.base, old.baseIDs, old.baseAt, old.hasBase, old.delivered
+		case newer(sc, old.scan):
+			// Compare with what pages last saw: the old scan if its card
+			// went out, else whatever it was itself compared with.
+			e.base, e.baseIDs, e.baseAt, e.hasBase = old.scan.PilotNames, old.ids, old.scan.CreatedAt, true
+			if !old.delivered && old.hasBase {
+				e.base, e.baseIDs, e.baseAt = old.base, old.baseIDs, old.baseAt
+			}
+			// Only while that scan was still live: a stale one would mark
+			// everybody as new.
+			if sc.CreatedAt.Sub(e.baseAt) < h.ttl {
+				e.compared = true
+				e.arrived, e.left = diffScans(e.base, sc.PilotNames, e.baseIDs)
+			}
+		}
 	}
 	h.cards[k] = e
 	return e
@@ -402,6 +544,7 @@ func (h *Hub) publish(ctx context.Context, k cardKey, gen uint64, sc store.Scan,
 	stop := context.AfterFunc(h.ctx, cancel)
 	defer stop()
 	defer cancel()
+	h.fillLeftIDs(ctx, k, gen)
 	var card scan.Card
 	var ok bool
 	if len(targets) > 0 {
@@ -543,6 +686,12 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 	for _, r := range cards {
 		if r.err == nil {
 			e.setWatch(r.card.Watch)
+			e.ids = make(map[string]int64, len(r.card.Rows))
+			for _, row := range r.card.Rows {
+				if row.Resolved && row.CharacterID != 0 {
+					e.ids[strings.ToLower(row.Name)] = row.CharacterID
+				}
+			}
 			first, ok = r.card, true
 			break
 		}
@@ -559,6 +708,8 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 		lvl := r.card.Result.Verdict.Level
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: lvl, final: true}
 		card, scn := r.card, sc
+		e.stamp(&card)
+		e.delivered = true
 		h.sendLocked(s, Event{
 			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
 			Raised: prev.final && threat.Rank(lvl) > threat.Rank(prev.level),
@@ -610,6 +761,7 @@ func (h *Hub) deliverPartial(ctx context.Context, k cardKey, gen uint64, sc stor
 		}
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: prev.level, final: prev.final}
 		card, scn := r.card, sc
+		e.stamp(&card)
 		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
 	}
 }

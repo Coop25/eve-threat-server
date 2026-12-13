@@ -182,6 +182,7 @@ func (f *fakeSource) Card(_ context.Context, names []string, systemID int32, s t
 	for _, n := range names {
 		if id, ok := pilotIDs[strings.ToLower(n)]; ok {
 			c.Watch.Characters = append(c.Watch.Characters, id)
+			c.Rows = append(c.Rows, scan.Row{PilotScore: threat.PilotScore{CharacterID: id, Name: n, Resolved: true}})
 		}
 	}
 	c.Watch.Corporations = []int64{5000}

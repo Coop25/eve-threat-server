@@ -53,17 +53,159 @@ function tabTitle(cards) {
 }
 
 /**
- * Whether the alert sound should play for a card event: a new danger card, or
- * a card whose verdict was raised to danger, with the sound enabled. A partial
- * card (names still being looked up) never alerts; its final card does.
- * @param {{ card?: any, raised?: boolean, isNew?: boolean }} event
+ * Whether the alert sound should play for a card event: any alertReason (a
+ * new danger card, a card raised to danger, or a dangerous arrival) with the
+ * sound enabled. A partial card (names still being looked up) never alerts;
+ * its final card does.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
  * @param {{ alert_sound?: boolean } | null | undefined} settings
  * @returns {boolean}
  */
 function shouldAlert(event, settings) {
-  if (!settings || !settings.alert_sound || !event || !event.card || event.card.partial) return false;
-  if (verdictOf(event.card).level !== "danger") return false;
-  return Boolean(event.isNew || event.raised);
+  if (!settings || !settings.alert_sound) return false;
+  return alertReason(event) !== "";
+}
+
+/**
+ * Why a card event alerts: "arrival" (a High capsuleer arrived since the
+ * previous scan, whatever the verdict; the caller decides it is the first
+ * sight of that scan), "danger" (a new danger card), "raised" (raised to
+ * danger), or "" for no alert. A partial card never alerts.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
+ * @returns {"arrival" | "danger" | "raised" | ""}
+ */
+function alertReason(event) {
+  if (!event || !event.card || event.card.partial) return "";
+  if (event.arrival) return "arrival";
+  if (verdictOf(event.card).level !== "danger") return "";
+  if (event.isNew) return "danger";
+  if (event.raised) return "raised";
+  return "";
+}
+
+/**
+ * Capsuleers at High threat who arrived since the previous scan of the
+ * system, on a final card the server compared.
+ * @param {any} card
+ * @returns {any[]}
+ */
+function dangerousArrivals(card) {
+  if (!card || card.partial) return [];
+  const arrived = arrivedSet(card);
+  if (!arrived.size) return [];
+  return (card.rows || []).filter((/** @type {any} */ r) => !r.pending && r.level === "high" && arrived.has(String(r.name).toLowerCase()));
+}
+
+// ---------------------------------------------------------------------------
+// Desktop notifications. Browser permission is per browser, so the switch is
+// kept in localStorage, not with the account's settings.
+
+/** localStorage key: "1" when this browser should show desktop notifications. */
+const NOTIFY_KEY = "ets.notify";
+/** Names a notification lists before "+N". */
+const NOTIFY_NAMES = 3;
+
+/** Whether this browser has desktop notifications switched on. */
+function notifyEnabled() {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(NOTIFY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether notifications can actually show: switched on here and still
+ * allowed by the browser (the person may have revoked it since).
+ */
+function notifyActive() {
+  return notifyEnabled() && typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
+/** @param {boolean} on */
+function setNotifyEnabled(on) {
+  try {
+    if (on) localStorage.setItem(NOTIFY_KEY, "1");
+    else localStorage.removeItem(NOTIFY_KEY);
+  } catch {
+    // storage unavailable: the switch just does not stick
+  }
+}
+
+/**
+ * Switches notifications on (asking the browser for permission) or off.
+ * Resolves to the state that took effect: false when the browser has no
+ * notifications or the person refused.
+ * @param {boolean} on
+ * @returns {Promise<boolean>}
+ */
+async function toggleNotify(on) {
+  if (!on || typeof Notification === "undefined") {
+    setNotifyEnabled(false);
+    return false;
+  }
+  let perm = Notification.permission;
+  if (perm !== "granted") {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = "denied";
+    }
+  }
+  setNotifyEnabled(perm === "granted");
+  return perm === "granted";
+}
+
+/**
+ * Title, body and tag of a card's notification: "<system> · <VERDICT>", the
+ * dangerous arrivals as "Name (new)" (for an arrival) or the driving
+ * capsuleers, at most NOTIFY_NAMES then "+N", else the headline.
+ * @param {any} card
+ * @param {string} reason from alertReason
+ * @returns {{title: string, body: string, tag: string}}
+ */
+function notificationText(card, reason) {
+  const v = verdictOf(card);
+  const names = reason === "arrival"
+    ? dangerousArrivals(card).map((r) => String(r.name) + " (new)")
+    : drivingRows(card).map((/** @type {any} */ r) => String(r.name));
+  let body = names.slice(0, NOTIFY_NAMES).join(", ");
+  if (names.length > NOTIFY_NAMES) body += " +" + (names.length - NOTIFY_NAMES);
+  return {
+    title: systemName(card) + " · " + VERDICT_LABEL[verdictKey(v.level)],
+    body: body || String(v.headline || ""),
+    tag: "ets-system-" + card.system_id,
+  };
+}
+
+/**
+ * Shows a desktop notification for an alerting card when this browser has
+ * them on and allowed, and the page is out of view (hidden, or the window
+ * is not focused: the game is in front). A newer notification for the same
+ * system replaces the older one; clicking it brings the page forward on that
+ * system.
+ * @param {any} card
+ * @param {string} reason from alertReason; "" shows nothing
+ * @returns {Notification | null}
+ */
+function maybeNotify(card, reason) {
+  if (!reason || !notifyActive()) return null;
+  const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  if (!document.hidden && focused) return null;
+  const t = notificationText(card, reason);
+  try {
+    // renotify: a newer alert for the same system pops up again instead of
+    // silently replacing the one still sitting in the notification centre.
+    const n = new Notification(t.title, /** @type {NotificationOptions} */ ({ body: t.body, tag: t.tag, renotify: true }));
+    n.onclick = () => {
+      window.focus();
+      if (selectSystem(card.system_id)) showSelected(card.system_id);
+      n.close();
+    };
+    return n;
+  } catch {
+    return null; // e.g. Chrome on Android wants a service worker
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +334,8 @@ const state = {
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
   alerts: new Set(),
+  /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
+  arrivalSeen: new Map(),
   /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
   scanDone: null,
   /** @type {any} */
@@ -952,7 +1096,16 @@ function onCardEvent(data) {
     if (state.progress.delete(ev.system_id)) state.scanDone = { id: ev.system_id, at: Date.now() };
     if (verdictOf(card).level !== "danger") state.alerts.delete(ev.system_id);
   }
-  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings);
+  let arrival = false;
+  const scanId = ev.scan && ev.scan.id;
+  if (!card.partial && scanId != null && state.arrivalSeen.get(ev.system_id) !== scanId) {
+    state.arrivalSeen.set(ev.system_id, scanId);
+    arrival = Date.now() > state.settleUntil && dangerousArrivals(card).length > 0;
+  }
+  const event = { card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival };
+  const sound = shouldAlert(event, state.settings);
+  const reason = alertReason(event);
+  const alert = sound || (reason !== "" && notifyActive());
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);
@@ -961,7 +1114,8 @@ function onCardEvent(data) {
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
-  if (alert) beep();
+  if (sound) beep();
+  if (alert) maybeNotify(card, reason);
 }
 
 /** @param {string} data */
@@ -1160,12 +1314,34 @@ function onSessionClick(e) {
   }
 }
 
+/** Shows the notification switch when the browser has notifications. */
+function wireNotifySwitch() {
+  const box = /** @type {HTMLInputElement | null} */ (byId("notify"));
+  if (!box) return;
+  const label = /** @type {HTMLElement | null} */ (box.closest("label"));
+  if (typeof Notification === "undefined") {
+    if (label) label.hidden = true;
+    return;
+  }
+  box.checked = notifyActive();
+  box.addEventListener("change", async () => {
+    const wanted = box.checked;
+    const on = await toggleNotify(wanted);
+    box.checked = on;
+    if (wanted && !on) notify("Notifications are blocked for this site. Allow them in the browser's site settings.", true);
+  });
+}
+
 async function start() {
   document.addEventListener("click", armAudio, { once: true });
   document.addEventListener("keydown", armAudio, { once: true });
   renderSession();
   byId("session-box").addEventListener("click", onSessionClick);
-  byId("settings").addEventListener("change", () => void saveSettings());
+  byId("settings").addEventListener("change", (e) => {
+    if (/** @type {HTMLElement} */ (e.target).id === "notify") return; // kept in this browser, not the account
+    void saveSettings();
+  });
+  wireNotifySwitch();
   byId("settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
   byId("scan-form").addEventListener("submit", (/** @type {Event} */ e) => {
     e.preventDefault();

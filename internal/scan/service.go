@@ -86,6 +86,19 @@ type Card struct {
 	Partial bool `json:"partial"`
 	// Pending are the names still being looked up on a partial card.
 	Pending []string `json:"pending,omitempty"`
+	// Compared is set when the live hub compared this scan with the
+	// system's previous live scan; Arrived and Left are the difference
+	// (Arrived as pasted, in scan order). The service leaves them empty.
+	Compared bool       `json:"compared"`
+	Arrived  []string   `json:"arrived,omitempty"`
+	Left     []Departed `json:"left,omitempty"`
+}
+
+// Departed is a capsuleer in the previous scan who is not in this one.
+// CharacterID is 0 when the previous card did not resolve the name.
+type Departed struct {
+	Name        string `json:"name"`
+	CharacterID int64  `json:"character_id"`
 }
 
 // Row is one pilot on the card, in input order.
