@@ -225,6 +225,8 @@ func TestKillBreakdownUnknownAndEmpty(t *testing.T) {
 		`"system_id":30000142`,
 		`"summary":{"kills":0,"counted":0,"level":"low","hunter":false,"ganker":false,"window_days":90,"by_category":[]}`,
 		`"kills":[]`,
+		`"hulls":[]`,
+		`"losses":[]`,
 	} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("breakdown JSON lacks %s:\n%s", key, raw)

@@ -467,7 +467,29 @@
       system_id: 0,
       summary: { kills: kills.length, counted: kills.filter((k) => k.counts).length, level: level || r.level, hunter: r.hunter, ganker: r.ganker, window_days: 90, by_category: cats },
       kills,
+      hulls: hullsOf(kills),
+      hours: hoursOf(kills),
+      losses: level === "high"
+        ? [{ killmail_id: 9100001, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 22456, ship_name: "Sabre", attackers: 7, value: 74300000, zkill_url: "https://zkillboard.com/kill/9100001/" },
+          { killmail_id: 9100002, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 670, ship_name: "Capsule", attackers: 7, value: 1200000, zkill_url: "https://zkillboard.com/kill/9100002/" }]
+        : [],
     };
+  }
+
+  /** Top attacking hulls of the sample kills, as scan.topHulls counts them. */
+  function hullsOf(kills) {
+    const n = {};
+    for (const k of kills) n[k.attacker_ship_name] = (n[k.attacker_ship_name] || 0) + 1;
+    const tags = { Sabre: "hunter", Catalyst: "gank" };
+    return Object.keys(n).map((name, i) => ({ ship_type_id: i + 1, name, count: n[name], tag: tags[name] || "" }))
+      .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1)).slice(0, 5);
+  }
+
+  /** Kills by UTC hour. */
+  function hoursOf(kills) {
+    const h = new Array(24).fill(0);
+    for (const k of kills) h[new Date(k.time).getUTCHours()]++;
+    return h;
   }
 
   /** An anti-ganker in Jita: Tornadoes and Thrashers shot with their pods, and one rookie ship. */
