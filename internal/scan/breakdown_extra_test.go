@@ -111,7 +111,7 @@ func TestBreakdownLosses(t *testing.T) {
 	}
 	l := b.Losses[0]
 	if l.ShipName != "Vexor Navy Issue" || l.SystemName != "Faraway" || l.Value != 1.5e8 || l.Attackers != 3 ||
-		l.ZkillURL != "https://zkillboard.com/kill/5000/" || l.Security != -0.5 || l.KillmailID != 5000 {
+		l.ZkillURL != "https://zkillboard.com/kill/5000/" || l.Security != -0.5 || l.Space != threat.Nullsec || l.KillmailID != 5000 {
 		t.Fatalf("loss = %+v", l)
 	}
 }

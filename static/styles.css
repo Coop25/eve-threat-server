@@ -1056,3 +1056,20 @@ main.page.adm { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding:
   .htile:last-child { grid-column: auto; }
   .adm-side { grid-template-columns: 1fr; }
 }
+
+/* ---------- kill breakdown: hulls, activity, losses ---------- */
+.kb-hulls { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.kb-hulls li { display: grid; grid-template-columns: minmax(140px, 220px) 1fr 48px; gap: 10px; align-items: center; }
+.kb-hname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-hbar { height: 8px; background: var(--panel-3); }
+.kb-hbar span { display: block; height: 100%; background: var(--accent); }
+.kb-htag { margin-left: 6px; padding: 0 4px; font-size: 11px; color: var(--muted); border: 1px solid var(--line-2); }
+.kb-htag-hunter { color: #ffb2ab; border-color: #5e2b28; }
+.kb-htag-gank { color: var(--caution); border-color: var(--caution-edge); }
+.kb-hulls .kb-n { text-align: right; }
+.kb-hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 48px; align-items: end; }
+.kb-hr { display: flex; align-items: flex-end; height: 100%; background: var(--panel-2); }
+.kb-hr span { display: block; width: 100%; background: var(--accent); }
+.kb-hr-now { outline: 1px solid var(--caution); outline-offset: 1px; }
+.kb-hlabels { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.kb-hline { margin: 4px 0 0; font-size: 13px; color: var(--muted); }

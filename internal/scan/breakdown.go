@@ -54,16 +54,17 @@ type HullCount struct {
 
 // BreakdownLoss is one kill where the capsuleer was the victim.
 type BreakdownLoss struct {
-	KillmailID int64     `json:"killmail_id"`
-	Time       time.Time `json:"time"`
-	SystemID   int32     `json:"system_id"`
-	SystemName string    `json:"system_name"`
-	Security   float64   `json:"security"`
-	ShipTypeID int32     `json:"ship_type_id"`
-	ShipName   string    `json:"ship_name"`
-	Attackers  int       `json:"attackers"`
-	Value      float64   `json:"value"`
-	ZkillURL   string    `json:"zkill_url"`
+	KillmailID int64        `json:"killmail_id"`
+	Time       time.Time    `json:"time"`
+	SystemID   int32        `json:"system_id"`
+	SystemName string       `json:"system_name"`
+	Security   float64      `json:"security"`
+	Space      threat.Space `json:"space"`
+	ShipTypeID int32        `json:"ship_type_id"`
+	ShipName   string       `json:"ship_name"`
+	Attackers  int          `json:"attackers"`
+	Value      float64      `json:"value"`
+	ZkillURL   string       `json:"zkill_url"`
 }
 
 // BreakdownCapsuleer names the capsuleer and links them on zKillboard.
@@ -210,10 +211,14 @@ func (s *Service) KillBreakdown(ctx context.Context, characterID int64, systemID
 	}
 	b.Losses = make([]BreakdownLoss, 0, len(losses))
 	for _, l := range losses {
-		sec, _ := snap.SystemSecurity(l.SystemID)
+		sec, known := snap.SystemSecurity(l.SystemID)
+		sp := threat.UnknownSpace
+		if known {
+			sp = threat.SecurityClass(sec, l.SystemID)
+		}
 		b.Losses = append(b.Losses, BreakdownLoss{
 			KillmailID: l.KillmailID, Time: l.Time, SystemID: l.SystemID, SystemName: snap.SystemName(l.SystemID),
-			Security: sec, ShipTypeID: l.ShipTypeID, ShipName: snap.ShipName(l.ShipTypeID), Attackers: l.AttackerCount,
+			Security: sec, Space: sp, ShipTypeID: l.ShipTypeID, ShipName: snap.ShipName(l.ShipTypeID), Attackers: l.AttackerCount,
 			Value: l.TotalValue, ZkillURL: "https://zkillboard.com/kill/" + strconv.FormatInt(l.KillmailID, 10) + "/",
 		})
 	}
