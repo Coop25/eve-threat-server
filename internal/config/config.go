@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/kelseyhightower/envconfig"
@@ -58,6 +59,11 @@ type Config struct {
 	IngestBackfill bool `envconfig:"INGEST_BACKFILL" default:"true"`
 	Enrichment     bool `envconfig:"ENRICHMENT" default:"true"`
 
+	// AlertWebhookURL, when set, is a Discord webhook (https) told about a
+	// zKillboard ban, a live feed silent for AlertStall, and ingest gaps.
+	AlertWebhookURL string        `envconfig:"ALERT_WEBHOOK_URL"`
+	AlertStall      time.Duration `envconfig:"ALERT_STALL" default:"15m"`
+
 	StaticDataURL string `envconfig:"STATIC_DATA_URL" default:"https://data.everef.net/reference-data/reference-data-latest.tar.xz"`
 }
 
@@ -87,6 +93,7 @@ func Load() (Config, error) {
 		{"ETS_CARD_TTL", c.CardTTL > 0},
 		{"ETS_SCAN_MAX_LINES", c.ScanMaxLines > 0},
 		{"ETS_SCAN_MAX_BYTES", c.ScanMaxBytes > 0},
+		{"ETS_ALERT_STALL", c.AlertStall > 0},
 	} {
 		if !p.ok {
 			return Config{}, fmt.Errorf("%s must be greater than zero", p.name)
@@ -94,6 +101,12 @@ func Load() (Config, error) {
 	}
 	if _, err := trustedproxy.Parse(c.TrustedProxies); err != nil {
 		return Config{}, fmt.Errorf("ETS_TRUSTED_PROXIES: %w", err)
+	}
+	// The webhook URL is a secret: errors never echo it.
+	if c.AlertWebhookURL != "" {
+		if u, err := url.Parse(c.AlertWebhookURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return Config{}, errors.New("ETS_ALERT_WEBHOOK_URL must be an https:// URL")
+		}
 	}
 	if c.R2Z2RPS >= maxR2Z2RPS {
 		return Config{}, fmt.Errorf("ETS_R2Z2_RPS must be below %d (zKillboard's per-IP limit)", maxR2Z2RPS)

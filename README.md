@@ -171,6 +171,25 @@ rules), then clear it with
 `UPDATE ingest_state SET banned = false, ban_reason = NULL;` and restart the
 app.
 
+### Alerts
+
+Set `ETS_ALERT_WEBHOOK_URL` to a Discord channel webhook (channel settings →
+Integrations → Webhooks → New Webhook → Copy Webhook URL) and the app posts
+there, once each time a condition starts and once when it clears:
+
+- **zKillboard ban**: zKillboard answered HTTP 403 and all zKill traffic is
+  stopped (see Data health above for what to do).
+- **Stalled live feed**: no successful live fetch for `ETS_ALERT_STALL`
+  (default 15 minutes). Not sent while banned, or before the feed has ever
+  run.
+- **Ingest gap**: a stretch the live feed missed was recorded; another message
+  says when all gaps are backfilled.
+
+The state is checked every minute and kept in memory, so a restart while
+something is still wrong sends that alert again. Messages end with a link to
+the admin page when `ETS_PUBLIC_BASE_URL` is set. The webhook URL is a secret
+(anyone with it can post to the channel); the app never logs it.
+
 ### Metrics
 
 Set `ETS_METRICS_ADDR=:9090` to serve Prometheus metrics at `/metrics` on a

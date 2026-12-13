@@ -114,6 +114,9 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		return stopAll(w, err)
 	}
 	m.addGauges(st, zc, ec, hub, func() *ingest.Enricher { return enr })
+	if cfg.AlertWebhookURL != "" {
+		startAlerts(w, cfg, st, zc, m)
+	}
 
 	deps, err := webDeps(cfg, st)
 	if err != nil {

@@ -41,6 +41,9 @@ services:
       # Optional Prometheus metrics listener (e.g. :9090), reachable inside
       # the stack's network at http://app:9090/metrics. Blank disables it.
       ETS_METRICS_ADDR: ${ETS_METRICS_ADDR:-}
+      # Optional Discord webhook for ban, stalled feed and gap alerts.
+      ETS_ALERT_WEBHOOK_URL: ${ETS_ALERT_WEBHOOK_URL:-}
+      ETS_ALERT_STALL: ${ETS_ALERT_STALL:-15m}
       ETS_PUBLIC_BASE_URL: ${ETS_PUBLIC_BASE_URL:-}
       ETS_DATABASE_URL: postgres://${POSTGRES_USER:-ets}:${POSTGRES_PASSWORD:-ets}@postgres:5432/${POSTGRES_DB:-ets}?sslmode=disable
       ETS_DISCORD_CLIENT_ID: ${ETS_DISCORD_CLIENT_ID:-}

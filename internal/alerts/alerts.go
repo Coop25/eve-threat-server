@@ -1,0 +1,136 @@
+// Package alerts watches the ingest state the admin page shows and tells a
+// Discord channel when something goes wrong or recovers: a zKillboard ban,
+// a stalled live feed, or a newly recorded ingest gap.
+package alerts
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+)
+
+// Gap is an open ingest gap.
+type Gap struct {
+	ID         int64
+	Start, End time.Time
+}
+
+// State is what one check reads.
+type State struct {
+	Banned        bool
+	BanReason     string
+	LiveOn        bool // this process runs the live ingester
+	HasCheckpoint bool // the live feed has succeeded at least once
+	LastSuccess   time.Time
+	Gaps          []Gap // open ingest gaps
+}
+
+// Notifier delivers one message.
+type Notifier interface {
+	Notify(ctx context.Context, text string) error
+}
+
+// Options tune a Watcher.
+type Options struct {
+	// Stall is how long the live feed may go without a success.
+	Stall time.Duration
+	// AdminURL, when set, ends every message.
+	AdminURL string
+	Now      func() time.Time
+	// OnSent is told the condition ("banned", "stalled", "gap") of each
+	// message delivered.
+	OnSent func(condition string)
+}
+
+// Watcher sends a message when a condition starts or ends. Its memory is
+// in-process: after a restart a condition that is still bad alerts again.
+// Not safe for concurrent Check calls.
+type Watcher struct {
+	src func(context.Context) (State, error)
+	n   Notifier
+	o   Options
+
+	banned, stalled bool
+	gaps            map[int64]bool // open gaps already announced
+}
+
+// NewWatcher builds a watcher that starts out believing all is well.
+func NewWatcher(src func(context.Context) (State, error), n Notifier, o Options) *Watcher {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return &Watcher{src: src, n: n, o: o, gaps: map[int64]bool{}}
+}
+
+// Check reads the state once and sends a message for each change. When the
+// state cannot be read nothing is sent and nothing is forgotten.
+func (w *Watcher) Check(ctx context.Context) error {
+	s, err := w.src(ctx)
+	if err != nil {
+		return fmt.Errorf("alerts: read state: %w", err)
+	}
+
+	if s.Banned != w.banned {
+		w.banned = s.Banned
+		if s.Banned {
+			text := "zKillboard refused this server (HTTP 403): all zKillboard traffic is stopped."
+			if s.BanReason != "" {
+				text += " " + s.BanReason
+			}
+			w.send(ctx, "banned", text)
+		} else {
+			w.send(ctx, "banned", "zKillboard traffic is running again.")
+		}
+	}
+
+	silent := w.o.Now().Sub(s.LastSuccess)
+	stalled := s.LiveOn && s.HasCheckpoint && !s.Banned && silent > w.o.Stall
+	if stalled != w.stalled {
+		w.stalled = stalled
+		if stalled {
+			w.send(ctx, "stalled", fmt.Sprintf("The live killmail feed has had no success for %s. Scans may miss recent kills.", minutes(silent)))
+		} else {
+			w.send(ctx, "stalled", "The live killmail feed is current again.")
+		}
+	}
+
+	open := make(map[int64]bool, len(s.Gaps))
+	for _, g := range s.Gaps {
+		open[g.ID] = true
+		if !w.gaps[g.ID] {
+			w.send(ctx, "gap", fmt.Sprintf("Ingest gap recorded: %s to %s UTC. It will be backfilled from the daily archives.",
+				g.Start.UTC().Format("2006-01-02 15:04"), g.End.UTC().Format("2006-01-02 15:04")))
+		}
+	}
+	if len(open) == 0 && len(w.gaps) > 0 {
+		w.send(ctx, "gap", "All ingest gaps are backfilled.")
+	}
+	w.gaps = open
+	return nil
+}
+
+// send delivers one message. A failed delivery is logged and not retried
+// on the next check: the condition counts as announced.
+func (w *Watcher) send(ctx context.Context, condition, text string) {
+	if w.o.AdminURL != "" {
+		text += "\n" + w.o.AdminURL
+	}
+	if err := w.n.Notify(ctx, text); err != nil {
+		log.Printf("alerts: %s: %v", condition, err)
+		return
+	}
+	if w.o.OnSent != nil {
+		w.o.OnSent(condition)
+	}
+}
+
+// minutes renders d as whole minutes ("16m"), or hours and minutes past an
+// hour ("2h5m").
+func minutes(d time.Duration) string {
+	d = d.Truncate(time.Minute)
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+}
