@@ -142,7 +142,59 @@ func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) 
 			return nil, fmt.Errorf("copy attackers: %w", err)
 		}
 	}
+	if err := refreshAffiliationsTx(ctx, tx, changedKms); err != nil {
+		return nil, err
+	}
 	return changed, nil
+}
+
+// refreshAffiliationsSQL moves cached characters to the corporation and
+// alliance a killmail shows them in, when that killmail is newer than their
+// last affiliation check, and restarts their affiliation TTL from the kill
+// time. Characters the cache does not know are left alone: a killmail carries
+// no names.
+const refreshAffiliationsSQL = `
+UPDATE characters c
+   SET corporation_id = u.corp, alliance_id = u.alliance, affiliation_checked_at = u.at
+  FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::timestamptz[]) AS u(id, corp, alliance, at)
+ WHERE c.id = u.id AND c.affiliation_checked_at < u.at`
+
+// refreshAffiliationsTx applies the affiliations the killmails show for
+// their victims and attackers, keeping each character's newest one.
+func refreshAffiliationsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) error {
+	type aff struct {
+		corp, alliance int64
+		at             time.Time
+	}
+	latest := map[int64]aff{}
+	note := func(char, corp, alliance int64, at time.Time) {
+		if char == 0 || corp == 0 {
+			return
+		}
+		if cur, ok := latest[char]; !ok || at.After(cur.at) {
+			latest[char] = aff{corp, alliance, at}
+		}
+	}
+	for _, k := range kms {
+		note(k.Victim.CharacterID, k.Victim.CorporationID, k.Victim.AllianceID, k.Time)
+		for _, a := range k.Attackers {
+			note(a.CharacterID, a.CorporationID, a.AllianceID, k.Time)
+		}
+	}
+	if len(latest) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(latest))
+	corps := make([]int64, 0, len(latest))
+	alliances := make([]int64, 0, len(latest))
+	ats := make([]time.Time, 0, len(latest))
+	for id, a := range latest {
+		ids, corps, alliances, ats = append(ids, id), append(corps, a.corp), append(alliances, a.alliance), append(ats, a.at)
+	}
+	if _, err := tx.Exec(ctx, refreshAffiliationsSQL, ids, corps, alliances, ats); err != nil {
+		return fmt.Errorf("refresh affiliations: %w", err)
+	}
+	return nil
 }
 
 // dedupeLast keeps the last killmail for each ID, in first-seen order.
