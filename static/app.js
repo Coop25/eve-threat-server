@@ -53,17 +53,47 @@ function tabTitle(cards) {
 }
 
 /**
- * Whether the alert sound should play for a card event: a new danger card, or
- * a card whose verdict was raised to danger, with the sound enabled. A partial
- * card (names still being looked up) never alerts; its final card does.
- * @param {{ card?: any, raised?: boolean, isNew?: boolean }} event
+ * Whether the alert sound should play for a card event: any alertReason (a
+ * new danger card, a card raised to danger, or a dangerous arrival) with the
+ * sound enabled. A partial card (names still being looked up) never alerts;
+ * its final card does.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
  * @param {{ alert_sound?: boolean } | null | undefined} settings
  * @returns {boolean}
  */
 function shouldAlert(event, settings) {
-  if (!settings || !settings.alert_sound || !event || !event.card || event.card.partial) return false;
-  if (verdictOf(event.card).level !== "danger") return false;
-  return Boolean(event.isNew || event.raised);
+  if (!settings || !settings.alert_sound) return false;
+  return alertReason(event) !== "";
+}
+
+/**
+ * Why a card event alerts: "arrival" (a High capsuleer arrived since the
+ * previous scan, whatever the verdict; the caller decides it is the first
+ * sight of that scan), "danger" (a new danger card), "raised" (raised to
+ * danger), or "" for no alert. A partial card never alerts.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
+ * @returns {"arrival" | "danger" | "raised" | ""}
+ */
+function alertReason(event) {
+  if (!event || !event.card || event.card.partial) return "";
+  if (event.arrival) return "arrival";
+  if (verdictOf(event.card).level !== "danger") return "";
+  if (event.isNew) return "danger";
+  if (event.raised) return "raised";
+  return "";
+}
+
+/**
+ * Capsuleers at High threat who arrived since the previous scan of the
+ * system, on a final card the server compared.
+ * @param {any} card
+ * @returns {any[]}
+ */
+function dangerousArrivals(card) {
+  if (!card || card.partial) return [];
+  const arrived = arrivedSet(card);
+  if (!arrived.size) return [];
+  return (card.rows || []).filter((/** @type {any} */ r) => !r.pending && r.level === "high" && arrived.has(String(r.name).toLowerCase()));
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +222,8 @@ const state = {
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
   alerts: new Set(),
+  /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
+  arrivalSeen: new Map(),
   /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
   scanDone: null,
   /** @type {any} */
@@ -952,7 +984,13 @@ function onCardEvent(data) {
     if (state.progress.delete(ev.system_id)) state.scanDone = { id: ev.system_id, at: Date.now() };
     if (verdictOf(card).level !== "danger") state.alerts.delete(ev.system_id);
   }
-  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings);
+  let arrival = false;
+  const scanId = ev.scan && ev.scan.id;
+  if (!card.partial && scanId != null && state.arrivalSeen.get(ev.system_id) !== scanId) {
+    state.arrivalSeen.set(ev.system_id, scanId);
+    arrival = Date.now() > state.settleUntil && dangerousArrivals(card).length > 0;
+  }
+  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival }, state.settings);
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);

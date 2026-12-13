@@ -83,3 +83,76 @@ test("renderTile shows churn only when compared and non-zero", () => {
   assert.doesNotMatch(t({ compared: true }), /class="churn"/);
   assert.doesNotMatch(t({ compared: false, arrived: ["A"] }), /class="churn"/);
 });
+
+// --- dangerous arrival alerts -------------------------------------------------
+const vm = require("node:vm");
+
+function streamApp() {
+  const ctx = loadApp({ setTimeout: () => 0, clearTimeout() {} });
+  ctx.renderAll = () => {};
+  let beeps = 0;
+  ctx.beep = () => { beeps++; };
+  const state = vm.runInContext("state", ctx);
+  state.settings = { alert_sound: true };
+  return { ctx, state, beeps: () => beeps };
+}
+const ev = (c, over = {}) => JSON.stringify({ system_id: c.system_id, card: c, scan: c.scan, ...over });
+const high = (name, id) => row({ name, character_id: id, level: "high", hunter: true });
+
+test("alertReason: danger, raised, arrival, or nothing", () => {
+  const d = card({ rows: [high("Bob", 1)] });
+  assert.strictEqual(app.alertReason({ card: d, isNew: true }), "danger");
+  assert.strictEqual(app.alertReason({ card: d, raised: true }), "raised");
+  assert.strictEqual(app.alertReason({ card: d, arrival: true }), "arrival");
+  assert.strictEqual(app.alertReason({ card: d }), "");
+  assert.strictEqual(app.alertReason({ card: card({ partial: true }), isNew: true, arrival: true }), "");
+  const caution = card({ result: { verdict: { level: "caution" } } });
+  assert.strictEqual(app.alertReason({ card: caution, isNew: true }), "");
+  assert.strictEqual(app.alertReason({ card: caution, arrival: true }), "arrival", "an arrival alerts whatever the verdict");
+});
+
+test("dangerousArrivals lists arrived High rows of a compared final card", () => {
+  const c = card({ compared: true, arrived: ["bob", "Amy"], rows: [high("Bob", 1), row({ name: "Amy", level: "caution" }), high("Old", 3)] });
+  assert.deepStrictEqual(app.dangerousArrivals(c).map((r) => r.name), ["Bob"]);
+  assert.strictEqual(app.dangerousArrivals({ ...c, partial: true }).length, 0);
+  assert.strictEqual(app.dangerousArrivals({ ...c, compared: false }).length, 0);
+});
+
+test("a High arrival in a system already at danger alerts once per scan", () => {
+  const { ctx, state, beeps } = streamApp();
+  const first = card({ rows: [high("Old", 3)], scan: { id: 1, created_at: "2026-12-11T10:00:00Z" } });
+  ctx.onCardEvent(ev(first));
+  assert.strictEqual(beeps(), 1, "new danger system");
+  const second = card({ compared: true, arrived: ["Bob"], rows: [high("Old", 3), high("Bob", 1)], scan: { id: 2, created_at: "2026-12-11T10:01:00Z" } });
+  ctx.onCardEvent(ev({ ...second, partial: true }));
+  assert.strictEqual(beeps(), 1, "partial card waits");
+  ctx.onCardEvent(ev(second));
+  assert.strictEqual(beeps(), 2, "dangerous arrival alerts though the system was already danger");
+  assert.ok(state.alerts.has(30002813), "corner alert");
+  ctx.onCardEvent(ev(second));
+  assert.strictEqual(beeps(), 2, "a re-score of the same scan does not alert again");
+  ctx.onStreamOpen();
+  ctx.onCardEvent(ev(second)); // the reopened stream's first burst
+  state.settleUntil = 0; // settled
+  ctx.onCardEvent(ev(second)); // a later re-score of the same scan
+  assert.strictEqual(beeps(), 2, "a resend after reconnect does not alert again");
+});
+
+test("a Caution arrival does not alert; the settle window mutes arrivals", () => {
+  const { ctx, state, beeps } = streamApp();
+  ctx.onCardEvent(ev(card({ rows: [high("Old", 3)], scan: { id: 1 } })));
+  const base = beeps();
+  ctx.onCardEvent(ev(card({ compared: true, arrived: ["Amy"], rows: [high("Old", 3), row({ name: "Amy", level: "caution" })], scan: { id: 2 } })));
+  assert.strictEqual(beeps(), base, "caution arrival is quiet");
+  state.settleUntil = Date.now() + 60000;
+  ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob"], rows: [high("Bob", 1)], scan: { id: 3 } })));
+  assert.strictEqual(beeps(), base, "settling after a (re)open");
+});
+
+test("sound stays off when alert_sound is off", () => {
+  const { ctx, state, beeps } = streamApp();
+  state.settings = { alert_sound: false };
+  ctx.onCardEvent(ev(card({ rows: [high("Old", 3)], scan: { id: 1 } })));
+  ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob"], rows: [high("Bob", 1)], scan: { id: 2 } })));
+  assert.strictEqual(beeps(), 0);
+});
