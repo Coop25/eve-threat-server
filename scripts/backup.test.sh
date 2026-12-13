@@ -113,8 +113,12 @@ run "$d"
 [ -e "$d/ets-20260101-030000.dump" ] && fail "f: oldest dated dump kept"
 
 # (g) ETS_BACKUP_ON_START takes the same true values as the app's settings.
+n=0
 for v in TRUE True 1 t; do
-	d="$work/g-$v"
+	# Numbered, not named by value: g-TRUE and g-True are one folder on a
+	# case-insensitive disk.
+	n=$((n + 1))
+	d="$work/g-$n"
 	mkdir -p "$d"
 	run "$d" ETS_BACKUP_ON_START="$v"
 	[ "$(count "$d" '\.dump$')" = 1 ] || fail "g: ETS_BACKUP_ON_START=$v made no dump"
