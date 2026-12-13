@@ -588,3 +588,23 @@ func TestCardWithProgressReportsStages(t *testing.T) {
 		}
 	}
 }
+
+func TestOnCardScoredCalledForFullCardOnly(t *testing.T) {
+	st, snap := newEnv(t)
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	var got []time.Duration
+	svc.SetOnCardScored(func(d time.Duration) { got = append(got, d) })
+	ctx := context.Background()
+	if _, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] <= 0 {
+		t.Fatalf("after Card: %v", got)
+	}
+	if _, err := svc.QuickCard(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("QuickCard must not report: %v", got)
+	}
+}
