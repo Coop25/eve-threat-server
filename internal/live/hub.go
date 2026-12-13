@@ -38,6 +38,9 @@ const (
 	EventSessionChanged = "session_changed"
 	EventMembersChanged = "members_changed"
 	EventScanProgress   = "scan_progress"
+	// EventListsChanged: the viewer's blue or watch lists changed; the page
+	// is closed and reconnects to be scored with the new lists.
+	EventListsChanged = "lists_changed"
 )
 
 // CardSource scores a card; *scan.Service satisfies it.
@@ -222,10 +225,13 @@ type Hub struct {
 	mu      sync.Mutex
 	stopped bool
 	gen     uint64
-	epoch   uint64                                // bumped by SessionChanged and CloseUser
-	changed map[string]uint64                     // user -> epoch of their last close
-	subs    map[string]map[*Subscription]struct{} // by session
-	cards   map[cardKey]*entry
+	epoch   uint64            // bumped by SessionChanged and CloseUser
+	changed map[string]uint64 // user -> epoch of their last close
+	// allChanged is the epoch of the last close of every page (a server
+	// list edit): pages that checked access before it are refused.
+	allChanged uint64
+	subs       map[string]map[*Subscription]struct{} // by session
+	cards      map[cardKey]*entry
 
 	onCardBuilt func(scan.Card) // see SetOnCardBuilt
 }
@@ -283,7 +289,7 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	s := &Subscription{hub: h, session: sessionID, viewer: v, ch: make(chan Event, subscriptionBuffer), shown: map[int32]shown{}}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stopped || h.changed[v.UserID] > v.Epoch {
+	if h.stopped || h.changed[v.UserID] > v.Epoch || h.allChanged > v.Epoch {
 		// Shut down, or the user was moved or removed while the caller
 		// was checking access: the page reconnects and checks again.
 		s.closed = true
@@ -840,15 +846,39 @@ func (h *Hub) MembersChanged(sessionID string) {
 // SessionChanged tells the users' pages their current session changed and
 // closes them, so they reconnect to the new one.
 func (h *Hub) SessionChanged(userIDs []string) {
-	h.closeUsers(userIDs, true)
+	h.closeUsers(userIDs, EventSessionChanged)
+}
+
+// ListsChanged tells the users' pages their personal blue or watch list
+// changed and closes them, so they reconnect and are scored with it.
+func (h *Hub) ListsChanged(userIDs []string) {
+	h.closeUsers(userIDs, EventListsChanged)
+}
+
+// ListsChangedAll is ListsChanged for every open page (the server list
+// changed). A page that checked access before the call is refused when it
+// subscribes, so it cannot keep the old lists.
+func (h *Hub) ListsChangedAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.epoch++
+	h.allChanged = h.epoch
+	for _, set := range h.subs {
+		for s := range set {
+			h.sendLocked(s, Event{Type: EventListsChanged})
+			h.closeSubLocked(s)
+		}
+	}
 }
 
 // CloseUser closes all of the user's pages (for a removed user).
 func (h *Hub) CloseUser(userID string) {
-	h.closeUsers([]string{userID}, false)
+	h.closeUsers([]string{userID}, "")
 }
 
-func (h *Hub) closeUsers(userIDs []string, notify bool) {
+// closeUsers closes the users' pages, first sending them an event of type
+// notify unless it is "".
+func (h *Hub) closeUsers(userIDs []string, notify string) {
 	users := make(map[string]bool, len(userIDs))
 	for _, u := range userIDs {
 		users[u] = true
@@ -864,8 +894,8 @@ func (h *Hub) closeUsers(userIDs []string, notify bool) {
 			if !users[s.viewer.UserID] {
 				continue
 			}
-			if notify {
-				h.sendLocked(s, Event{Type: EventSessionChanged})
+			if notify != "" {
+				h.sendLocked(s, Event{Type: notify})
 			}
 			h.closeSubLocked(s)
 		}

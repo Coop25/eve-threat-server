@@ -1070,3 +1070,29 @@ main.page.adm { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding:
   .htile:last-child { grid-column: auto; }
   .adm-side { grid-template-columns: 1fr; }
 }
+
+/* ---------- blue and watch lists ---------- */
+.lvl-blue { color: #9cc7ff; background: #14263d; border-color: #2c4d78; }
+.lvl-watch { color: var(--caution); background: var(--caution-tint); border-color: var(--caution-edge); }
+.tag-watch { color: var(--caution); border-color: var(--caution-edge); }
+tr.row-blue td { opacity: .6; }
+tr.row-blue:hover td { opacity: 1; }
+.row-menu { margin-left: 6px; padding: 0 5px; font: 600 13px/18px var(--ui); color: var(--muted); background: transparent; border: 1px solid transparent; cursor: pointer; opacity: 0; }
+tr:hover .row-menu, .row-menu:focus-visible, .row-menu[aria-expanded="true"] { opacity: 1; border-color: var(--line-2); }
+@media (hover: none) {
+  .row-menu { opacity: 1; }
+}
+.st-pop { position: fixed; z-index: 60; width: 280px; padding: 12px; background: var(--panel-2); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.st-menu { display: grid; gap: 8px; }
+.st-menu label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.st-menu select, .st-menu input[type="text"] { height: 28px; padding: 0 6px; color: inherit; background: var(--panel); border: 1px solid var(--line-2); }
+.st-title { margin: 0; font-weight: 600; }
+.st-now { margin: 0; font-size: 12px; color: var(--muted); }
+.st-scope { display: flex; gap: 12px; margin: 0; padding: 0; border: 0; font-size: 12px; }
+.st-scope legend { float: left; margin-right: 4px; color: var(--muted); }
+.st-scope label { display: inline-flex; gap: 4px; align-items: center; }
+.st-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.st-note { max-width: 320px; overflow-wrap: anywhere; color: var(--muted); }
+.st-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: end; padding: 12px; }
+.st-add label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.st-add input, .st-add select { height: 32px; padding: 0 8px; color: inherit; background: var(--panel); border: 1px solid var(--line-2); }

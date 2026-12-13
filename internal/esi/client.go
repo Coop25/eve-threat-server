@@ -277,3 +277,33 @@ func (c *Client) Names(ctx context.Context, ids []int64) (map[int64]string, erro
 	}
 	return out, nil
 }
+
+// lookupKinds maps a list entry kind to its /universe/ids/ category.
+var lookupKinds = map[string]string{"character": "characters", "corporation": "corporations", "alliance": "alliances"}
+
+// LookupID finds one capsuleer, corporation or alliance (kind "character",
+// "corporation" or "alliance") by exact name via POST /universe/ids/,
+// returning ESI's spelling. A name ESI does not know is not an error.
+func (c *Client) LookupID(ctx context.Context, kind, name string) (id int64, canonical string, found bool, err error) {
+	category, ok := lookupKinds[kind]
+	if !ok {
+		return 0, "", false, fmt.Errorf("esi: unknown kind %q", kind)
+	}
+	var res map[string][]struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	err = c.post(ctx, "/universe/ids/", []string{name}, &res)
+	if se, ok := err.(*StatusError); ok && se.Status == http.StatusNotFound {
+		return 0, "", false, nil
+	}
+	if err != nil {
+		return 0, "", false, err
+	}
+	for _, m := range res[category] {
+		if strings.EqualFold(m.Name, name) {
+			return m.ID, m.Name, true, nil
+		}
+	}
+	return 0, "", false, nil
+}

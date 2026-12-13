@@ -18,6 +18,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/ingest"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/standings"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
@@ -124,6 +125,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	}
 	deps.Hub = hub
 	deps.Breakdowns = cards
+	deps.Lookup = ec.LookupID
+	deps.Names = st
 	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser
@@ -229,6 +232,8 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 		Sessions:      st,
 		Tokens:        st,
 		Health:        st,
+		Standings:     st,
+		Lists:         standings.NewCache(st).ListsFor,
 		PublicBaseURL: cfg.PublicBaseURL,
 		CardTTL:       cfg.CardTTL,
 		ScanLimits:    scan.Limits{MaxLines: cfg.ScanMaxLines, MaxBytes: cfg.ScanMaxBytes},

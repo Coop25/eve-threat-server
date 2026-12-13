@@ -28,9 +28,14 @@ const (
 type fakeCards struct {
 	mu   sync.Mutex
 	gate chan struct{}
+	// lists is the Lists of the last Card call's settings.
+	lists *threat.Lists
 }
 
-func (f *fakeCards) Card(_ context.Context, names []string, sys int32, _ threat.Settings) (scan.Card, error) {
+func (f *fakeCards) Card(_ context.Context, names []string, sys int32, set threat.Settings) (scan.Card, error) {
+	f.mu.Lock()
+	f.lists = set.Lists
+	f.mu.Unlock()
 	c := scan.Card{SystemID: sys, Hash: strings.Join(names, ",")}
 	c.Result.Verdict.Level = threat.VerdictQuiet
 	return c, nil
