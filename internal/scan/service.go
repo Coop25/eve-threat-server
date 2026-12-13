@@ -49,6 +49,9 @@ type Service struct {
 	st   *store.Store
 	snap atomic.Pointer[staticdata.Snapshot]
 	now  func() time.Time
+	// labels is the latest label match rate (SetLabelQuality); nil until
+	// measured.
+	labels atomic.Pointer[LabelQuality]
 }
 
 // NewService builds a Service. A nil now defaults to time.Now.
@@ -271,6 +274,12 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now),
 		CoverageCaution: coverageCaution(holes, since, now), EntityRecent: recent}
 	card.Result = evaluate(pilots, isPending, len(card.Pending), tctx, set)
+	card.Result.Verdict.LabelWarning = labelWarning(s.labelQuality(), aks, func(sys int32) threat.Space {
+		if sec, ok := snap.SystemSecurity(sys); ok {
+			return threat.SecurityClass(sec, sys)
+		}
+		return threat.UnknownSpace
+	}, set.IncludePadding)
 
 	// Names and links.
 	ids := make([]int64, 0, len(corpIDs)+len(allianceIDs))
