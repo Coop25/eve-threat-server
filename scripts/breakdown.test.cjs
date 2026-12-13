@@ -322,3 +322,102 @@ test("clicking a threat badge opens the breakdown of that row for the shown syst
   ctx.onDetailClick({ target: { closest: (sel) => (sel === "[data-breakdown]" ? { dataset: { breakdown: "99" } } : null) } });
   assert.strictEqual(opened.length, 1, "a badge with no row in the card opens nothing");
 });
+
+// ---------- hulls, activity and losses ----------
+
+function hours(map) {
+  const h = new Array(24).fill(0);
+  for (const [k, v] of Object.entries(map)) h[Number(k)] = v;
+  return h;
+}
+
+test("busiest stretch wraps midnight", () => {
+  assert.deepStrictEqual({ ...app.busiestStretch(hours({ 23: 2, 0: 2, 1: 2, 12: 1 })) }, { start: 22, end: 2, count: 6 });
+  assert.deepStrictEqual({ ...app.busiestStretch(hours({ 18: 3, 19: 1, 21: 2 })) }, { start: 18, end: 22, count: 6 });
+  assert.strictEqual(app.busiestStretch(hours({})), null);
+});
+
+test("hull bars and tags", () => {
+  const html = app.kbHulls([
+    { ship_type_id: 1, name: "Sabre", count: 40, tag: "hunter" },
+    { ship_type_id: 2, name: "Catalyst", count: 10, tag: "gank" },
+    { ship_type_id: 3, name: "Rifter", count: 10, tag: "" },
+  ]);
+  assert.match(html, /Sabre/);
+  assert.match(html, /style="width:100%"/);
+  assert.match(html, /style="width:25%"/);
+  assert.match(html, /kb-htag[^>]*>hunter hull</);
+  assert.match(html, /kb-htag[^>]*>gank ship</);
+  assert.strictEqual(app.kbHulls([]), "");
+});
+
+test("hours mark the current hour", () => {
+  const html = app.kbHours(hours({ 19: 4, 20: 2 }), 19);
+  assert.strictEqual((html.match(/class="kb-hr/g) || []).length, 24);
+  assert.match(html, /class="kb-hr kb-hr-now"[^>]*title="19:00 EVE: 4 kills"/);
+  assert.match(html, /Most active 17:00–21:00 EVE/);
+  assert.match(html, /now 19:00/);
+  assert.match(app.kbHours(hours({}), 3), /No kills in this window/);
+});
+
+test("busiest stretch tie: the one starting earliest in the day beats one wrapping midnight", () => {
+  // 22–02 and 23–03 (wrapping) tie with 00–04 at 2 kills; 00:00 starts earliest in the day.
+  assert.deepStrictEqual({ ...app.busiestStretch(hours({ 22: 2, 2: 2 })) }, { start: 0, end: 4, count: 2 });
+});
+
+test("a long hull name truncates only the name, never its tag", () => {
+  const html = app.kbHulls([{ ship_type_id: 1, name: "A Very Long Ship Name Indeed", count: 12345, tag: "hunter" }]);
+  assert.match(html, /<span class="kb-hname"><span class="kb-hn">A Very Long Ship Name Indeed<\/span><span class="kb-htag kb-htag-hunter">/);
+  assert.match(html, /<span class="kb-n">12,345<\/span>/);
+});
+
+test("the activity strip gives screen readers the hourly counts once", () => {
+  const html = app.kbHours(hours({ 19: 4, 20: 2 }), 19);
+  assert.match(html, /role="img" aria-label="Kills by hour, EVE time: 19:00 4, 20:00 2"/);
+  const line = "Most active 17:00–21:00 EVE · now 19:00";
+  assert.strictEqual(html.split(line).length - 1, 1, "the summary line is read once, from the paragraph");
+  assert.match(app.kbHours(hours({}), 3), /aria-label="Kills by hour, EVE time: none"/);
+});
+
+test("hull rows fit big counts and keep tags visible; hunter colours come from variables", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  const li = (css.match(/\.kb-hulls li \{[^}]*\}/) || [""])[0];
+  assert.ok(li && !/ 48px;/.test(li), "the count column grows with the number: " + li);
+  assert.match(css, /\.kb-hn \{[^}]*text-overflow: ellipsis/);
+  assert.match(css, /\.kb-htag \{[^}]*flex: none/);
+  assert.strictEqual((css.match(/#ffb2ab/gi) || []).length, 1, "hunter text colour defined once");
+  assert.strictEqual((css.match(/#5e2b28/gi) || []).length, 1, "hunter edge colour defined once");
+  assert.match(css, /\.kb-htag-hunter \{[^}]*var\(--hunter-text\)/);
+});
+
+test("losses link zKill by id in a new tab", () => {
+  const html = app.kbLosses([{ killmail_id: 77, time: "2026-12-11T10:00:00Z", system_id: 1, system_name: "Tama", security: 0.3, space: "lowsec",
+    ship_type_id: 11, ship_name: "Sabre", attackers: 5, value: 123456789, zkill_url: "https://zkillboard.com/kill/77/" }], NOW);
+  assert.match(html, /href="https:\/\/zkillboard.com\/kill\/77\/" target="_blank" rel="noopener"/);
+  assert.match(html, /Sabre/);
+  assert.match(html, /Tama/);
+  assert.match(html, /123\.5M ISK/);
+  assert.match(html, /class="sec sec-low">0\.3</);
+});
+
+test("no losses message", () => {
+  assert.match(app.kbLosses([], NOW), /No losses on record in this window/);
+});
+
+test("escapes hull and loss names", () => {
+  const evil = "<img src=x onerror=alert(1)>";
+  const out = app.kbHulls([{ ship_type_id: 1, name: evil, count: 1, tag: "" }]) +
+    app.kbLosses([{ killmail_id: 1, time: "2026-12-11T10:00:00Z", system_name: evil, ship_name: evil, attackers: 1, value: 1, zkill_url: "javascript:alert(1)" }], NOW);
+  assert.ok(!out.includes("<img"), out);
+  assert.ok(!out.includes("javascript:"), out);
+});
+
+test("renderBreakdown shows the new sections before the categories", () => {
+  const data = { ...breakdown(), hulls: [{ ship_type_id: 1, name: "Sabre", count: 2, tag: "hunter" }], hours: hours({ 10: 2 }), losses: [] };
+  const html = app.renderBreakdown(data, row(), NOW);
+  const iHulls = html.indexOf("Ships they fly");
+  const iAct = html.indexOf("Activity");
+  const iLoss = html.indexOf("Recent losses");
+  const iCats = html.indexOf("By kind of kill");
+  assert.ok(iHulls > 0 && iAct > iHulls && iLoss > iAct && (iCats < 0 || iCats > iLoss), html);
+});

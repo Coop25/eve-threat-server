@@ -35,6 +35,9 @@ type Settings struct {
 	// this many jumps from the scanned system a caution signal and weighs
 	// nearby kills more. 0 (the default) turns the proximity check off.
 	NearbyJumps int
+	// Lists are the viewer's blue and watch entries; nil means none. It is
+	// a pointer so Settings stay comparable: equal lists share one pointer.
+	Lists *Lists
 }
 
 // DefaultSettings returns a 90 day window over all space with every kind of
@@ -137,6 +140,8 @@ type PilotScore struct {
 	Level Level `json:"level"`
 	// Reasons are plain language, most important first, at most 3.
 	Reasons []string `json:"reasons"`
+	// Standing is the blue or watch entry that applies, if any.
+	Standing *Mark `json:"standing,omitempty"`
 }
 
 // VerdictLevel is the system verdict.

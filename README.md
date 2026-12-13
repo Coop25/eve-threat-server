@@ -157,6 +157,17 @@ verdict wins). A `422` means no pilot names were found (or the body is not
 valid JSON). Tokens are limited to 1 scan per second (burst 5) and can be
 revoked on the profile page or by an admin.
 
+### Blues and watchlist
+
+Mark friendlies **blue** so they never raise a verdict, and **watch** known threats so they always stand out. Entries can be capsuleers, corporations or alliances, each with an optional note (up to 200 characters).
+
+- **Server list:** edited on the Admin page (needs *Can manage users*). It applies to everyone.
+- **Personal list:** edited on your Profile page and seen only by you. It adds to the server list; for the same entity the server entry wins.
+- **On a card:** each row has a `⋯` menu to mark the capsuleer, their corp or their alliance blue or watched. User managers can choose *Everyone* to edit the server list from there.
+- **Blue:** still scored, so their kills show, but Low with a BLUE badge, left out of the "possible fleet" signal, and never driving the verdict or alerts. Blue wins over watched, so an alt in a blue alliance stays quiet. The exception: your personal blue never hides someone the server list watches.
+- **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
+- **When a list changes:** every affected open page reconnects and rescores at once.
+
 ### Data health
 
 The **Data health** panel on the **Admin** page shows the live feed lag (now minus the newest stored
@@ -170,6 +181,103 @@ enrichment while the ban is recorded. Find out why first (see zKillboard's API
 rules), then clear it with
 `UPDATE ingest_state SET banned = false, ban_reason = NULL;` and restart the
 app.
+
+### Backups
+
+The `backup` service dumps the database every night at `ETS_BACKUP_HOUR`
+(UTC, default 3) with `pg_dump -Fc` and keeps the newest `ETS_BACKUP_KEEP`
+(default 7) as `ets-YYYYMMDD-HHMMSS.dump`. Each dump is written to a `.partial`
+file and renamed only once complete, and older dumps are rotated out only
+after a success: a failed run logs `backup: pg_dump failed` and leaves them
+alone. A dump that runs longer than `ETS_BACKUP_TIMEOUT` (default `2h`; a
+number with `s`, `m`, `h` or `d`) is stopped and logged as timed out, so a
+hung dump cannot stop the nightly runs. Only dumps named like the ones it
+writes are rotated: a file you add yourself, such as `ets-pre-upgrade.dump`,
+is kept and takes no slot. Stopping the stack stops a dump in progress at
+once and removes its partial file.
+
+Dumps go to the Docker volume `eve-threat-server-backups` unless
+`ETS_BACKUP_DIR` names a host folder. A volume on the same disk protects
+against a damaged database or a mistaken `DROP`, not a dead disk: for that,
+point `ETS_BACKUP_DIR` at another disk or a synced folder. A compressed dump
+is a fraction of the database's size (see Disk usage below); check with
+`docker compose exec backup ls -lh /backups`. Set `ETS_BACKUP_ON_START=true`
+once to test the setup without waiting for the night.
+
+Rebuilding a year of history from zKillboard takes days and loads their
+servers, so restoring a dump is much the better path. The `backup` service
+already has the database login and the dumps, so restore through it (list
+them first with `docker compose exec backup ls /backups`):
+
+```sh
+docker compose stop app
+docker compose run --rm --no-deps --entrypoint pg_restore backup \
+  --clean --if-exists -d "${POSTGRES_DB:-ets}" /backups/ets-20261213-030000.dump
+docker compose start app
+```
+
+The app picks up from the dump's live checkpoint; if that is more than a day
+old, it records the gap and backfills it from the daily archives.
+
+### Alerts
+
+Set `ETS_ALERT_WEBHOOK_URL` to a Discord channel webhook (channel settings →
+Integrations → Webhooks → New Webhook → Copy Webhook URL) and the app posts
+there, once each time a condition starts and once when it clears:
+
+- **zKillboard ban**: zKillboard answered HTTP 403 and all zKill traffic is
+  stopped (see Data health above for what to do).
+- **Stalled live feed**: the live feed has made no progress (no new kill
+  stored, and not caught up to the feed's head) for `ETS_ALERT_STALL`
+  (default 15 minutes). A quiet feed during EVE downtime still counts as
+  caught up. Not sent while banned, before the feed has ever run, or for
+  time the app itself was down: silence is counted from its start at the
+  earliest.
+- **Ingest gap**: a stretch the live feed missed was recorded; another message
+  says when all gaps are backfilled.
+
+The state is checked every minute and kept in memory, so a restart while
+something is still wrong sends that alert again. Messages end with a link to
+the admin page when `ETS_PUBLIC_BASE_URL` is set. The webhook URL is a secret
+(anyone with it can post to the channel); the app never logs it.
+
+### Metrics
+
+Set `ETS_METRICS_ADDR=:9090` to serve Prometheus metrics at `/metrics` on a
+listener of their own. It is never the public or LAN listener, so the tunnel
+cannot reach it. A Prometheus container on the same compose network scrapes it
+by service name:
+
+```yaml
+scrape_configs:
+  - job_name: eve-threat-server
+    static_configs:
+      - targets: ["app:9090"]
+```
+
+To scrape from elsewhere on your LAN, publish the port on the `app` service
+(`"9090:9090"`); never forward it to the internet.
+
+| Series | What it tells you |
+|---|---|
+| `ets_build_info{version}` | running version |
+| `ets_ingest_lag_seconds` | now minus the newest stored kill |
+| `ets_ingest_last_success_timestamp_seconds` | last good live feed fetch |
+| `ets_ingest_open_gaps` | coverage holes in the last year (the admin page's list) |
+| `ets_backfill_days{status}` | archive days by status |
+| `ets_enrichment_queue` | capsuleers waiting for exact zKill labels |
+| `ets_zkill_banned` | 1 while zKillboard traffic is stopped by a 403 |
+| `ets_zkill_requests_total{kind,code}` | R2Z2 and query API requests by outcome (`2xx`, `403`, `404`, `429`, `5xx`, `other`, `error`) |
+| `ets_esi_requests_total{code}` | ESI requests by outcome |
+| `ets_esi_error_limit_remain` | ESI's remaining error budget |
+| `ets_scan_duration_seconds` | full card time, name lookup included |
+| `ets_live_streams` | open pages |
+| `ets_alerts_sent_total{condition}` | Discord alerts sent |
+| `ets_metrics_scrape_errors_total{metric}` | gauges that failed to read |
+
+Worth alerting on: `ets_zkill_banned == 1`, `ets_ingest_lag_seconds` above
+900, and `rate(ets_zkill_requests_total{code="404"}[1m]) * 60 > 8` (zKillboard
+may ban past about 11 a minute).
 
 ### Disk usage
 

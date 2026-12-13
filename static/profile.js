@@ -178,5 +178,6 @@ async function startProfile() {
 }
 
 if (typeof document !== "undefined" && document.body && document.body.dataset && document.body.dataset.page === "profile") {
+  wireStandingsBlock(byId("standings"), "personal");
   void startProfile();
 }

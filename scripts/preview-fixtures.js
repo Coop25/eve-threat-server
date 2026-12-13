@@ -114,6 +114,8 @@
       zkill_url: zkill("character", charId),
       corp_zkill_url: corpId ? zkill("corporation", corpId) : "",
       alliance_zkill_url: allyId ? zkill("alliance", allyId) : "",
+      corporation_id: corpId, alliance_id: allyId,
+      standing: t.standing,
     };
   }
 
@@ -185,11 +187,18 @@
   // `character` marks a desktop-app scan and names the scanning character.
   const SYSTEMS = [
     { id: 30002813, name: "Tama", security: 0.3, space: "lowsec", by: "Halvard", age: "12s", character: "Halvard Rask",
+      // Compared with the previous scan of Tama (card intel): two arrivals, three left.
+      diff: { compared: true, arrived: ["Vexa Morrow", "Tobben Hask"],
+        left: [{ name: "Merrit Sol", character_id: 93000001 }, { name: "Quill Ashby", character_id: 93000002 }, { name: "Odo Frane", character_id: 0 }] },
       rows: [
         threat("Korrin Thale", "Iron Wake Reavers", "Cold Meridian", 17, 0, "38m", "high", ["hunter"]),
         threat("Vexa Morrow", "Black Lantern Syndicate", "Umbral Compact", 41, 0, "2h", "high", ["hunter"]),
         threat("Ashen Kirov", "Black Lantern Syndicate", "Umbral Compact", 28, 1, "19h", "high", ["hunter"]),
         threat("Ilse Varan", "Ninth Ledger", "Cold Meridian", 7, 0, "3d", "caution"),
+        Object.assign(threat("Sorrel Quade", "Ninth Ledger", "", 0, 0, null, "high"),
+          { standing: { standing: "watch", level: "high", note: "known Tama gank alt", scope: "server", kind: "character" } }),
+        Object.assign(threat("Lia Brenn", "Harlequin Holdings", "", 12, 0, "4h", "low"),
+          { standing: { standing: "blue", note: "corp mate", scope: "server", kind: "corporation" } }),
         threat("Drask Oyelaran", "Kessel Drift Industries", "", 2, 2, "5d", "caution", ["ganker"]),
         threat("Nyx Calloway", "Unknown corporation", "", 0, 0, null, "unknown"),
         threat("Tobben Hask", "Pator Tech School", "", 0, 0, null, "unknown"),
@@ -251,6 +260,7 @@
       },
       hash: "preview-" + sys.id + "-" + createdAt,
     };
+    if (sys.diff) Object.assign(card, sys.diff);
     const ev = {
       system_id: sys.id, card,
       scan: {
@@ -457,7 +467,29 @@
       system_id: 0,
       summary: { kills: kills.length, counted: kills.filter((k) => k.counts).length, level: level || r.level, hunter: r.hunter, ganker: r.ganker, window_days: 90, by_category: cats },
       kills,
+      hulls: hullsOf(kills),
+      hours: hoursOf(kills),
+      losses: level === "high"
+        ? [{ killmail_id: 9100001, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 22456, ship_name: "Sabre", attackers: 7, value: 74300000, zkill_url: "https://zkillboard.com/kill/9100001/" },
+          { killmail_id: 9100002, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 670, ship_name: "Capsule", attackers: 7, value: 1200000, zkill_url: "https://zkillboard.com/kill/9100002/" }]
+        : [],
     };
+  }
+
+  /** Top attacking hulls of the sample kills, as scan.topHulls counts them. */
+  function hullsOf(kills) {
+    const n = {};
+    for (const k of kills) n[k.attacker_ship_name] = (n[k.attacker_ship_name] || 0) + 1;
+    const tags = { Sabre: "hunter", Catalyst: "gank" };
+    return Object.keys(n).map((name, i) => ({ ship_type_id: i + 1, name, count: n[name], tag: tags[name] || "" }))
+      .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1)).slice(0, 5);
+  }
+
+  /** Kills by UTC hour. */
+  function hoursOf(kills) {
+    const h = new Array(24).fill(0);
+    for (const k of kills) h[new Date(k.time).getUTCHours()]++;
+    return h;
   }
 
   /** An anti-ganker in Jita: Tornadoes and Thrashers shot with their pods, and one rookie ship. */

@@ -565,5 +565,6 @@ async function startAdmin() {
 }
 
 if (typeof document !== "undefined" && document.body && document.body.dataset && document.body.dataset.page === "admin") {
+  wireStandingsBlock(byId("standings"), "server");
   void startAdmin();
 }

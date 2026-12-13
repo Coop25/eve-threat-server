@@ -33,7 +33,8 @@ func Rank(l VerdictLevel) int {
 // Evaluate scores every pilot and builds the system verdict. Pilots come
 // back in input order.
 func Evaluate(pilots []PilotInput, ctx Context, s Settings) Result {
-	groups, boosts := findGroups(pilots, ctx)
+	marks := marksFor(pilots, s.Lists)
+	groups, boosts := findGroups(pilots, marks, ctx)
 	kills := make([][]killInfo, len(pilots))
 	for i, p := range pilots {
 		if p.Resolved {
@@ -44,13 +45,13 @@ func Evaluate(pilots []PilotInput, ctx Context, s Settings) Result {
 	var v Verdict
 	switch ctx.Space {
 	case Highsec:
-		scores, v = evaluateAs(pilots, kills, ctx, s, boosts, profileGank)
+		scores, v = evaluateAs(pilots, marks, kills, ctx, s, boosts, profileGank)
 	case Lowsec, Nullsec, Wormhole:
-		scores, v = evaluateAs(pilots, kills, ctx, s, boosts, profileHunt)
+		scores, v = evaluateAs(pilots, marks, kills, ctx, s, boosts, profileHunt)
 	default:
 		// Unknown space: score both ways and keep the worse.
-		scores, v = evaluateAs(pilots, kills, ctx, s, boosts, profileGank)
-		ns, nv := evaluateAs(pilots, kills, ctx, s, boosts, profileHunt)
+		scores, v = evaluateAs(pilots, marks, kills, ctx, s, boosts, profileGank)
+		ns, nv := evaluateAs(pilots, marks, kills, ctx, s, boosts, profileHunt)
 		if r, nr := Rank(v.Level), Rank(nv.Level); nr > r || (nr == r && totalScore(ns) > totalScore(scores)) {
 			scores, v = ns, nv
 		}
@@ -66,10 +67,14 @@ func totalScore(ps []PilotScore) int {
 	return t
 }
 
-func evaluateAs(pilots []PilotInput, kills [][]killInfo, ctx Context, s Settings, boosts map[int64]groupBoost, p profile) ([]PilotScore, Verdict) {
+func evaluateAs(pilots []PilotInput, marks []*Mark, kills [][]killInfo, ctx Context, s Settings, boosts map[int64]groupBoost, p profile) ([]PilotScore, Verdict) {
 	scores := make([]PilotScore, len(pilots))
 	for i, in := range pilots {
-		scores[i] = scorePilot(in, kills[i], ctx, s, p, boosts[in.CharacterID])
+		var m *Mark
+		if marks != nil {
+			m = marks[i]
+		}
+		scores[i] = scorePilot(in, kills[i], ctx, s, p, boosts[in.CharacterID], m)
 	}
 	return scores, verdict(scores, ctx, p)
 }
@@ -177,16 +182,17 @@ func displayName(p PilotScore) string {
 }
 
 // findGroups finds corp (2+) and alliance (3+) groups among resolved
-// pilots, and the boost each member gets from a group with recent activity.
-func findGroups(pilots []PilotInput, ctx Context) ([]GroupSignal, map[int64]groupBoost) {
+// pilots that are not blue (marks may be nil), and the boost each member
+// gets from a group with recent activity.
+func findGroups(pilots []PilotInput, marks []*Mark, ctx Context) ([]GroupSignal, map[int64]groupBoost) {
 	var groups []GroupSignal
 	boosts := map[int64]groupBoost{}
 	scan := func(kind string, minMembers int, id func(PilotInput) int64) {
 		var order []int64
 		members := map[int64][]int64{}
-		for _, p := range pilots {
+		for i, p := range pilots {
 			e := id(p)
-			if !p.Resolved || e == 0 {
+			if !p.Resolved || e == 0 || (marks != nil && isBlue(marks[i])) {
 				continue
 			}
 			if _, ok := members[e]; !ok {

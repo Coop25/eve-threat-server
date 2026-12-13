@@ -78,6 +78,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
 	}
+	if s.deps.Lists != nil {
+		settings.Lists, err = s.deps.Lists(ctx, sess.UserID)
+		if err != nil {
+			log.Printf("stream: lists: %v", err)
+			writeError(w, http.StatusInternalServerError, "failed to load lists")
+			return
+		}
+	}
 	initial, err := s.deps.Sessions.LatestScansBySystem(ctx, cur.ID, s.deps.Now().Add(-s.deps.CardTTL))
 	if err != nil {
 		log.Printf("stream: latest scans: %v", err)

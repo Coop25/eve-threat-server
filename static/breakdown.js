@@ -148,6 +148,114 @@ function kbKillRow(k, now) {
     '<td class="kb-yn">' + (yes ? '<span aria-hidden="true">✓</span><span class="sr">counts</span>' : '<span aria-hidden="true">–</span><span class="sr">doesn&#39;t count</span>') + "</td></tr>";
 }
 
+/** The hull tags as the window says them. */
+const KB_HULL_TAG = { hunter: "hunter hull", gank: "gank ship" };
+/** The busiest stretch of the day is this many hours long. */
+const KB_STRETCH_HOURS = 4;
+
+/** @param {number} h */
+function eveHour(h) {
+  return String(((h % 24) + 24) % 24).padStart(2, "0") + ":00";
+}
+
+/**
+ * The KB_STRETCH_HOURS-hour stretch of the day (UTC, wrapping midnight)
+ * with the most kills; on a tie the one starting earliest in the day. null
+ * when there are no kills.
+ * @param {number[]} hours 24 counts by UTC hour
+ * @returns {{start: number, end: number, count: number} | null}
+ */
+function busiestStretch(hours) {
+  const h = Array.from({ length: 24 }, (_, i) => Number((hours || [])[i]) || 0);
+  let best = null;
+  for (let start = 0; start < 24; start++) {
+    let n = 0;
+    for (let k = 0; k < KB_STRETCH_HOURS; k++) n += h[(start + k) % 24];
+    if (n > 0 && (!best || n > best.count)) best = { start, end: (start + KB_STRETCH_HOURS) % 24, count: n };
+  }
+  return best;
+}
+
+/**
+ * ISK in short form: 1.2B, 123.5M, 45K, 900.
+ * @param {any} v
+ */
+function iskText(v) {
+  const n = Number(v) || 0;
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + "B ISK";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M ISK";
+  if (n >= 1e3) return Math.round(n / 1e3) + "K ISK";
+  return Math.round(n) + " ISK";
+}
+
+/**
+ * Their top attacking hulls with a bar each, scaled to the first. "" when
+ * there are none.
+ * @param {any[]} hulls
+ * @returns {string}
+ */
+function kbHulls(hulls) {
+  if (!hulls || !hulls.length) return "";
+  const top = Math.max(1, ...hulls.map((h) => Number(h.count) || 0));
+  return '<section class="kb-sec" aria-labelledby="kb-hulls-h"><h3 id="kb-hulls-h">Ships they fly<span>kills in the window</span></h3><ul class="kb-hulls">' +
+    hulls.map((h) => {
+      const n = Number(h.count) || 0;
+      const tag = Object.prototype.hasOwnProperty.call(KB_HULL_TAG, h.tag) ? '<span class="kb-htag kb-htag-' + h.tag + '">' + KB_HULL_TAG[/** @type {keyof typeof KB_HULL_TAG} */ (h.tag)] + "</span>" : "";
+      return '<li><span class="kb-hname"><span class="kb-hn">' + escapeHtml(h.name) + "</span>" + tag + "</span>" +
+        '<span class="kb-hbar" aria-hidden="true"><span style="width:' + Math.round((n / top) * 100) + '%"></span></span>' +
+        '<span class="kb-n">' + thousands(n) + "</span></li>";
+    }).join("") + "</ul></section>";
+}
+
+/**
+ * The 24-hour activity strip (EVE time is UTC) with the current hour marked
+ * and the busiest stretch named.
+ * @param {number[]} hours
+ * @param {number} nowHour the current UTC hour
+ * @returns {string}
+ */
+function kbHours(hours, nowHour) {
+  const h = Array.from({ length: 24 }, (_, i) => Number((hours || [])[i]) || 0);
+  const top = Math.max(1, ...h);
+  const best = busiestStretch(h);
+  const cols = h.map((n, i) =>
+    '<span class="kb-hr' + (i === nowHour ? " kb-hr-now" : "") + '" title="' + eveHour(i) + " EVE: " + n + (n === 1 ? " kill" : " kills") + '">' +
+    '<span style="height:' + (n ? Math.max(8, Math.round((n / top) * 100)) : 0) + '%"></span></span>').join("");
+  const said = h.map((n, i) => (n ? eveHour(i) + " " + n : "")).filter(Boolean).join(", ") || "none";
+  const line = best
+    ? "Most active " + eveHour(best.start) + "–" + eveHour(best.end) + " EVE · now " + eveHour(nowHour)
+    : "No kills in this window · now " + eveHour(nowHour) + " EVE";
+  return '<section class="kb-sec" aria-labelledby="kb-act-h"><h3 id="kb-act-h">Activity<span>kills by hour, EVE time</span></h3>' +
+    '<div class="kb-hours" role="img" aria-label="' + escapeHtml("Kills by hour, EVE time: " + said) + '">' + cols + "</div>" +
+    '<div class="kb-hlabels" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>' +
+    '<p class="kb-hline">' + escapeHtml(line) + "</p></section>";
+}
+
+/**
+ * Their newest losses this server has; each opens on zKillboard.
+ * @param {any[]} losses
+ * @param {number} now
+ * @returns {string}
+ */
+function kbLosses(losses, now) {
+  let h = '<section class="kb-sec" aria-labelledby="kb-loss-h"><h3 id="kb-loss-h">Recent losses<span>the ones this server has</span></h3>';
+  if (!losses || !losses.length) return h + '<p class="kb-state">No losses on record in this window.</p></section>';
+  h += '<div class="kb-tbl"><table><thead><tr><th>When</th><th>System</th><th>Ship lost</th><th class="num">Attackers</th><th class="num">Value</th></tr></thead><tbody>';
+  h += losses.map((l) => {
+    const url = l.zkill_url;
+    const when = typeof url === "string" && url.startsWith(ZKILL_PREFIX)
+      ? '<a class="kb-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="Open this loss on zKillboard (new tab)">' + ageTime(l.time, now) + EXT_ICON + "</a>"
+      : ageTime(l.time, now);
+    const sec = securityOf(l);
+    return '<tr><td class="kb-when">' + when + "</td>" +
+      "<td>" + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
+      '<td class="kb-ship"><b>' + escapeHtml(l.ship_name || "Unknown ship") + "</b></td>" +
+      '<td class="num">' + thousands(l.attackers) + "</td>" +
+      '<td class="num">' + iskText(l.value) + "</td></tr>";
+  }).join("");
+  return h + "</tbody></table></div></section>";
+}
+
 /**
  * The whole dialog for a loaded breakdown: header with the summary sentence,
  * the categories (counting ones first, as sent) and the newest kills.
@@ -164,6 +272,9 @@ function renderBreakdown(data, row, now) {
   // capsuleer alone and can pick another profile than the room did.
   const level = row && row.level ? row.level : s.level;
   let h = kbHead(cap, level, '<p class="kb-sum">' + escapeHtml(breakdownSentence(s)) + "</p>");
+  h += kbHulls(data.hulls || []);
+  if (data.hours) h += kbHours(data.hours, new Date(t).getUTCHours());
+  if (data.losses) h += kbLosses(data.losses, t);
   const kills = data.kills || [];
   const cats = s.by_category || [];
   if (cats.length) {
