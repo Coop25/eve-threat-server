@@ -274,7 +274,7 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now),
 		CoverageCaution: coverageCaution(holes, since, now), EntityRecent: recent}
 	card.Result = evaluate(pilots, isPending, len(card.Pending), tctx, set)
-	card.Result.Verdict.LabelWarning = labelWarning(s.labelQuality(), aks, func(sys int32) threat.Space {
+	card.Result.Verdict.LabelWarning = labelWarning(s.LabelQuality(), aks, func(sys int32) threat.Space {
 		if sec, ok := snap.SystemSecurity(sys); ok {
 			return threat.SecurityClass(sec, sys)
 		}

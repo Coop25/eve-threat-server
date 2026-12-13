@@ -266,11 +266,14 @@ test("admin label tile says when cards warn", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const base = { live: { banned: false, lag_seconds: 1 }, backfill: { done: 0, total: 0 }, gaps: [], enrichment: { queued: 0 } };
   const lb = { ganked_match: 0.85, padding_match: 0.97, ganked_sample: 400, padding_sample: 400 };
-  const warn = ctx.renderHealth({ ...base, labels: { ...lb, cards_warn: true } });
+  const warn = ctx.renderHealth({ ...base, labels: { ...lb, cards_warn: true, warn_below: 0.9 } });
   assert.ok(warn.includes("Cards warn: below 90%"));
   assert.ok(!warn.includes("Approximate, over recent kills."));
   const fine = ctx.renderHealth({ ...base, labels: { ...lb, cards_warn: false } });
   assert.ok(!fine.includes("Cards warn") && fine.includes("Approximate, over recent kills."));
+  // The threshold comes from the server, not a copy in the page.
+  const custom = ctx.renderHealth({ ...base, labels: { ...lb, cards_warn: true, warn_below: 0.85 } });
+  assert.ok(custom.includes("Cards warn: below 85%"), custom);
 });
 
 test("the admin page is rebuilt on the shared top bar and has no leftover legacy markup", () => {

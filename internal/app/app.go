@@ -99,7 +99,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		return err
 	})
 	w.every("label quality", labelQualityEvery, func(ctx context.Context) error {
-		return refreshLabelQuality(ctx, st, cards.SetLabelQuality, time.Now())
+		return refreshLabelQuality(ctx, st, applyLabelQuality(cards.SetLabelQuality, hub.RescoreAll), time.Now())
 	})
 	w.every("scan pruning", pruneEvery, func(ctx context.Context) error {
 		return st.PruneScans(ctx, time.Now().Add(-scanKeep))
@@ -115,6 +115,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	}
 	deps.Hub = hub
 	deps.Breakdowns = cards
+	deps.LabelQuality = cards.LabelQuality
 	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser

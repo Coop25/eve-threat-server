@@ -103,6 +103,7 @@ func (e *Enricher) Queue(characterIDs []int64) {
 	now := e.clock.Now()
 	var front []int64
 	inFront := map[int64]bool{}
+	added := false // something not already waiting
 	for _, id := range characterIDs {
 		if id == 0 || id == e.inflight || inFront[id] {
 			continue
@@ -114,6 +115,7 @@ func (e *Enricher) Queue(characterIDs []int64) {
 				}
 				delete(e.tried, id)
 			}
+			added = true
 		}
 		inFront[id] = true
 		front = append(front, id)
@@ -144,6 +146,9 @@ func (e *Enricher) Queue(characterIDs []int64) {
 		e.full = false
 	}
 	e.queue = queue
+	if !added {
+		return // only moved up: the worker already knows about them
+	}
 	select {
 	case e.wake <- struct{}{}:
 	default:

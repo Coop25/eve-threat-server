@@ -436,3 +436,35 @@ func TestEnrichSkipsInFlight(t *testing.T) {
 		t.Fatalf("queue after a finished attempt = %d, want 0 (cooldown)", n)
 	}
 }
+
+// Moving waiting capsuleers up changes nothing the worker needs to know, so
+// it is not woken; a newly added capsuleer wakes it.
+func TestEnrichWakesOnlyForNewWork(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2})
+	<-e.wake
+	e.Queue([]int64{2})
+	if len(e.wake) != 0 {
+		t.Fatal("woken for a move up")
+	}
+	e.Queue([]int64{3})
+	if len(e.wake) != 1 {
+		t.Fatal("not woken for a new capsuleer")
+	}
+}
+
+// One scan bigger than the whole queue keeps its first capsuleers (the top
+// of local) and drops the rest of itself along with everything older.
+func TestEnrichHugeScanKeepsItsHead(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.capacity = 3
+	e.Queue([]int64{9})
+	e.Queue([]int64{1, 2, 3, 4, 5})
+	if got := popAll(e); !slices.Equal(got, []int64{1, 2, 3}) {
+		t.Fatalf("queue = %v, want [1 2 3]", got)
+	}
+	e.Queue([]int64{4, 9})
+	if got := popAll(e); !slices.Equal(got, []int64{4, 9}) {
+		t.Fatalf("dropped capsuleers can be queued again: got %v, want [4 9]", got)
+	}
+}

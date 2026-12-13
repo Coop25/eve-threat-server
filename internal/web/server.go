@@ -51,6 +51,9 @@ type Deps struct {
 	Health   HealthSource
 	Enricher QueueLener
 	ZKill    BanReporter
+	// LabelQuality is the label measurement cards use, so the admin
+	// "cards warn" flag matches them; nil falls back to the admin's own.
+	LabelQuality func() scan.LabelQuality
 	// ScanLimits caps one scan (lines and bytes); zero fields take
 	// scan.DefaultLimits.
 	ScanLimits scan.Limits

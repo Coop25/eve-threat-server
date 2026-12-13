@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Coop25/eve-threat-server/internal/scan"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -84,7 +86,7 @@ type healthEnv struct {
 }
 
 // newHealthEnv serves the app with a fake health source and a controllable clock.
-func newHealthEnv(t *testing.T, enr QueueLener, zk BanReporter) *healthEnv {
+func newHealthEnv(t *testing.T, enr QueueLener, zk BanReporter, opts ...func(*Deps)) *healthEnv {
 	t.Helper()
 	e := newEnv(t)
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
@@ -92,6 +94,9 @@ func newHealthEnv(t *testing.T, enr QueueLener, zk BanReporter) *healthEnv {
 	d := e.deps
 	d.Health, d.Enricher, d.ZKill = h.health, enr, zk
 	d.Now = func() time.Time { return *h.now }
+	for _, o := range opts {
+		o(&d)
+	}
 	d.Static = fstest.MapFS{
 		"index.html": {Data: []byte("<title>index</title>")}, "admin.html": {Data: []byte("<title>admin</title>")},
 		"profile.html": {Data: []byte("<title>profile</title>")},
@@ -179,6 +184,9 @@ func TestAdminHealthShape(t *testing.T) {
 	// Padding is 88% over 340 kills: cards warn. (Ganks: 120 kills is too few.)
 	if lb["cards_warn"] != true {
 		t.Fatalf("cards_warn = %v, want true", lb["cards_warn"])
+	}
+	if lb["warn_below"] != scan.LabelWarnBelow {
+		t.Fatalf("warn_below = %v, want %v", lb["warn_below"], scan.LabelWarnBelow)
 	}
 	if got["enrichment"].(map[string]any)["queued"] != float64(7) {
 		t.Fatalf("enrichment = %v", got["enrichment"])
@@ -372,5 +380,23 @@ func TestProfileAndAdminPages(t *testing.T) {
 		if code, _ := anon.do("GET", p, ""); code != http.StatusFound {
 			t.Fatalf("anonymous %s = %d, want redirect", p, code)
 		}
+	}
+}
+
+// With the cards' own label quality wired in, cards_warn says what cards
+// actually do, even when the admin's measurement differs.
+func TestAdminHealthCardsWarnFollowsCards(t *testing.T) {
+	var q atomic.Pointer[scan.LabelQuality]
+	q.Store(&scan.LabelQuality{}) // cards have no measurement yet: they don't warn
+	h := newHealthEnv(t, (*fakeQueuePtr)(nil), (*fakeBanPtr)(nil), func(d *Deps) {
+		d.LabelQuality = func() scan.LabelQuality { return *q.Load() }
+	})
+	lb := h.waitLabels()["labels"].(map[string]any)
+	if lb["cards_warn"] != false {
+		t.Fatalf("cards_warn = %v, want false (cards have no measurement)", lb["cards_warn"])
+	}
+	q.Store(&scan.LabelQuality{GankedMatch: 0.5, GankedSample: 1000})
+	if got := h.get()["labels"].(map[string]any)["cards_warn"]; got != true {
+		t.Fatalf("cards_warn = %v, want true", got)
 	}
 }

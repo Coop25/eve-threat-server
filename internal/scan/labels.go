@@ -36,10 +36,19 @@ func (q LabelQuality) PaddingLow() bool {
 	return q.PaddingSample >= LabelWarnMinSample && q.PaddingMatch < LabelWarnBelow
 }
 
-// SetLabelQuality sets the label match rates cards warn from.
-func (s *Service) SetLabelQuality(q LabelQuality) { s.labels.Store(&q) }
+// SetLabelQuality sets the label match rates cards warn from. It reports
+// whether cards started or stopped warning, so the caller can re-score the
+// cards already on screen.
+func (s *Service) SetLabelQuality(q LabelQuality) (warnChanged bool) {
+	var prev LabelQuality
+	if old := s.labels.Swap(&q); old != nil {
+		prev = *old
+	}
+	return prev.GankedLow() != q.GankedLow() || prev.PaddingLow() != q.PaddingLow()
+}
 
-func (s *Service) labelQuality() LabelQuality {
+// LabelQuality is the last measurement; the zero value when there is none.
+func (s *Service) LabelQuality() LabelQuality {
 	if q := s.labels.Load(); q != nil {
 		return *q
 	}

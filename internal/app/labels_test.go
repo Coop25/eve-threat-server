@@ -47,3 +47,34 @@ func TestRefreshLabelQualityKeepsOldOnError(t *testing.T) {
 		t.Fatalf("err = %v, set called = %v; want an error and no set", err, called)
 	}
 }
+
+type deadlineLabels struct{ deadline time.Time }
+
+func (d *deadlineLabels) LabelMatchRate(ctx context.Context, _ time.Time) (float64, float64, int, int, error) {
+	d.deadline, _ = ctx.Deadline()
+	return 0, 0, 0, 0, nil
+}
+
+// The query is bounded, so a stuck one cannot stop later refreshes.
+func TestRefreshLabelQualityHasDeadline(t *testing.T) {
+	src := &deadlineLabels{}
+	start := time.Now()
+	if err := refreshLabelQuality(context.Background(), src, func(scan.LabelQuality) {}, start); err != nil {
+		t.Fatal(err)
+	}
+	if src.deadline.IsZero() || src.deadline.Sub(start) > labelQualityTimeout+time.Second {
+		t.Fatalf("deadline = %v, want within %v", src.deadline, labelQualityTimeout)
+	}
+}
+
+// Cards are re-scored only when the warning starts or stops.
+func TestApplyLabelQualityRescoresOnChange(t *testing.T) {
+	changed, rescores := true, 0
+	apply := applyLabelQuality(func(scan.LabelQuality) bool { return changed }, func() { rescores++ })
+	apply(scan.LabelQuality{})
+	changed = false
+	apply(scan.LabelQuality{})
+	if rescores != 1 {
+		t.Fatalf("rescores = %d, want 1", rescores)
+	}
+}

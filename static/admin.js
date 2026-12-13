@@ -370,7 +370,7 @@ function renderHealth(h, updatedAt) {
     escapeHtml(sample) + " kills</span></div>";
   const labelsTile = lb
     ? healthTile("quiet", "Label match", "Measured", meter("Ganked", lb.ganked_match, lb.ganked_sample) + meter("Padding", lb.padding_match, lb.padding_sample),
-      lb.cards_warn ? "Cards warn: below 90%" : "Approximate, over recent kills.")
+      lb.cards_warn ? "Cards warn: below " + Math.round((lb.warn_below || 0) * 100) + "%" : "Approximate, over recent kills.")
     : healthTile(
       "unknown", "Label match", h && h.labels_computing ? "Computing" : "Pending",
       '<div class="ht-val adm-soft">' + (h && h.labels_computing ? "computing…" : "not available yet") + "</div>", "Approximate, recomputed periodically.",

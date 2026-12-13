@@ -103,3 +103,28 @@ func TestCardCarriesLabelWarning(t *testing.T) {
 		t.Fatalf("level changed %s -> %s", before.Result.Verdict.Level, card.Result.Verdict.Level)
 	}
 }
+
+// SetLabelQuality reports when cards start or stop warning, so the caller
+// can re-score cards already on screen; a new rate on the same side of the
+// threshold is not a change.
+func TestSetLabelQualityReportsWarnChange(t *testing.T) {
+	s := &Service{}
+	if !s.SetLabelQuality(lowLabels) {
+		t.Fatal("first low measurement: want changed")
+	}
+	again := lowLabels
+	again.GankedMatch = 0.8
+	if s.SetLabelQuality(again) {
+		t.Fatal("still low: want unchanged")
+	}
+	good := LabelQuality{GankedMatch: 0.95, PaddingMatch: 0.95, GankedSample: 500, PaddingSample: 900}
+	if !s.SetLabelQuality(good) {
+		t.Fatal("back above the threshold: want changed")
+	}
+	if s.LabelQuality() != good {
+		t.Fatalf("LabelQuality = %+v, want %+v", s.LabelQuality(), good)
+	}
+	if (&Service{}).SetLabelQuality(good) {
+		t.Fatal("first measurement above the threshold: nothing to re-score")
+	}
+}

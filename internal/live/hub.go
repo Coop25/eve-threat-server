@@ -436,14 +436,24 @@ func (h *Hub) KillCommitted(km killmail.Killmail) {
 // these characters (their kills' labels were upgraded).
 func (h *Hub) CharactersEnriched(ids []int64) { h.match(ids, nil, nil) }
 
+// RescoreAll re-scores every card that has a viewer, e.g. when the label
+// quality changes and every card's note may change with it.
+func (h *Hub) RescoreAll() { h.rescoreWhere(func(*entry) bool { return true }) }
+
 func (h *Hub) match(chars, corps, allies []int64) {
+	h.rescoreWhere(func(e *entry) bool { return e.matches(chars, corps, allies) })
+}
+
+// rescoreWhere schedules a debounced re-score of each viewed card that want
+// accepts and that has none pending.
+func (h *Hub) rescoreWhere(want func(*entry) bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopped {
 		return
 	}
 	for k, e := range h.cards {
-		if e.pending || len(h.subs[k.session]) == 0 || !e.matches(chars, corps, allies) {
+		if e.pending || len(h.subs[k.session]) == 0 || !want(e) {
 			continue
 		}
 		e.pending = true

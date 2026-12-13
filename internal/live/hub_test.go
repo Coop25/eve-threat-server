@@ -955,3 +955,20 @@ func TestCloseCancelsPublish(t *testing.T) {
 		t.Fatal("publish kept scoring after the hub closed")
 	}
 }
+
+// RescoreAll re-scores every card that has a viewer, e.g. when the label
+// quality changes and every card's note may change with it.
+func TestRescoreAllRescoresEveryCard(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, s)
+
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.RescoreAll()
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := next(t, s); ev.Type != "card" || ev.Card.Result.Verdict.Level != threat.VerdictCaution {
+		t.Fatalf("event = %+v", ev)
+	}
+}
