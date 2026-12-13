@@ -410,3 +410,29 @@ func TestEnrichCooldown(t *testing.T) {
 		t.Fatal("character not queued after the cooldown")
 	}
 }
+
+// A capsuleer being enriched right now is not queued again by a new scan:
+// that would run a second full pass straight after the first.
+func TestEnrichSkipsInFlight(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1})
+	if id, ok := e.pop(); !ok || id != 1 {
+		t.Fatalf("pop = %d, %v", id, ok)
+	}
+	e.Queue([]int64{1, 2})
+	if got := popAll(e); !slices.Equal(got, []int64{2}) {
+		t.Fatalf("queued while 1 is in flight = %v, want [2]", got)
+	}
+	// A failed attempt sets no cooldown: once it ends, 1 can be queued again.
+	e.finished(1, false)
+	e.Queue([]int64{1})
+	if got := popAll(e); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("after a failed attempt = %v, want [1]", got)
+	}
+	// A finished attempt starts the cooldown.
+	e.finished(1, true)
+	e.Queue([]int64{1})
+	if n := e.QueueLen(); n != 0 {
+		t.Fatalf("queue after a finished attempt = %d, want 0 (cooldown)", n)
+	}
+}

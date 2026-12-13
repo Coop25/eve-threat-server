@@ -49,6 +49,7 @@ type Enricher struct {
 	queue    []int64
 	queued   map[int64]struct{}
 	tried    map[int64]time.Time // completed attempts, for the cooldown
+	inflight int64               // the character being enriched now, or 0
 	full     bool                // the overflow was already logged
 	stopped  bool                // zKill banned us: accept no more work
 	wake     chan struct{}
@@ -89,10 +90,10 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // Queue puts a scan's characters at the front of the queue, in the order
 // given, so the newest scan (the capsuleers on screen now) is enriched
-// first. Characters already waiting move up with it; characters inside the
-// cooldown are skipped. When the queue is over capacity the oldest waiting
-// characters are dropped (logged once per overflow). Nothing is queued after
-// a ban.
+// first. Characters already waiting move up with it; the character being
+// enriched right now and characters inside the cooldown are skipped. When
+// the queue is over capacity the oldest waiting characters are dropped
+// (logged once per overflow). Nothing is queued after a ban.
 func (e *Enricher) Queue(characterIDs []int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -103,7 +104,7 @@ func (e *Enricher) Queue(characterIDs []int64) {
 	var front []int64
 	inFront := map[int64]bool{}
 	for _, id := range characterIDs {
-		if id == 0 || inFront[id] {
+		if id == 0 || id == e.inflight || inFront[id] {
 			continue
 		}
 		if _, waiting := e.queued[id]; !waiting {
@@ -173,7 +174,20 @@ func (e *Enricher) pop() (int64, bool) {
 	id := e.queue[0]
 	e.queue = e.queue[1:]
 	delete(e.queued, id)
+	e.inflight = id
 	return id, true
+}
+
+// finished ends the attempt on id; a successful one starts its cooldown.
+func (e *Enricher) finished(id int64, succeeded bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.inflight == id {
+		e.inflight = 0
+	}
+	if succeeded {
+		e.tried[id] = e.clock.Now()
+	}
 }
 
 func (e *Enricher) stop() {
@@ -200,11 +214,9 @@ func (e *Enricher) Run(ctx context.Context) error {
 			return err
 		}
 		err := e.enrichCharacter(ctx, id)
+		e.finished(id, err == nil)
 		switch {
 		case err == nil:
-			e.mu.Lock()
-			e.tried[id] = e.clock.Now()
-			e.mu.Unlock()
 		case errors.Is(err, zkill.ErrBanned):
 			log.Printf("enrich: zKill banned this client, stopping enrichment")
 			if serr := e.st.SetIngestError(ctx, err.Error(), true); serr != nil {
