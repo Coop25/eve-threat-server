@@ -182,6 +182,7 @@ func (f *fakeSource) Card(_ context.Context, names []string, systemID int32, s t
 	for _, n := range names {
 		if id, ok := pilotIDs[strings.ToLower(n)]; ok {
 			c.Watch.Characters = append(c.Watch.Characters, id)
+			c.Rows = append(c.Rows, scan.Row{PilotScore: threat.PilotScore{CharacterID: id, Name: n, Resolved: true}})
 		}
 	}
 	c.Watch.Corporations = []int64{5000}
@@ -953,5 +954,62 @@ func TestCloseCancelsPublish(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("publish kept scoring after the hub closed")
+	}
+}
+
+func TestListsChangedClosesUserPages(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", viewer("ub"), nil)
+	h.ListsChanged([]string{"ua"})
+	if ev := next(t, a); ev.Type != EventListsChanged {
+		t.Fatalf("event = %+v, want lists_changed", ev)
+	}
+	closed(t, a)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	if ev := next(t, b); ev.Type != EventCard {
+		t.Fatalf("other user's event = %+v", ev)
+	}
+}
+
+func TestListsChangedAllClosesEveryPage(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	subs := []*Subscription{h.Subscribe("S", viewer("ua"), nil), h.Subscribe("P", viewer("ub"), nil)}
+	h.ListsChangedAll()
+	for _, s := range subs {
+		if ev := next(t, s); ev.Type != EventListsChanged {
+			t.Fatalf("event = %+v, want lists_changed", ev)
+		}
+		closed(t, s)
+	}
+}
+
+func TestListsChangedAllRefusesStaleEpoch(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	v := viewer("ua")
+	v.Epoch = h.Epoch()
+	h.ListsChangedAll()
+	closed(t, h.Subscribe("S", v, nil))
+	v.Epoch = h.Epoch()
+	s := h.Subscribe("S", v, nil)
+	if !h.HasUserPage("S", "ua") {
+		t.Fatal("a page with a fresh epoch was refused")
+	}
+	s.Close()
+}
+
+func TestStreamsCount(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	if h.Streams() != 0 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.Subscribe("T", viewer("ub"), nil)
+	if h.Streams() != 2 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a.Close()
+	if h.Streams() != 1 {
+		t.Fatalf("streams after close %d", h.Streams())
 	}
 }

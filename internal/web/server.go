@@ -11,6 +11,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/Coop25/eve-threat-server/internal/threat"
 )
 
 // Pinger reports database health.
@@ -54,8 +55,24 @@ type Deps struct {
 	// ScanLimits caps one scan (lines and bytes); zero fields take
 	// scan.DefaultLimits.
 	ScanLimits scan.Limits
+	// Standings enables the blue and watch list routes (with the scan
+	// routes); Lookup resolves names for them and may be nil.
+	Standings StandingsStore
+	Lookup    EntityLookup
+	// Names checks an entry added by ID (from a card) against the name this
+	// server stored for it; nil keeps the name the client sent.
+	Names NameSource
+	// Lists returns a user's blue and watch lists for scoring their stream;
+	// nil means streams are scored without lists.
+	Lists func(ctx context.Context, userID string) (*threat.Lists, error)
 	// Now defaults to time.Now.
 	Now func() time.Time
+}
+
+// NameSource is the server's stored names by kind and ID; *store.Store
+// satisfies it.
+type NameSource interface {
+	KnownName(ctx context.Context, kind string, id int64) (name string, ok bool, err error)
 }
 
 // SessionStore is the slice of the store the session, scan and stream
@@ -173,6 +190,11 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /s/{token}", s.requirePage(http.HandlerFunc(s.handleJoinLink)))
 	if s.deps.Tokens != nil {
 		s.routeTokens(lookup)
+	}
+	if s.deps.Standings != nil {
+		s.mux.Handle("GET /api/standings", lookup(s.handleListStandings))
+		s.mux.Handle("POST /api/standings", lookup(s.handlePutStanding))
+		s.mux.Handle("DELETE /api/standings/{scope}/{kind}/{id}", lookup(s.handleRemoveStanding))
 	}
 }
 

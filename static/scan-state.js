@@ -52,7 +52,7 @@ function pickSelected(cards, currentId) {
  * - Remembered levels keep each capsuleer's last-seen level even when a card
  *   omits their row.
  * Updates memory in place; the returned map is a copy.
- * @param {Map<number, {scanAt: string, levels: Map<number, string>, raised: Map<number, string>}>} memory
+ * @param {Map<number, {scanAt: string, levels: Map<number, string>, raised: Map<number, string>, rebase?: boolean}>} memory
  * @param {any} card
  * @returns {Map<number, string>}
  */
@@ -63,15 +63,28 @@ function trackRaised(memory, card) {
   const raised = prev && prev.scanAt === scanAt ? new Map(prev.raised) : new Map();
   /** @type {Map<number, string>} */
   const levels = new Map(prev ? prev.levels : []);
+  // After rebaseRaised the new levels become the baseline: nothing is raised.
+  const rebase = Boolean(prev && prev.rebase);
   for (const r of card.rows || []) {
     const before = levels.get(r.character_id);
-    if (before !== undefined && !raised.has(r.character_id) && (LEVEL_RANK[r.level] ?? 1) > (LEVEL_RANK[before] ?? 1)) {
+    if (!rebase && before !== undefined && !raised.has(r.character_id) && (LEVEL_RANK[r.level] ?? 1) > (LEVEL_RANK[before] ?? 1)) {
       raised.set(r.character_id, before);
     }
     levels.set(r.character_id, r.level);
   }
   memory.set(card.system_id, { scanAt, levels, raised });
   return new Map(raised);
+}
+
+/**
+ * Marks every system's remembered levels for rebasing: the next card of each
+ * sets a new baseline without raising anyone. For a change in how cards are
+ * scored (blue or watch lists, settings), which moves levels without any
+ * capsuleer doing something. Tags already earned stay.
+ * @param {Map<number, any>} memory
+ */
+function rebaseRaised(memory) {
+  for (const e of memory.values()) e.rebase = true;
 }
 
 /**

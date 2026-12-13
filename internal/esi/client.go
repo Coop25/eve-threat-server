@@ -50,8 +50,14 @@ type Client struct {
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
 
+	// Observe, when set, is told the outcome of every request: "2xx",
+	// "4xx", "5xx" or "error" (no response). Set it before first use.
+	Observe func(outcome string)
+
 	mu         sync.Mutex
 	pauseUntil time.Time
+	remain     int
+	remainOK   bool
 }
 
 // NewClient builds a client. A nil httpClient gets a default with a timeout.
@@ -109,9 +115,11 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
+		c.observe("error")
 		return fmt.Errorf("esi %s: %w", path, err)
 	}
 	defer resp.Body.Close()
+	c.observe(statusClass(resp.StatusCode))
 	c.noteErrorLimit(resp.Header)
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
@@ -135,6 +143,11 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 // remaining budget is below the floor.
 func (c *Client) noteErrorLimit(h http.Header) {
 	remain, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Remain"))
+	if err == nil {
+		c.mu.Lock()
+		c.remain, c.remainOK = remain, true
+		c.mu.Unlock()
+	}
 	if err != nil || remain >= errorLimitFloor {
 		return
 	}
@@ -149,6 +162,31 @@ func (c *Client) noteErrorLimit(h http.Header) {
 		c.pauseUntil = until
 	}
 	c.mu.Unlock()
+}
+
+// ErrorLimitRemain is the last X-ESI-Error-Limit-Remain ESI sent; ok is
+// false until a response carried one.
+func (c *Client) ErrorLimitRemain() (remain int, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.remain, c.remainOK
+}
+
+func (c *Client) observe(outcome string) {
+	if c.Observe != nil {
+		c.Observe(outcome)
+	}
+}
+
+// statusClass buckets an HTTP status for Observe.
+func statusClass(code int) string {
+	switch {
+	case code >= 200 && code < 300:
+		return "2xx"
+	case code >= 500:
+		return "5xx"
+	}
+	return "4xx"
 }
 
 // idName is a resolved character with ESI's canonical spelling.
@@ -238,4 +276,34 @@ func (c *Client) Names(ctx context.Context, ids []int64) (map[int64]string, erro
 		}
 	}
 	return out, nil
+}
+
+// lookupKinds maps a list entry kind to its /universe/ids/ category.
+var lookupKinds = map[string]string{"character": "characters", "corporation": "corporations", "alliance": "alliances"}
+
+// LookupID finds one capsuleer, corporation or alliance (kind "character",
+// "corporation" or "alliance") by exact name via POST /universe/ids/,
+// returning ESI's spelling. A name ESI does not know is not an error.
+func (c *Client) LookupID(ctx context.Context, kind, name string) (id int64, canonical string, found bool, err error) {
+	category, ok := lookupKinds[kind]
+	if !ok {
+		return 0, "", false, fmt.Errorf("esi: unknown kind %q", kind)
+	}
+	var res map[string][]struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	err = c.post(ctx, "/universe/ids/", []string{name}, &res)
+	if se, ok := err.(*StatusError); ok && se.Status == http.StatusNotFound {
+		return 0, "", false, nil
+	}
+	if err != nil {
+		return 0, "", false, err
+	}
+	for _, m := range res[category] {
+		if strings.EqualFold(m.Name, name) {
+			return m.ID, m.Name, true, nil
+		}
+	}
+	return 0, "", false, nil
 }

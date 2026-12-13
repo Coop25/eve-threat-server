@@ -12,6 +12,10 @@
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
+/** A list change made elsewhere reopens the stream within this spread, so a server list edit does not rescore every page at once. */
+const LISTS_JITTER_MS = 3000;
+/** A list change this page made within this long reopens at once. */
+const LISTS_OWN_EDIT_MS = 5000;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
 /** A scan's progress with no news for this long is dropped (its card never came). */
@@ -53,17 +57,159 @@ function tabTitle(cards) {
 }
 
 /**
- * Whether the alert sound should play for a card event: a new danger card, or
- * a card whose verdict was raised to danger, with the sound enabled. A partial
- * card (names still being looked up) never alerts; its final card does.
- * @param {{ card?: any, raised?: boolean, isNew?: boolean }} event
+ * Whether the alert sound should play for a card event: any alertReason (a
+ * new danger card, a card raised to danger, or a dangerous arrival) with the
+ * sound enabled. A partial card (names still being looked up) never alerts;
+ * its final card does.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
  * @param {{ alert_sound?: boolean } | null | undefined} settings
  * @returns {boolean}
  */
 function shouldAlert(event, settings) {
-  if (!settings || !settings.alert_sound || !event || !event.card || event.card.partial) return false;
-  if (verdictOf(event.card).level !== "danger") return false;
-  return Boolean(event.isNew || event.raised);
+  if (!settings || !settings.alert_sound) return false;
+  return alertReason(event) !== "";
+}
+
+/**
+ * Why a card event alerts: "arrival" (a High capsuleer arrived since the
+ * previous scan, whatever the verdict; the caller decides it is the first
+ * sight of that scan), "danger" (a new danger card), "raised" (raised to
+ * danger), or "" for no alert. A partial card never alerts.
+ * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
+ * @returns {"arrival" | "danger" | "raised" | ""}
+ */
+function alertReason(event) {
+  if (!event || !event.card || event.card.partial) return "";
+  if (event.arrival) return "arrival";
+  if (verdictOf(event.card).level !== "danger") return "";
+  if (event.isNew) return "danger";
+  if (event.raised) return "raised";
+  return "";
+}
+
+/**
+ * Capsuleers at High threat who arrived since the previous scan of the
+ * system, on a final card the server compared.
+ * @param {any} card
+ * @returns {any[]}
+ */
+function dangerousArrivals(card) {
+  if (!card || card.partial) return [];
+  const arrived = arrivedSet(card);
+  if (!arrived.size) return [];
+  return (card.rows || []).filter((/** @type {any} */ r) => !r.pending && r.level === "high" && arrived.has(String(r.name).toLowerCase()));
+}
+
+// ---------------------------------------------------------------------------
+// Desktop notifications. Browser permission is per browser, so the switch is
+// kept in localStorage, not with the account's settings.
+
+/** localStorage key: "1" when this browser should show desktop notifications. */
+const NOTIFY_KEY = "ets.notify";
+/** Names a notification lists before "+N". */
+const NOTIFY_NAMES = 3;
+
+/** Whether this browser has desktop notifications switched on. */
+function notifyEnabled() {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(NOTIFY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether notifications can actually show: switched on here and still
+ * allowed by the browser (the person may have revoked it since).
+ */
+function notifyActive() {
+  return notifyEnabled() && typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
+/** @param {boolean} on */
+function setNotifyEnabled(on) {
+  try {
+    if (on) localStorage.setItem(NOTIFY_KEY, "1");
+    else localStorage.removeItem(NOTIFY_KEY);
+  } catch {
+    // storage unavailable: the switch just does not stick
+  }
+}
+
+/**
+ * Switches notifications on (asking the browser for permission) or off.
+ * Resolves to the state that took effect: false when the browser has no
+ * notifications or the person refused.
+ * @param {boolean} on
+ * @returns {Promise<boolean>}
+ */
+async function toggleNotify(on) {
+  if (!on || typeof Notification === "undefined") {
+    setNotifyEnabled(false);
+    return false;
+  }
+  let perm = Notification.permission;
+  if (perm !== "granted") {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = "denied";
+    }
+  }
+  setNotifyEnabled(perm === "granted");
+  return perm === "granted";
+}
+
+/**
+ * Title, body and tag of a card's notification: "<system> · <VERDICT>", the
+ * dangerous arrivals as "Name (new)" (for an arrival) or the driving
+ * capsuleers, at most NOTIFY_NAMES then "+N", else the headline.
+ * @param {any} card
+ * @param {string} reason from alertReason
+ * @returns {{title: string, body: string, tag: string}}
+ */
+function notificationText(card, reason) {
+  const v = verdictOf(card);
+  const names = reason === "arrival"
+    ? dangerousArrivals(card).map((r) => String(r.name) + " (new)")
+    : drivingRows(card).map((/** @type {any} */ r) => String(r.name));
+  let body = names.slice(0, NOTIFY_NAMES).join(", ");
+  if (names.length > NOTIFY_NAMES) body += " +" + (names.length - NOTIFY_NAMES);
+  return {
+    title: systemName(card) + " · " + VERDICT_LABEL[verdictKey(v.level)],
+    body: body || String(v.headline || ""),
+    tag: "ets-system-" + card.system_id,
+  };
+}
+
+/**
+ * Shows a desktop notification for an alerting card when this browser has
+ * them on and allowed, and the page is out of view (hidden, or the window
+ * is not focused: the game is in front). A newer notification for the same
+ * system replaces the older one; clicking it brings the page forward on that
+ * system.
+ * @param {any} card
+ * @param {string} reason from alertReason; "" shows nothing
+ * @returns {Notification | null}
+ */
+function maybeNotify(card, reason) {
+  if (!reason || !notifyActive()) return null;
+  const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  if (!document.hidden && focused) return null;
+  const t = notificationText(card, reason);
+  try {
+    // renotify: a newer alert for the same system pops up again instead of
+    // silently replacing the one still sitting in the notification centre.
+    const n = new Notification(t.title, /** @type {NotificationOptions} */ ({ body: t.body, tag: t.tag, renotify: true }));
+    n.onclick = () => {
+      window.focus();
+      if (selectSystem(card.system_id)) showSelected(card.system_id);
+      n.close();
+    };
+    return n;
+  } catch {
+    return null; // e.g. Chrome on Android wants a service worker
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -188,10 +334,14 @@ const state = {
   showLow: true,
   /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
   raisedMemory: new Map(),
+  /** When this page last sent a list edit (ms). */
+  listEditAt: 0,
   /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
   alerts: new Set(),
+  /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
+  arrivalSeen: new Map(),
   /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
   scanDone: null,
   /** @type {any} */
@@ -422,6 +572,7 @@ function renderDetailArea(force) {
     if (prev || !box.firstChild || force) {
       hideTip();
       box.innerHTML = renderEmptyDetail();
+      reanchorStandingMenu(box);
     }
     state.detailFor = null;
     return;
@@ -451,6 +602,7 @@ function renderDetailArea(force) {
   layoutDrivers();
   if (keepFocus) restoreDetailFocus(box, keepFocus);
   updateBelow();
+  reanchorStandingMenu(box);
 }
 
 /**
@@ -567,13 +719,103 @@ function setShowLow(on) {
 function onDetailClick(e) {
   const target = /** @type {HTMLElement} */ (e.target);
   const badge = /** @type {HTMLElement | null} */ (target.closest("[data-breakdown]"));
-  if (badge) openBadgeBreakdown(badge);
+  const menu = /** @type {HTMLElement | null} */ (target.closest("[data-standing-menu]"));
+  if (menu) openStandingMenu(menu);
+  else if (badge) openBadgeBreakdown(badge);
   else if (target.closest("#drv-more")) toggleDrivers();
   else if (target.closest("#more-low")) setShowLow(true);
   else if (target.closest("#below")) {
     const wrap = byId("tbl-wrap");
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (wrap) wrap.scrollBy({ top: wrap.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  }
+}
+
+// ---------- blue / watch row menu (#standing-pop) ----------
+
+/** The row menu button the open menu belongs to. @type {HTMLElement | null} */
+let standingFor = null;
+
+/**
+ * Opens the blue / watch menu for a row of the shown card (standings.js
+ * builds it), or closes it when it is already open for that row.
+ * @param {HTMLElement} btn
+ */
+function openStandingMenu(btn) {
+  const pop = byId("standing-pop");
+  if (!pop) return;
+  if (standingFor === btn && !pop.hidden) {
+    closeStandingMenu();
+    return;
+  }
+  const card = state.selected == null ? null : state.cards.get(state.selected);
+  const row = card && (card.rows || []).find((/** @type {any} */ r) => String(r.character_id) === btn.dataset.standingMenu);
+  if (!row) return;
+  const canServer = Boolean(state.me && state.me.permissions && state.me.permissions.can_manage_users);
+  pop.innerHTML = renderStandingMenu(row, canServer);
+  pop.hidden = false;
+  standingFor = btn;
+  btn.setAttribute("aria-expanded", "true");
+  positionFloating(pop, btn.getBoundingClientRect());
+  const first = /** @type {HTMLElement | null} */ (pop.querySelector("select"));
+  if (first) first.focus();
+  const form = /** @type {HTMLFormElement} */ (pop.querySelector("form"));
+  form.addEventListener("submit", (e) => e.preventDefault());
+  form.addEventListener("click", (e) => {
+    const act = /** @type {HTMLElement} */ (e.target).closest("[data-standing-act]");
+    if (act) void applyStanding(row, form, /** @type {HTMLElement} */ (act).dataset.standingAct || "");
+  });
+}
+
+/**
+ * After the detail re-renders, moves the open menu to the new button of its
+ * row, or closes it when the row is gone.
+ * @param {HTMLElement} box
+ */
+function reanchorStandingMenu(box) {
+  const pop = byId("standing-pop");
+  if (!standingFor || !pop || pop.hidden || box.contains(standingFor)) return;
+  const next = /** @type {HTMLElement | null} */ (box.querySelector('[data-standing-menu="' + standingFor.dataset.standingMenu + '"]'));
+  if (!next) {
+    pop.hidden = true;
+    standingFor = null;
+    return;
+  }
+  standingFor = next;
+  next.setAttribute("aria-expanded", "true");
+  positionFloating(pop, next.getBoundingClientRect());
+}
+
+function closeStandingMenu() {
+  const pop = byId("standing-pop");
+  if (pop) pop.hidden = true;
+  if (standingFor) {
+    standingFor.setAttribute("aria-expanded", "false");
+    if (document.body.contains(standingFor)) standingFor.focus();
+  }
+  standingFor = null;
+}
+
+/**
+ * Sends a menu action. The server reconnects this page (lists_changed) so
+ * the cards rescore with the new lists.
+ * @param {any} row @param {HTMLFormElement} form @param {string} act
+ */
+async function applyStanding(row, form, act) {
+  const f = /** @type {any} */ (form.elements);
+  const scope = form.querySelector('input[name="scope"]:checked');
+  const values = {
+    target: f.target.value, level: f.level.value, note: f.note.value,
+    scope: scope ? /** @type {HTMLInputElement} */ (scope).value : "personal",
+  };
+  const req = standingRequest(row, values, act);
+  try {
+    state.listEditAt = Date.now();
+    await api(req.url, { method: req.method, body: req.body });
+    closeStandingMenu();
+    notify(standingNotice(row, values, act));
+  } catch (e) {
+    notify("List not changed: " + /** @type {Error} */ (e).message, true);
   }
 }
 
@@ -952,7 +1194,16 @@ function onCardEvent(data) {
     if (state.progress.delete(ev.system_id)) state.scanDone = { id: ev.system_id, at: Date.now() };
     if (verdictOf(card).level !== "danger") state.alerts.delete(ev.system_id);
   }
-  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings);
+  let arrival = false;
+  const scanId = ev.scan && ev.scan.id;
+  if (!card.partial && scanId != null && state.arrivalSeen.get(ev.system_id) !== scanId) {
+    state.arrivalSeen.set(ev.system_id, scanId);
+    arrival = Date.now() > state.settleUntil && dangerousArrivals(card).length > 0;
+  }
+  const event = { card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival };
+  const sound = shouldAlert(event, state.settings);
+  const reason = alertReason(event);
+  const alert = sound || (reason !== "" && notifyActive());
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);
@@ -961,7 +1212,8 @@ function onCardEvent(data) {
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
-  if (alert) beep();
+  if (sound) beep();
+  if (alert) maybeNotify(card, reason);
 }
 
 /** @param {string} data */
@@ -1012,6 +1264,15 @@ function setConnection(text, ok) {
   applyConnection();
 }
 
+/**
+ * How long to wait before reopening the stream after lists_changed: at once
+ * for this page's own edit, else a random spread up to LISTS_JITTER_MS.
+ * @param {number} now @param {number} ownEditAt @param {number} random 0..1
+ */
+function listsReconnectDelay(now, ownEditAt, random) {
+  return now - ownEditAt < LISTS_OWN_EDIT_MS ? 0 : Math.floor(random * LISTS_JITTER_MS);
+}
+
 function connect() {
   if (state.es) state.es.close();
   clearTimeout(state.retryTimer);
@@ -1026,6 +1287,16 @@ function connect() {
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
+  // A blue or watch list changed: the server closes the stream; reopen it
+  // ourselves (not after EventSource's retry delay) to be scored with the
+  // lists. Levels that move with the lists are not "raised".
+  es.addEventListener("lists_changed", () => {
+    if (state.es !== es) return;
+    es.close();
+    rebaseRaised(state.raisedMemory);
+    clearTimeout(state.retryTimer);
+    state.retryTimer = setTimeout(connect, listsReconnectDelay(Date.now(), state.listEditAt, Math.random()));
+  });
   // Someone joined or left this channel: refresh the member list.
   es.addEventListener("members_changed", () => void loadSession());
   es.addEventListener("error", () => {
@@ -1050,6 +1321,8 @@ async function saveSettings() {
     state.settings = await api("/api/me/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
     notify("Settings saved.");
     // The server scores a stream with the settings it opened with: reopen it.
+    // Levels that move with the settings are not "raised".
+    rebaseRaised(state.raisedMemory);
     connect();
   } catch (e) {
     notify("Settings not saved: " + /** @type {Error} */ (e).message, true);
@@ -1160,12 +1433,34 @@ function onSessionClick(e) {
   }
 }
 
+/** Shows the notification switch when the browser has notifications. */
+function wireNotifySwitch() {
+  const box = /** @type {HTMLInputElement | null} */ (byId("notify"));
+  if (!box) return;
+  const label = /** @type {HTMLElement | null} */ (box.closest("label"));
+  if (typeof Notification === "undefined") {
+    if (label) label.hidden = true;
+    return;
+  }
+  box.checked = notifyActive();
+  box.addEventListener("change", async () => {
+    const wanted = box.checked;
+    const on = await toggleNotify(wanted);
+    box.checked = on;
+    if (wanted && !on) notify("Notifications are blocked for this site. Allow them in the browser's site settings.", true);
+  });
+}
+
 async function start() {
   document.addEventListener("click", armAudio, { once: true });
   document.addEventListener("keydown", armAudio, { once: true });
   renderSession();
   byId("session-box").addEventListener("click", onSessionClick);
-  byId("settings").addEventListener("change", () => void saveSettings());
+  byId("settings").addEventListener("change", (e) => {
+    if (/** @type {HTMLElement} */ (e.target).id === "notify") return; // kept in this browser, not the account
+    void saveSettings();
+  });
+  wireNotifySwitch();
   byId("settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
   byId("scan-form").addEventListener("submit", (/** @type {Event} */ e) => {
     e.preventDefault();
@@ -1191,6 +1486,13 @@ async function start() {
   byId("tiles-toggle").addEventListener("click", toggleCollapsed);
   const detail = byId("detail");
   detail.addEventListener("click", onDetailClick);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && standingFor) closeStandingMenu();
+  });
+  document.addEventListener("click", (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (standingFor && !t.closest("#standing-pop") && !t.closest("[data-standing-menu]")) closeStandingMenu();
+  });
   detail.addEventListener("change", (e) => {
     const t = /** @type {HTMLInputElement} */ (e.target);
     if (t.id === "low-tg") setShowLow(t.checked);

@@ -65,3 +65,32 @@ func TestCharacterByID(t *testing.T) {
 		t.Fatalf("CharacterByID(8) = %v, %v, want not found", ok, err)
 	}
 }
+
+func TestKnownName(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	if err := s.SaveCharacters(ctx, []Character{{ID: 7, Name: "Alt Pilot", AffiliationCheckedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveEntityNames(ctx, map[int64]string{500: "Corp", 600: "Alliance"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		kind string
+		id   int64
+		name string
+		ok   bool
+	}{
+		{"character", 7, "Alt Pilot", true},
+		{"corporation", 500, "Corp", true},
+		{"alliance", 600, "Alliance", true},
+		{"character", 8, "", false},
+		{"corporation", 7, "", false}, // a character id is not a corporation
+		{"alliance", 501, "", false},
+	} {
+		name, ok, err := s.KnownName(ctx, c.kind, c.id)
+		if err != nil || name != c.name || ok != c.ok {
+			t.Errorf("KnownName(%s, %d) = %q, %v, %v; want %q, %v", c.kind, c.id, name, ok, err, c.name, c.ok)
+		}
+	}
+}

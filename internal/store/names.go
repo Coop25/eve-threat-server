@@ -127,3 +127,22 @@ func (s *Store) EntityNames(ctx context.Context, ids []int64) (map[int64]string,
 	}
 	return out, rows.Err()
 }
+
+// KnownName returns the name this server has stored for a character,
+// corporation or alliance ID; ok is false when it has none. Corporations and
+// alliances share one table (EVE keeps their ID ranges apart).
+func (s *Store) KnownName(ctx context.Context, kind string, id int64) (name string, ok bool, err error) {
+	if kind == "character" {
+		c, found, err := s.CharacterByID(ctx, id)
+		return c.Name, found, err
+	}
+	if kind != "corporation" && kind != "alliance" {
+		return "", false, nil
+	}
+	names, err := s.EntityNames(ctx, []int64{id})
+	if err != nil {
+		return "", false, err
+	}
+	name, ok = names[id]
+	return name, ok, nil
+}

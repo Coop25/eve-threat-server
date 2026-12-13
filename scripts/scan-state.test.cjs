@@ -107,3 +107,16 @@ test("trackRaised returns a copy", () => {
   app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "high")]));
   assert.deepStrictEqual(obj(got), { 7: "low" });
 });
+
+test("rebaseRaised: levels that move after a scoring change are not raised", () => {
+  const mem = new Map();
+  const t = "2026-12-11T10:00:00Z";
+  app.trackRaised(mem, card(1, "caution", t, [r(7, "caution"), r(8, "low")]));
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "low")]))), { 7: "caution" });
+  // A list or settings change rescored the card: 8 goes up, but not because
+  // of anything they did. Tags already earned stay.
+  app.rebaseRaised(mem);
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "caution")]))), { 7: "caution" });
+  // After the rebase, tracking resumes as usual.
+  assert.deepStrictEqual(obj(app.trackRaised(mem, card(1, "danger", t, [r(7, "high"), r(8, "high")]))), { 7: "caution", 8: "caution" });
+});
