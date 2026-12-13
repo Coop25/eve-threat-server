@@ -171,6 +171,44 @@ rules), then clear it with
 `UPDATE ingest_state SET banned = false, ban_reason = NULL;` and restart the
 app.
 
+### Metrics
+
+Set `ETS_METRICS_ADDR=:9090` to serve Prometheus metrics at `/metrics` on a
+listener of their own. It is never the public or LAN listener, so the tunnel
+cannot reach it. A Prometheus container on the same compose network scrapes it
+by service name:
+
+```yaml
+scrape_configs:
+  - job_name: eve-threat-server
+    static_configs:
+      - targets: ["app:9090"]
+```
+
+To scrape from elsewhere on your LAN, publish the port on the `app` service
+(`"9090:9090"`); never forward it to the internet.
+
+| Series | What it tells you |
+|---|---|
+| `ets_build_info{version}` | running version |
+| `ets_ingest_lag_seconds` | now minus the newest stored kill |
+| `ets_ingest_last_success_timestamp_seconds` | last good live feed fetch |
+| `ets_ingest_open_gaps` | coverage holes in the last year (the admin page's list) |
+| `ets_backfill_days{status}` | archive days by status |
+| `ets_enrichment_queue` | capsuleers waiting for exact zKill labels |
+| `ets_zkill_banned` | 1 while zKillboard traffic is stopped by a 403 |
+| `ets_zkill_requests_total{kind,code}` | R2Z2 and query API requests by outcome (`2xx`, `403`, `404`, `429`, `5xx`, `other`, `error`) |
+| `ets_esi_requests_total{code}` | ESI requests by outcome |
+| `ets_esi_error_limit_remain` | ESI's remaining error budget |
+| `ets_scan_duration_seconds` | full card time, name lookup included |
+| `ets_live_streams` | open pages |
+| `ets_alerts_sent_total{condition}` | Discord alerts sent |
+| `ets_metrics_scrape_errors_total{metric}` | gauges that failed to read |
+
+Worth alerting on: `ets_zkill_banned == 1`, `ets_ingest_lag_seconds` above
+900, and `rate(ets_zkill_requests_total{code="404"}[1m]) * 60 > 8` (zKillboard
+may ban past about 11 a minute).
+
 ### Disk usage
 
 Measured against the real zKillboard feed (2026-12-11/12): one full archive day

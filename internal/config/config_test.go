@@ -141,3 +141,16 @@ func TestLoadRejectsInvalidTrustedProxy(t *testing.T) {
 		t.Fatalf("err = %v, want an ETS_TRUSTED_PROXIES error naming the entry", err)
 	}
 }
+
+func TestLoadMetricsAddr(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil || cfg.MetricsAddr != "" {
+		t.Fatalf("default: %q %v", cfg.MetricsAddr, err)
+	}
+	t.Setenv("ETS_METRICS_ADDR", ":9090")
+	if cfg, err = Load(); err != nil || cfg.MetricsAddr != ":9090" {
+		t.Fatalf("set: %q %v", cfg.MetricsAddr, err)
+	}
+}

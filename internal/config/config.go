@@ -20,8 +20,11 @@ const (
 
 // Config holds every setting read from the environment (prefix ETS_).
 type Config struct {
-	Addr          string `envconfig:"ADDR" default:":8080"`
-	LocalAddr     string `envconfig:"LOCAL_ADDR"`
+	Addr      string `envconfig:"ADDR" default:":8080"`
+	LocalAddr string `envconfig:"LOCAL_ADDR"`
+	// MetricsAddr, when set, serves Prometheus metrics at /metrics on its
+	// own listener (never the public or LAN one).
+	MetricsAddr   string `envconfig:"METRICS_ADDR"`
 	PublicBaseURL string `envconfig:"PUBLIC_BASE_URL"`
 	DatabaseURL   string `envconfig:"DATABASE_URL" required:"true"`
 

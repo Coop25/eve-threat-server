@@ -43,6 +43,9 @@ type Options struct {
 	// LocalListener replaces listening on cfg.LocalAddr and enables the LAN
 	// listener even when cfg.LocalAddr is empty.
 	LocalListener net.Listener
+	// MetricsListener replaces listening on cfg.MetricsAddr and enables the
+	// metrics listener even when cfg.MetricsAddr is empty.
+	MetricsListener net.Listener
 	// Base URLs of R2Z2, the zKillboard query API and ESI ("" = the real one).
 	R2Z2BaseURL, ZkillAPIBaseURL, ESIBaseURL string
 }
@@ -74,7 +77,11 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err != nil {
 		return err
 	}
-	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout)), st, nil), st, static.Load(), nil)
+	m := newMetrics(version)
+	ec := esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout))
+	ec.Observe = m.esiObserve
+	cards := scan.NewService(esi.NewResolver(ec, st, nil), st, static.Load(), nil)
+	cards.SetOnCardScored(m.cardScored)
 	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
 	zc := zkill.NewClient(zkill.Options{
@@ -83,7 +90,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		// No overall timeout: R2Z2 day files are long streamed downloads.
 		// The zkill client bounds each request itself (30s per small
 		// request, 60s without bytes on a day file).
-		HTTP: externalClient(0),
+		HTTP:    externalClient(0),
+		Observe: m.zkillObserve,
 	})
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -105,6 +113,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err != nil {
 		return stopAll(w, err)
 	}
+	m.addGauges(st, zc, ec, hub, func() *ingest.Enricher { return enr })
 
 	deps, err := webDeps(cfg, st)
 	if err != nil {
@@ -146,7 +155,20 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 			return stopAll(w, err)
 		}
 	}
+	var mtr net.Listener
+	if opts.MetricsListener != nil || cfg.MetricsAddr != "" {
+		if mtr, err = listener(opts.MetricsListener, cfg.MetricsAddr); err != nil {
+			_ = pub.Close()
+			if local != nil {
+				_ = local.Close()
+			}
+			return stopAll(w, err)
+		}
+	}
 	serve("public", pub, handler)
+	if mtr != nil {
+		serve("metrics", mtr, m.handler())
+	}
 	if local != nil {
 		log.Printf("LAN listener on %s accepts plain HTTP for direct access only: never port-forward it or put it behind a proxy", local.Addr())
 		serve("LAN", local, web.MarkLocal(handler))
