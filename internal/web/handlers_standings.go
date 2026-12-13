@@ -96,7 +96,8 @@ func (s *Server) handleListStandings(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePutStanding adds or updates an entry. With an id (from a card) the
-// given name is stored; otherwise the name is looked up at ESI.
+// name this server stored for it is used (with Names set); otherwise the
+// name is looked up at ESI.
 func (s *Server) handlePutStanding(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
 	var body standingPostJSON
@@ -118,6 +119,19 @@ func (s *Server) handlePutStanding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := body.ID
+	if id > 0 && s.deps.Names != nil {
+		known, ok, err := s.deps.Names.KnownName(r.Context(), body.Kind, id)
+		if err != nil {
+			log.Printf("standing name: %v", err)
+			writeError(w, http.StatusInternalServerError, "failed to check the name")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("no known %s with id %d", word, id))
+			return
+		}
+		name = known
+	}
 	if id <= 0 {
 		if s.deps.Lookup == nil {
 			writeError(w, http.StatusServiceUnavailable, "name lookup is not available")

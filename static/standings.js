@@ -118,6 +118,32 @@ function standingRequest(row, values, act) {
   return { method: "POST", url: "/api/standings", body: JSON.stringify(body) };
 }
 
+/** Which entry decides a row: server blue > server watch > personal blue > personal watch. */
+const STANDING_RANK = { "server:blue": 4, "server:watch": 3, "personal:blue": 2, "personal:watch": 1 };
+
+/**
+ * The message after a menu action. It says so when another entry (one that
+ * outranks the new one, not the entry being replaced) still decides the row.
+ * @param {any} row @param {any} values the menu form (target, scope)
+ * @param {string} act "blue", "watch" or "remove"
+ * @returns {string}
+ */
+function standingNotice(row, values, act) {
+  if (act === "remove") return "Removed from the list.";
+  const scope = values.scope === "server" ? "server" : "personal";
+  const kind = String(values.target).split(":")[0];
+  const base = act === "blue"
+    ? (scope === "server" ? "Marked blue for everyone" : "Marked blue on your list")
+    : (scope === "server" ? "Added to the watchlist for everyone" : "Added to your watchlist");
+  const m = row.standing;
+  const replaced = m && m.scope === scope && m.kind === kind;
+  const rank = (/** @type {string} */ s, /** @type {string} */ st) => /** @type {Record<string, number>} */ (STANDING_RANK)[s + ":" + st] || 0;
+  if (m && !replaced && rank(m.scope, m.standing) > rank(scope, act)) {
+    return base + ", but " + (m.scope === "server" ? "the server list's " : "your list's ") + m.standing + " entry still decides this capsuleer.";
+  }
+  return base + ".";
+}
+
 /**
  * The badge for a list entry: BLUE or WATCH · HIGH / CAUTION.
  * @param {any} e

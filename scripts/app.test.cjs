@@ -932,3 +932,54 @@ test("a long names list cannot stretch a card in the sideways row", () => {
   const rule = css.match(/\.tiles li \{ flex: 0 0 260px;[^}]*\}/);
   assert.ok(rule && /min-width: 0/.test(rule[0]), "the fixed-width card may shrink below its one-line text");
 });
+
+test("lists_changed: this page's own edit reconnects at once, others spread out", () => {
+  const ctx = loadApp();
+  const jitter = vm.runInContext("LISTS_JITTER_MS", ctx);
+  assert.ok(jitter >= 1000, "spread over at least a second");
+  assert.strictEqual(ctx.listsReconnectDelay(10000, 8000, 0.5), 0, "own edit 2s ago");
+  assert.strictEqual(ctx.listsReconnectDelay(100000, 0, 0.5), Math.floor(jitter / 2));
+  assert.ok(ctx.listsReconnectDelay(100000, 0, 0.999) < jitter);
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+  const listener = (src.match(/addEventListener\("lists_changed"[\s\S]*?\}\);/) || [""])[0];
+  assert.match(listener, /listsReconnectDelay\(/);
+  assert.match(listener, /rebaseRaised\(state\.raisedMemory\)/);
+  const save = (src.match(/async function saveSettings\(\)[\s\S]*?\n\}/) || [""])[0];
+  assert.match(save, /rebaseRaised\(state\.raisedMemory\)[\s\S]*connect\(\)/, "a settings change rebases too");
+});
+
+test("the open list menu follows its row across a re-render, or closes", () => {
+  const pop = { hidden: true, innerHTML: "", querySelector: (sel) => (sel === "form" ? { addEventListener() {} } : null) };
+  const ctx = loadApp({
+    document: { body: { dataset: {}, contains: () => false }, getElementById: (id) => (id === "standing-pop" ? pop : null), querySelectorAll: () => [], addEventListener() {} },
+  });
+  const placed = [];
+  ctx.positionFloating = (_el, rect) => placed.push(rect);
+  const state = vm.runInContext("state", ctx);
+  state.cards.set(1, { system_id: 1, rows: [{ character_id: 7, name: "Alt", resolved: true, corporation_id: 500, alliance_id: 0, corp_name: "C" }] });
+  state.selected = 1;
+  const btn = (tag) => {
+    const attrs = {};
+    return { tag, dataset: { standingMenu: "7" }, attrs, setAttribute: (k, v) => { attrs[k] = v; }, getBoundingClientRect: () => ({ tag }), focus() {} };
+  };
+  const old = btn("old");
+  ctx.openStandingMenu(old);
+  assert.strictEqual(pop.hidden, false);
+  const fresh = btn("new");
+  let asked = "";
+  ctx.reanchorStandingMenu({ contains: () => false, querySelector: (sel) => { asked = sel; return fresh; } });
+  assert.strictEqual(asked, '[data-standing-menu="7"]');
+  assert.strictEqual(fresh.attrs["aria-expanded"], "true");
+  assert.strictEqual(placed[placed.length - 1].tag, "new");
+  assert.strictEqual(pop.hidden, false);
+  ctx.reanchorStandingMenu({ contains: () => false, querySelector: () => null });
+  assert.strictEqual(pop.hidden, true, "the row is gone: the menu closes");
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
+  assert.match(src, /restoreDetailFocus\(box, keepFocus\);\n\s*updateBelow\(\);\n\s*reanchorStandingMenu\(box\);/);
+});
+
+test("the row menu button shows on touch screens", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  const blocks = css.match(/@media \(hover: none\) \{[\s\S]*?\n\}/g) || [];
+  assert.ok(blocks.some((b) => /\.row-menu \{[^}]*opacity: 1/.test(b)), "no hover-none rule shows .row-menu");
+});

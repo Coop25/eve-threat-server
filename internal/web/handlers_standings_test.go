@@ -1,9 +1,14 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 type standingsJSON struct {
@@ -117,4 +122,27 @@ func TestStreamUsesLists(t *testing.T) {
 	if l == nil || l.Characters[7].Standing != "blue" {
 		t.Fatalf("scored with lists %+v, want character 7 blue", l)
 	}
+}
+
+// With an id, the stored name is the server's own, not what the client sent;
+// an id the server has never seen is refused.
+func TestStandingsIDUsesKnownName(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.st.SaveCharacters(ctx, []store.Character{{ID: 7, Name: "Alt Pilot", AffiliationCheckedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	d := e.deps
+	d.Names = e.st
+	ts := httptest.NewServer(NewServer(d))
+	t.Cleanup(ts.Close)
+	e.app = ts
+	admin := e.newClient()
+	admin.login(adminID)
+	c := e.signedIn(admin, userID)
+	c.mustStatus(200, "POST", "/api/standings", `{"scope":"personal","kind":"character","id":7,"name":"Not Their Name","standing":"blue"}`)
+	if got := getStandings(t, c); len(got.Personal) != 1 || got.Personal[0].Name != "Alt Pilot" {
+		t.Fatalf("stored %+v, want the server's name Alt Pilot", got.Personal)
+	}
+	c.mustStatus(404, "POST", "/api/standings", `{"scope":"personal","kind":"character","id":8,"name":"Anyone","standing":"blue"}`)
 }

@@ -59,11 +59,20 @@ type Deps struct {
 	// routes); Lookup resolves names for them and may be nil.
 	Standings StandingsStore
 	Lookup    EntityLookup
+	// Names checks an entry added by ID (from a card) against the name this
+	// server stored for it; nil keeps the name the client sent.
+	Names NameSource
 	// Lists returns a user's blue and watch lists for scoring their stream;
 	// nil means streams are scored without lists.
 	Lists func(ctx context.Context, userID string) (*threat.Lists, error)
 	// Now defaults to time.Now.
 	Now func() time.Time
+}
+
+// NameSource is the server's stored names by kind and ID; *store.Store
+// satisfies it.
+type NameSource interface {
+	KnownName(ctx context.Context, kind string, id int64) (name string, ok bool, err error)
 }
 
 // SessionStore is the slice of the store the session, scan and stream

@@ -12,6 +12,10 @@
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
+/** A list change made elsewhere reopens the stream within this spread, so a server list edit does not rescore every page at once. */
+const LISTS_JITTER_MS = 3000;
+/** A list change this page made within this long reopens at once. */
+const LISTS_OWN_EDIT_MS = 5000;
 /** How often ages ("12s ago") are refreshed. */
 const AGE_TICK_MS = 5000;
 /** A scan's progress with no news for this long is dropped (its card never came). */
@@ -188,6 +192,8 @@ const state = {
   showLow: true,
   /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
   raisedMemory: new Map(),
+  /** When this page last sent a list edit (ms). */
+  listEditAt: 0,
   /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
@@ -422,6 +428,7 @@ function renderDetailArea(force) {
     if (prev || !box.firstChild || force) {
       hideTip();
       box.innerHTML = renderEmptyDetail();
+      reanchorStandingMenu(box);
     }
     state.detailFor = null;
     return;
@@ -451,6 +458,7 @@ function renderDetailArea(force) {
   layoutDrivers();
   if (keepFocus) restoreDetailFocus(box, keepFocus);
   updateBelow();
+  reanchorStandingMenu(box);
 }
 
 /**
@@ -615,6 +623,25 @@ function openStandingMenu(btn) {
   });
 }
 
+/**
+ * After the detail re-renders, moves the open menu to the new button of its
+ * row, or closes it when the row is gone.
+ * @param {HTMLElement} box
+ */
+function reanchorStandingMenu(box) {
+  const pop = byId("standing-pop");
+  if (!standingFor || !pop || pop.hidden || box.contains(standingFor)) return;
+  const next = /** @type {HTMLElement | null} */ (box.querySelector('[data-standing-menu="' + standingFor.dataset.standingMenu + '"]'));
+  if (!next) {
+    pop.hidden = true;
+    standingFor = null;
+    return;
+  }
+  standingFor = next;
+  next.setAttribute("aria-expanded", "true");
+  positionFloating(pop, next.getBoundingClientRect());
+}
+
 function closeStandingMenu() {
   const pop = byId("standing-pop");
   if (pop) pop.hidden = true;
@@ -639,9 +666,10 @@ async function applyStanding(row, form, act) {
   };
   const req = standingRequest(row, values, act);
   try {
+    state.listEditAt = Date.now();
     await api(req.url, { method: req.method, body: req.body });
     closeStandingMenu();
-    notify(act === "remove" ? "Removed from the list." : act === "blue" ? "Marked blue." : "Added to the watchlist.");
+    notify(standingNotice(row, values, act));
   } catch (e) {
     notify("List not changed: " + /** @type {Error} */ (e).message, true);
   }
@@ -1082,6 +1110,15 @@ function setConnection(text, ok) {
   applyConnection();
 }
 
+/**
+ * How long to wait before reopening the stream after lists_changed: at once
+ * for this page's own edit, else a random spread up to LISTS_JITTER_MS.
+ * @param {number} now @param {number} ownEditAt @param {number} random 0..1
+ */
+function listsReconnectDelay(now, ownEditAt, random) {
+  return now - ownEditAt < LISTS_OWN_EDIT_MS ? 0 : Math.floor(random * LISTS_JITTER_MS);
+}
+
 function connect() {
   if (state.es) state.es.close();
   clearTimeout(state.retryTimer);
@@ -1096,9 +1133,16 @@ function connect() {
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
-  // A blue or watch list changed: the server closes the stream; reopen it at
-  // once (not after EventSource's retry delay) to be scored with the lists.
-  es.addEventListener("lists_changed", () => connect());
+  // A blue or watch list changed: the server closes the stream; reopen it
+  // ourselves (not after EventSource's retry delay) to be scored with the
+  // lists. Levels that move with the lists are not "raised".
+  es.addEventListener("lists_changed", () => {
+    if (state.es !== es) return;
+    es.close();
+    rebaseRaised(state.raisedMemory);
+    clearTimeout(state.retryTimer);
+    state.retryTimer = setTimeout(connect, listsReconnectDelay(Date.now(), state.listEditAt, Math.random()));
+  });
   // Someone joined or left this channel: refresh the member list.
   es.addEventListener("members_changed", () => void loadSession());
   es.addEventListener("error", () => {
@@ -1123,6 +1167,8 @@ async function saveSettings() {
     state.settings = await api("/api/me/settings", { method: "PUT", body: JSON.stringify(readSettingsForm()) });
     notify("Settings saved.");
     // The server scores a stream with the settings it opened with: reopen it.
+    // Levels that move with the settings are not "raised".
+    rebaseRaised(state.raisedMemory);
     connect();
   } catch (e) {
     notify("Settings not saved: " + /** @type {Error} */ (e).message, true);

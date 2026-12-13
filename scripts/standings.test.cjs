@@ -119,3 +119,23 @@ test("personal block shows the server list read-only", () => {
   assert.match(admin, /data-standing-remove="alliance\/9"/);
   assert.doesNotMatch(admin, /Alt/);
 });
+
+test("the menu's message says when another entry still decides the row", () => {
+  const serverBlue = row({ standing: { standing: "blue", scope: "server", kind: "corporation" } });
+  const personal = { target: "character:7", scope: "personal", level: "high", note: "" };
+  assert.strictEqual(page.standingNotice(serverBlue, personal, "watch"),
+    "Added to your watchlist, but the server list's blue entry still decides this capsuleer.");
+  assert.strictEqual(page.standingNotice(serverBlue, personal, "blue"),
+    "Marked blue on your list, but the server list's blue entry still decides this capsuleer.");
+  // A personal blue (any target) outranks a personal watch.
+  const myBlue = row({ standing: { standing: "blue", scope: "personal", kind: "alliance" } });
+  assert.strictEqual(page.standingNotice(myBlue, personal, "watch"),
+    "Added to your watchlist, but your list's blue entry still decides this capsuleer.");
+  // Nothing outranks it: the plain message.
+  assert.strictEqual(page.standingNotice(row(), personal, "watch"), "Added to your watchlist.");
+  assert.strictEqual(page.standingNotice(row(), { ...personal, scope: "server" }, "blue"), "Marked blue for everyone.");
+  // Replacing the very entry that decides the row is not "another entry".
+  const serverBlueChar = row({ standing: { standing: "blue", scope: "server", kind: "character" } });
+  assert.strictEqual(page.standingNotice(serverBlueChar, { ...personal, scope: "server" }, "watch"), "Added to the watchlist for everyone.");
+  assert.strictEqual(page.standingNotice(serverBlue, personal, "remove"), "Removed from the list.");
+});
