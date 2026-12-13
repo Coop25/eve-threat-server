@@ -72,7 +72,7 @@ func TestVictimIndexMigrationRollsBackCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = 'killmails_victim_char_idx'`).Scan(&n); err != nil {
+	if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'killmails_victim_char_idx'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
