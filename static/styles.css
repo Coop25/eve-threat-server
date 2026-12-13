@@ -388,6 +388,8 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .set-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; }
 .set-stack { display: grid; gap: 5px; }
 .set-stack.set-row { grid-template-columns: 1fr; }
+.set-switches { display: flex; flex-direction: column; gap: 6px; }
+.set-switches label[hidden] { display: none; }
 /* HUNTER [3] hunting kills ? on one line that never wraps */
 .rule-line { display: grid; grid-template-columns: 72px 46px minmax(0, 1fr) auto; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
 .rule-line > span:nth-of-type(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

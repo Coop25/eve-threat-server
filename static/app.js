@@ -97,6 +97,108 @@ function dangerousArrivals(card) {
 }
 
 // ---------------------------------------------------------------------------
+// Desktop notifications. Browser permission is per browser, so the switch is
+// kept in localStorage, not with the account's settings.
+
+/** localStorage key: "1" when this browser should show desktop notifications. */
+const NOTIFY_KEY = "ets.notify";
+/** Names a notification lists before "+N". */
+const NOTIFY_NAMES = 3;
+
+/** Whether this browser has desktop notifications switched on. */
+function notifyEnabled() {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(NOTIFY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** @param {boolean} on */
+function setNotifyEnabled(on) {
+  try {
+    if (on) localStorage.setItem(NOTIFY_KEY, "1");
+    else localStorage.removeItem(NOTIFY_KEY);
+  } catch {
+    // storage unavailable: the switch just does not stick
+  }
+}
+
+/**
+ * Switches notifications on (asking the browser for permission) or off.
+ * Resolves to the state that took effect: false when the browser has no
+ * notifications or the person refused.
+ * @param {boolean} on
+ * @returns {Promise<boolean>}
+ */
+async function toggleNotify(on) {
+  if (!on || typeof Notification === "undefined") {
+    setNotifyEnabled(false);
+    return false;
+  }
+  let perm = Notification.permission;
+  if (perm !== "granted") {
+    try {
+      perm = await Notification.requestPermission();
+    } catch {
+      perm = "denied";
+    }
+  }
+  setNotifyEnabled(perm === "granted");
+  return perm === "granted";
+}
+
+/**
+ * Title, body and tag of a card's notification: "<system> · <VERDICT>", the
+ * dangerous arrivals as "Name (new)" (for an arrival) or the driving
+ * capsuleers, at most NOTIFY_NAMES then "+N", else the headline.
+ * @param {any} card
+ * @param {string} reason from alertReason
+ * @returns {{title: string, body: string, tag: string}}
+ */
+function notificationText(card, reason) {
+  const v = verdictOf(card);
+  const names = reason === "arrival"
+    ? dangerousArrivals(card).map((r) => String(r.name) + " (new)")
+    : drivingRows(card).map((/** @type {any} */ r) => String(r.name));
+  let body = names.slice(0, NOTIFY_NAMES).join(", ");
+  if (names.length > NOTIFY_NAMES) body += " +" + (names.length - NOTIFY_NAMES);
+  return {
+    title: systemName(card) + " · " + VERDICT_LABEL[verdictKey(v.level)],
+    body: body || String(v.headline || ""),
+    tag: "ets-system-" + card.system_id,
+  };
+}
+
+/**
+ * Shows a desktop notification for an alerting card when this browser has
+ * them on and allowed, and the page is out of view (hidden, or the window
+ * is not focused: the game is in front). A newer notification for the same
+ * system replaces the older one; clicking it brings the page forward on that
+ * system.
+ * @param {any} card
+ * @param {string} reason from alertReason; "" shows nothing
+ * @returns {Notification | null}
+ */
+function maybeNotify(card, reason) {
+  if (!reason || !notifyEnabled() || typeof Notification === "undefined" || Notification.permission !== "granted") return null;
+  const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  if (!document.hidden && focused) return null;
+  const t = notificationText(card, reason);
+  try {
+    const n = new Notification(t.title, { body: t.body, tag: t.tag });
+    n.onclick = () => {
+      window.focus();
+      if (selectSystem(card.system_id)) showSelected(card.system_id);
+      n.close();
+    };
+    return n;
+  } catch {
+    return null; // e.g. Chrome on Android wants a service worker
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Sidebar: session block and desktop indicator (pure, tested).
 
 /** A desktop token used this recently means the desktop app is running. */
@@ -990,7 +1092,10 @@ function onCardEvent(data) {
     state.arrivalSeen.set(ev.system_id, scanId);
     arrival = Date.now() > state.settleUntil && dangerousArrivals(card).length > 0;
   }
-  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival }, state.settings);
+  const event = { card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival };
+  const sound = shouldAlert(event, state.settings);
+  const reason = alertReason(event);
+  const alert = sound || (reason !== "" && notifyEnabled());
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);
@@ -999,7 +1104,8 @@ function onCardEvent(data) {
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
-  if (alert) beep();
+  if (sound) beep();
+  if (alert) maybeNotify(card, reason);
 }
 
 /** @param {string} data */
@@ -1198,12 +1304,34 @@ function onSessionClick(e) {
   }
 }
 
+/** Shows the notification switch when the browser has notifications. */
+function wireNotifySwitch() {
+  const box = /** @type {HTMLInputElement | null} */ (byId("notify"));
+  if (!box) return;
+  const label = /** @type {HTMLElement | null} */ (box.closest("label"));
+  if (typeof Notification === "undefined") {
+    if (label) label.hidden = true;
+    return;
+  }
+  box.checked = notifyEnabled() && Notification.permission === "granted";
+  box.addEventListener("change", async () => {
+    const wanted = box.checked;
+    const on = await toggleNotify(wanted);
+    box.checked = on;
+    if (wanted && !on) notify("Notifications are blocked for this site. Allow them in the browser's site settings.", true);
+  });
+}
+
 async function start() {
   document.addEventListener("click", armAudio, { once: true });
   document.addEventListener("keydown", armAudio, { once: true });
   renderSession();
   byId("session-box").addEventListener("click", onSessionClick);
-  byId("settings").addEventListener("change", () => void saveSettings());
+  byId("settings").addEventListener("change", (e) => {
+    if (/** @type {HTMLElement} */ (e.target).id === "notify") return; // kept in this browser, not the account
+    void saveSettings();
+  });
+  wireNotifySwitch();
   byId("settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
   byId("scan-form").addEventListener("submit", (/** @type {Event} */ e) => {
     e.preventDefault();

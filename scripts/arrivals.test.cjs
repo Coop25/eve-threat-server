@@ -156,3 +156,87 @@ test("sound stays off when alert_sound is off", () => {
   ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob"], rows: [high("Bob", 1)], scan: { id: 2 } })));
   assert.strictEqual(beeps(), 0);
 });
+
+// --- desktop notifications ------------------------------------------------------
+function notifyApp({ hidden = true, focused = false, permission = "granted", enabled = true, api = true } = {}) {
+  const store = new Map(enabled ? [["ets.notify", "1"]] : []);
+  const made = [];
+  class FakeNotification {
+    constructor(title, opts) { this.title = title; this.opts = opts; this.closed = false; made.push(this); }
+    close() { this.closed = true; }
+    static requestPermission() { return Promise.resolve(FakeNotification.answer); }
+  }
+  FakeNotification.permission = permission;
+  FakeNotification.answer = "granted";
+  const overrides = {
+    setTimeout: () => 0, clearTimeout() {},
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    document: { hidden, hasFocus: () => focused, body: { dataset: {} }, getElementById: () => null, querySelectorAll: () => [], addEventListener() {} },
+    window: { focus() {} },
+  };
+  if (api) overrides.Notification = FakeNotification;
+  const ctx = loadApp(overrides);
+  ctx.renderAll = () => {};
+  ctx.beep = () => {};
+  return { ctx, made, store, FakeNotification, state: vm.runInContext("state", ctx) };
+}
+
+test("notificationText names dangerous arrivals, else the drivers, at most 3", () => {
+  const arr = card({ compared: true, arrived: ["Bob Hunter", "Amy"], rows: [high("Bob Hunter", 1), high("Amy", 2), high("Old", 3)] });
+  assert.deepStrictEqual({ ...app.notificationText(arr, "arrival") }, { title: "Tama · DANGER", body: "Bob Hunter (new), Amy (new)", tag: "ets-system-30002813" });
+  const rows = [1, 2, 3, 4, 5].map((i) => high("C" + i, i));
+  const d = card({ rows, result: { verdict: { level: "danger", headline: "Hunters in local", driving: [1, 2, 3, 4, 5] } } });
+  assert.strictEqual(app.notificationText(d, "danger").body, "C1, C2, C3 +2");
+  const none = card({ result: { verdict: { level: "danger", headline: "Gankers about", driving: [] } } });
+  assert.strictEqual(app.notificationText(none, "raised").body, "Gankers about");
+});
+
+test("maybeNotify fires only when enabled, granted and the page is not in view", () => {
+  const c = card({ rows: [high("Bob", 1)], result: { verdict: { level: "danger", headline: "h", driving: [1] } } });
+  let t = notifyApp();
+  assert.ok(t.ctx.maybeNotify(c, "danger"));
+  assert.strictEqual(t.made.length, 1);
+  assert.strictEqual(t.made[0].title, "Tama · DANGER");
+  assert.strictEqual(t.made[0].opts.tag, "ets-system-30002813");
+  for (const opt of [{ hidden: false, focused: true }, { permission: "denied" }, { enabled: false }, { api: false }]) {
+    t = notifyApp(opt);
+    assert.strictEqual(t.ctx.maybeNotify(c, "danger"), null, JSON.stringify(opt));
+    assert.strictEqual(t.made.length, 0, JSON.stringify(opt));
+  }
+  t = notifyApp({ hidden: false, focused: false });
+  assert.ok(t.ctx.maybeNotify(c, "danger"), "a visible but unfocused window (game in front) still notifies");
+  assert.strictEqual(notifyApp().ctx.maybeNotify(c, ""), null, "no reason, no notification");
+});
+
+test("toggleNotify asks for permission and reverts when refused", async () => {
+  let t = notifyApp({ enabled: false, permission: "default" });
+  assert.strictEqual(await t.ctx.toggleNotify(true), true);
+  assert.strictEqual(t.store.get("ets.notify"), "1");
+  t = notifyApp({ enabled: false, permission: "default" });
+  t.FakeNotification.answer = "denied";
+  assert.strictEqual(await t.ctx.toggleNotify(true), false);
+  assert.ok(!t.store.get("ets.notify"));
+  t = notifyApp({ enabled: true });
+  assert.strictEqual(await t.ctx.toggleNotify(false), false);
+  assert.ok(!t.store.get("ets.notify"));
+  t = notifyApp({ enabled: false, api: false });
+  assert.strictEqual(await t.ctx.toggleNotify(true), false, "no API, stays off");
+});
+
+test("a card event notifies with sound off, and the corner alert follows", () => {
+  const t = notifyApp();
+  t.state.settings = { alert_sound: false };
+  t.ctx.onCardEvent(ev(card({ rows: [high("Old", 3)], scan: { id: 1 } })));
+  assert.strictEqual(t.made.length, 1, "new danger card notifies");
+  assert.ok(t.state.alerts.has(30002813));
+  t.ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob"], rows: [high("Old", 3), high("Bob", 1)], scan: { id: 2 } })));
+  assert.strictEqual(t.made.length, 2);
+  assert.strictEqual(t.made[1].opts.body, "Bob (new)");
+});
+
+test("the notification switch is outside the saved settings", () => {
+  const fs = require("node:fs");
+  const html = fs.readFileSync(require("node:path").resolve(__dirname, "../static/index.html"), "utf8");
+  assert.match(html, /id="notify"/);
+  assert.match(html, /Desktop notifications/);
+});
