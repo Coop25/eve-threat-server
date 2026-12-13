@@ -723,7 +723,8 @@ a.kb-name:hover { color: var(--accent); }
     flex-direction: row; flex-wrap: nowrap; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain;
     padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent;
   }
-  .tiles li { flex: 0 0 260px; }
+  /* min-width: 0, or the one-line names list stretches the card instead of ending in an ellipsis */
+  .tiles li { flex: 0 0 260px; min-width: 0; }
   .tiles li.tiles-empty { flex: 1 1 auto; }
   .tiles.more-right { mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
   .tiles.more-left { mask-image: linear-gradient(90deg, transparent, #000 32px); }

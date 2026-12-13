@@ -880,3 +880,9 @@ test("the progress bar's stripes stop for reduced motion", () => {
   const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g) || [];
   assert.ok(reduced.some((b) => /\.prog/.test(b)), "a reduced-motion rule covers the progress bar");
 });
+
+test("a long names list cannot stretch a card in the sideways row", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  const rule = css.match(/\.tiles li \{ flex: 0 0 260px;[^}]*\}/);
+  assert.ok(rule && /min-width: 0/.test(rule[0]), "the fixed-width card may shrink below its one-line text");
+});
