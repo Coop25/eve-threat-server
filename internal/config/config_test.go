@@ -141,3 +141,38 @@ func TestLoadRejectsInvalidTrustedProxy(t *testing.T) {
 		t.Fatalf("err = %v, want an ETS_TRUSTED_PROXIES error naming the entry", err)
 	}
 }
+
+func TestLoadMetricsAddr(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil || cfg.MetricsAddr != "" {
+		t.Fatalf("default: %q %v", cfg.MetricsAddr, err)
+	}
+	t.Setenv("ETS_METRICS_ADDR", ":9090")
+	if cfg, err = Load(); err != nil || cfg.MetricsAddr != ":9090" {
+		t.Fatalf("set: %q %v", cfg.MetricsAddr, err)
+	}
+}
+
+func TestLoadAlertSettings(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	cfg, err := Load()
+	if err != nil || cfg.AlertWebhookURL != "" || cfg.AlertStall != 15*time.Minute {
+		t.Fatalf("defaults: %+v %v", cfg, err)
+	}
+	t.Setenv("ETS_ALERT_WEBHOOK_URL", "https://discord.com/api/webhooks/1/abc")
+	if cfg, err = Load(); err != nil || cfg.AlertWebhookURL == "" {
+		t.Fatalf("https: %v", err)
+	}
+	t.Setenv("ETS_ALERT_WEBHOOK_URL", "http://discord.com/api/webhooks/1/abc")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "ETS_ALERT_WEBHOOK_URL") || strings.Contains(err.Error(), "abc") {
+		t.Fatalf("http must be rejected without echoing the URL: %v", err)
+	}
+	t.Setenv("ETS_ALERT_WEBHOOK_URL", "")
+	t.Setenv("ETS_ALERT_STALL", "0s")
+	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "ETS_ALERT_STALL") {
+		t.Fatalf("zero stall: %v", err)
+	}
+}

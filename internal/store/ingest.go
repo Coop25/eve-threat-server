@@ -21,10 +21,13 @@ type IngestStatus struct {
 	HasCheckpoint bool
 	Seq           int64
 	LastSuccess   *time.Time
-	LastError     string
-	Banned        bool
-	BanReason     string
-	UpdatedAt     time.Time
+	// CaughtUpAt is the last time the live feed reached its head; it moves
+	// during quiet stretches when no kill arrives.
+	CaughtUpAt *time.Time
+	LastError  string
+	Banned     bool
+	BanReason  string
+	UpdatedAt  time.Time
 }
 
 // Saving a checkpoint is a success: it clears any stored error and ban flag.
@@ -195,7 +198,7 @@ func (s *Store) IngestStatus(ctx context.Context) (IngestStatus, error) {
 	var st IngestStatus
 	var seq *int64
 	var lastErr, reason *string
-	rows, err := s.pool.Query(ctx, `SELECT seq, last_success_at, last_error, banned, ban_reason, updated_at FROM ingest_state WHERE id = 1`)
+	rows, err := s.pool.Query(ctx, `SELECT seq, last_success_at, caught_up_at, last_error, banned, ban_reason, updated_at FROM ingest_state WHERE id = 1`)
 	if err != nil {
 		return st, fmt.Errorf("ingest status: %w", err)
 	}
@@ -203,7 +206,7 @@ func (s *Store) IngestStatus(ctx context.Context) (IngestStatus, error) {
 	if !rows.Next() {
 		return st, rows.Err()
 	}
-	if err := rows.Scan(&seq, &st.LastSuccess, &lastErr, &st.Banned, &reason, &st.UpdatedAt); err != nil {
+	if err := rows.Scan(&seq, &st.LastSuccess, &st.CaughtUpAt, &lastErr, &st.Banned, &reason, &st.UpdatedAt); err != nil {
 		return st, fmt.Errorf("scan ingest status: %w", err)
 	}
 	if seq != nil {

@@ -187,6 +187,9 @@
   // `character` marks a desktop-app scan and names the scanning character.
   const SYSTEMS = [
     { id: 30002813, name: "Tama", security: 0.3, space: "lowsec", by: "Halvard", age: "12s", character: "Halvard Rask",
+      // Compared with the previous scan of Tama (card intel): two arrivals, three left.
+      diff: { compared: true, arrived: ["Vexa Morrow", "Tobben Hask"],
+        left: [{ name: "Merrit Sol", character_id: 93000001 }, { name: "Quill Ashby", character_id: 93000002 }, { name: "Odo Frane", character_id: 0 }] },
       rows: [
         threat("Korrin Thale", "Iron Wake Reavers", "Cold Meridian", 17, 0, "38m", "high", ["hunter"]),
         threat("Vexa Morrow", "Black Lantern Syndicate", "Umbral Compact", 41, 0, "2h", "high", ["hunter"]),
@@ -257,6 +260,7 @@
       },
       hash: "preview-" + sys.id + "-" + createdAt,
     };
+    if (sys.diff) Object.assign(card, sys.diff);
     const ev = {
       system_id: sys.id, card,
       scan: {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
 )
 
@@ -773,4 +774,28 @@ func TestPostScanRateLimitedPerUser(t *testing.T) {
 	}
 	// Buckets are per user.
 	u.mustStatus(200, "POST", "/api/scans", `{"text":"Bob"}`)
+}
+
+// After a restart the hub has forgotten the last scan of each system; the
+// first new scan is still compared with it (read from the store).
+func TestFirstScanAfterRestartIsCompared(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	cur, err := e.st.CurrentSession(context.Background(), adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stored before the "restart": the hub never saw it.
+	if _, err := e.st.AddScan(context.Background(), store.Scan{
+		SessionID: cur.ID, SubmittedBy: adminID, SystemID: sysTama, PilotNames: []string{"Bob", "Zed"}, Source: "paste",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Zed\nAlice","system":"tama"}`)
+	ev := admin.openStream().next()
+	if !strings.Contains(ev.data, `"compared":true`) || !strings.Contains(ev.data, `"arrived":["Alice"]`) ||
+		!strings.Contains(ev.data, `"left":[{"name":"Bob"`) {
+		t.Fatalf("card = %s", ev.data)
+	}
 }

@@ -182,6 +182,7 @@ func (f *fakeSource) Card(_ context.Context, names []string, systemID int32, s t
 	for _, n := range names {
 		if id, ok := pilotIDs[strings.ToLower(n)]; ok {
 			c.Watch.Characters = append(c.Watch.Characters, id)
+			c.Rows = append(c.Rows, scan.Row{PilotScore: threat.PilotScore{CharacterID: id, Name: n, Resolved: true}})
 		}
 	}
 	c.Watch.Corporations = []int64{5000}
@@ -995,4 +996,20 @@ func TestListsChangedAllRefusesStaleEpoch(t *testing.T) {
 		t.Fatal("a page with a fresh epoch was refused")
 	}
 	s.Close()
+}
+
+func TestStreamsCount(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	if h.Streams() != 0 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.Subscribe("T", viewer("ub"), nil)
+	if h.Streams() != 2 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a.Close()
+	if h.Streams() != 1 {
+		t.Fatalf("streams after close %d", h.Streams())
+	}
 }

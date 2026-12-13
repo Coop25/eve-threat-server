@@ -49,6 +49,8 @@ type Service struct {
 	st   *store.Store
 	snap atomic.Pointer[staticdata.Snapshot]
 	now  func() time.Time
+
+	onScored atomic.Pointer[func(time.Duration)] // see SetOnCardScored
 }
 
 // NewService builds a Service. A nil now defaults to time.Now.
@@ -60,6 +62,10 @@ func NewService(r NameResolver, st *store.Store, snap *staticdata.Snapshot, now 
 	s.snap.Store(snap)
 	return s
 }
+
+// SetOnCardScored sets a function told how long each full card (Card or
+// CardWithProgress, not QuickCard) took, name lookup included.
+func (s *Service) SetOnCardScored(f func(d time.Duration)) { s.onScored.Store(&f) }
 
 // SetSnapshot swaps in a refreshed static data snapshot.
 func (s *Service) SetSnapshot(snap *staticdata.Snapshot) { s.snap.Store(snap) }
@@ -80,6 +86,19 @@ type Card struct {
 	Partial bool `json:"partial"`
 	// Pending are the names still being looked up on a partial card.
 	Pending []string `json:"pending,omitempty"`
+	// Compared is set when the live hub compared this scan with the
+	// system's previous live scan; Arrived and Left are the difference
+	// (Arrived as pasted, in scan order). The service leaves them empty.
+	Compared bool       `json:"compared"`
+	Arrived  []string   `json:"arrived,omitempty"`
+	Left     []Departed `json:"left,omitempty"`
+}
+
+// Departed is a capsuleer in the previous scan who is not in this one.
+// CharacterID is 0 when the previous card did not resolve the name.
+type Departed struct {
+	Name        string `json:"name"`
+	CharacterID int64  `json:"character_id"`
 }
 
 // Row is one pilot on the card, in input order.
@@ -140,6 +159,9 @@ func (s *Service) card(ctx context.Context, names []string, systemID int32, set 
 	card, t, err := s.build(ctx, names, systemID, set, found, nil)
 	if err != nil {
 		return Card{}, err
+	}
+	if f := s.onScored.Load(); f != nil && *f != nil {
+		(*f)(time.Since(start))
 	}
 	cached := distinctNames(names) - needESI
 	slog.Log(ctx, logLevel, "scan: card scored", "names", len(names), "cached", cached, "esi_resolved", len(found)-cached,

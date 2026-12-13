@@ -975,7 +975,7 @@ test("the open list menu follows its row across a re-render, or closes", () => {
   ctx.reanchorStandingMenu({ contains: () => false, querySelector: () => null });
   assert.strictEqual(pop.hidden, true, "the row is gone: the menu closes");
   const src = fs.readFileSync(path.join(__dirname, "..", "static", "app.js"), "utf8");
-  assert.match(src, /restoreDetailFocus\(box, keepFocus\);\n\s*updateBelow\(\);\n\s*reanchorStandingMenu\(box\);/);
+  assert.match(src, /restoreDetailFocus\(box, keepFocus\);\r?\n\s*updateBelow\(\);\r?\n\s*reanchorStandingMenu\(box\);/);
 });
 
 test("the row menu button shows on touch screens", () => {
