@@ -90,3 +90,32 @@ test("payload reads the form", () => {
   assert.strictEqual(rm.method, "DELETE");
   assert.strictEqual(rm.url, "/api/standings/server/alliance/600");
 });
+
+test("add form disables level for blue", () => {
+  assert.strictEqual(page.addFormState("blue").levelDisabled, true);
+  assert.strictEqual(page.addFormState("watch").levelDisabled, false);
+});
+
+test("rows show kind word and note", () => {
+  const html = page.renderStandingRows([{ kind: "corporation", id: 5, name: "Friends Corp", standing: "blue", note: "allies" }], false);
+  assert.match(html, />corporation</);
+  assert.match(html, />allies</);
+  assert.match(html, /href="https:\/\/zkillboard.com\/corporation\/5\/" target="_blank" rel="noopener"/);
+  assert.doesNotMatch(html, /data-standing-remove/);
+});
+
+test("personal block shows the server list read-only", () => {
+  const data = {
+    server: [{ kind: "alliance", id: 9, name: "Big Blue", standing: "blue" }],
+    personal: [{ kind: "character", id: 7, name: "Alt", standing: "watch", level: "caution", note: "scout" }],
+    can_edit_server: false,
+  };
+  const html = page.renderStandingsBlock(data, "personal");
+  assert.match(html, /data-standing-remove="character\/7"/);
+  assert.doesNotMatch(html, /data-standing-remove="alliance\/9"/);
+  assert.match(html, /Big Blue/);
+  assert.match(html, /<form class="st-add"/);
+  const admin = page.renderStandingsBlock({ ...data, can_edit_server: true }, "server");
+  assert.match(admin, /data-standing-remove="alliance\/9"/);
+  assert.doesNotMatch(admin, /Alt/);
+});

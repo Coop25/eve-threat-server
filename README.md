@@ -157,6 +157,17 @@ verdict wins). A `422` means no pilot names were found (or the body is not
 valid JSON). Tokens are limited to 1 scan per second (burst 5) and can be
 revoked on the profile page or by an admin.
 
+### Blues and watchlist
+
+Mark friendlies **blue** so they never raise a verdict, and **watch** known threats so they always stand out. Entries can be capsuleers, corporations or alliances, each with an optional note (up to 200 characters).
+
+- **Server list:** edited on the Admin page (needs *Can manage users*). It applies to everyone.
+- **Personal list:** edited on your Profile page and seen only by you. It adds to the server list; for the same entity the server entry wins.
+- **On a card:** each row has a `⋯` menu to mark the capsuleer, their corp or their alliance blue or watched. User managers can choose *Everyone* to edit the server list from there.
+- **Blue:** still scored, so their kills show, but Low with a BLUE badge, left out of the "possible fleet" signal, and never driving the verdict or alerts. Blue wins over watched, so an alt in a blue alliance stays quiet.
+- **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
+- **When a list changes:** every affected open page reconnects and rescores at once.
+
 ### Data health
 
 The **Data health** panel on the **Admin** page shows the live feed lag (now minus the newest stored

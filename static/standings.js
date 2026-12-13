@@ -164,3 +164,89 @@ function renderStandingRows(entries, canEdit) {
 function addFormState(standing) {
   return { levelDisabled: standing === "blue" };
 }
+
+/**
+ * A list table with its header.
+ * @param {any[]} entries @param {boolean} canEdit
+ */
+function standingTable(entries, canEdit) {
+  return '<div class="pf-tbl-wrap"><table class="pf-table"><thead><tr><th>Name</th><th>Kind</th><th>List</th><th>Note</th>' +
+    (canEdit ? '<th><span class="sr">Actions</span></th>' : "") + "</tr></thead><tbody>" +
+    renderStandingRows(entries, canEdit) + "</tbody></table></div>";
+}
+
+/**
+ * The body of a list block. scope "personal" (profile page) edits the
+ * user's own list and shows the server list read-only below it; "server"
+ * (admin page) edits the server list.
+ * @param {{server: any[], personal: any[], can_edit_server: boolean}} data
+ * @param {"personal" | "server"} scope
+ * @returns {string}
+ */
+function renderStandingsBlock(data, scope) {
+  const canEdit = scope === "personal" || Boolean(data.can_edit_server);
+  const own = (scope === "server" ? data.server : data.personal) || [];
+  let h = "";
+  if (canEdit) {
+    h += '<form class="st-add" autocomplete="off">' +
+      '<label>Exact name<input name="name" type="text" maxlength="100" required placeholder="as in game"></label>' +
+      '<label>Kind<select name="kind"><option value="character">Capsuleer</option><option value="corporation">Corporation</option><option value="alliance">Alliance</option></select></label>' +
+      '<label>List<select name="standing"><option value="blue">Blue</option><option value="watch">Watch</option></select></label>' +
+      '<label>Watch level<select name="level" disabled><option value="high" selected>High</option><option value="caution">Caution</option></select></label>' +
+      '<label>Note<input name="note" type="text" maxlength="' + STANDING_NOTE_MAX + '" placeholder="optional"></label>' +
+      '<button class="btn btn-primary" type="submit">Add</button></form>';
+  }
+  h += standingTable(own, canEdit);
+  if (scope === "personal") {
+    h += '<div class="pf-tbl-bar"><h3>Server list<span>applies to everyone, kept by admins</span></h3></div>' + standingTable(data.server || [], false);
+  }
+  return h;
+}
+
+/**
+ * Loads and shows a list block in root, and handles adding (by name) and
+ * removing. Open scan pages rescore by themselves (the server reconnects
+ * them).
+ * @param {HTMLElement} root
+ * @param {"personal" | "server"} scope
+ */
+function wireStandingsBlock(root, scope) {
+  const load = async () => {
+    try {
+      root.innerHTML = renderStandingsBlock(await api("/api/standings"), scope);
+    } catch (e) {
+      root.innerHTML = '<p class="pf-error">Could not load the list: ' + escapeHtml(/** @type {Error} */ (e).message) + "</p>";
+    }
+  };
+  root.addEventListener("change", (e) => {
+    const t = /** @type {HTMLSelectElement} */ (e.target);
+    if (t.name !== "standing") return;
+    const form = /** @type {HTMLFormElement} */ (t.form);
+    /** @type {HTMLSelectElement} */ (form.elements.namedItem("level")).disabled = addFormState(t.value).levelDisabled;
+  });
+  root.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = /** @type {HTMLFormElement} */ (e.target);
+    const f = /** @type {any} */ (form.elements);
+    const body = { scope, kind: f.kind.value, name: f.name.value, standing: f.standing.value, level: f.standing.value === "watch" ? f.level.value : "", note: f.note.value };
+    try {
+      const added = await api("/api/standings", { method: "POST", body: JSON.stringify(body) });
+      notify("Added " + added.name + ".");
+      await load();
+    } catch (err) {
+      notify("Not added: " + /** @type {Error} */ (err).message, true);
+    }
+  });
+  root.addEventListener("click", async (e) => {
+    const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-standing-remove]"));
+    if (!btn) return;
+    try {
+      await api("/api/standings/" + scope + "/" + btn.dataset.standingRemove, { method: "DELETE" });
+      notify("Removed.");
+      await load();
+    } catch (err) {
+      notify("Not removed: " + /** @type {Error} */ (err).message, true);
+    }
+  });
+  void load();
+}
