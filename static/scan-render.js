@@ -512,7 +512,7 @@ function renderDetail(card, opts) {
   h += '<section class="banner v-' + level + '" aria-label="Verdict">' +
     '<div class="b-level">' + VERDICT_LABEL[level] + "</div>" +
     '<div class="b-headline">' + escapeHtml(v.headline) + "</div>" +
-    '<div class="b-drv">' + drv + "</div>" +
+    '<div class="b-drv" id="drivers">' + drv + "</div>" +
     (reasons.length ? '<ul class="reasons">' + reasons.map((/** @type {string} */ r) => reasonItem(r, driverNames)).join("") + "</ul>" : "") +
     "</section>";
 

@@ -199,6 +199,8 @@ const state = {
   /** System names seen on cards, for a scanning system that has no card yet. @type {Map<number, string>} */
   systemNames: new Map(),
   collapsed: readCollapsed(),
+  /** The system whose Driving list is opened past its first row. @type {number | null} */
+  driversOpen: null,
   /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any, progress: any} | null} */
   detailFor: null,
   /** @type {any} */
@@ -398,6 +400,7 @@ function toggleCollapsed() {
   applyCollapsed();
   updateEdges();
   updateTilesBelow();
+  layoutDrivers();
   updateBelow();
   const sel = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[aria-current="true"]'));
   if (sel) revealTile(sel);
@@ -444,7 +447,49 @@ function renderDetailArea(force) {
     wrap.scrollTop = keepScroll;
     wrap.addEventListener("scroll", scheduleBelow, { passive: true });
   }
+  if (!same) state.driversOpen = null;
+  layoutDrivers();
   if (keepFocus) restoreDetailFocus(box, keepFocus);
+  updateBelow();
+}
+
+/**
+ * The banner's Driving chips keep to one row ending in "+N more", which opens
+ * the whole list. At least one chip always shows.
+ */
+function layoutDrivers() {
+  const box = byId("drivers");
+  if (!box) return;
+  const old = byId("drv-more");
+  if (old) old.remove();
+  const chips = /** @type {HTMLElement[]} */ (Array.from(box.children));
+  for (const c of chips) c.hidden = false;
+  if (!chips.length) return;
+  const rowEnd = chips[0].offsetTop + chips[0].offsetHeight;
+  let shown = chips.filter((c) => c.offsetTop < rowEnd).length;
+  if (shown === chips.length) return;
+  const open = state.driversOpen === state.selected;
+  box.insertAdjacentHTML("beforeend", '<button type="button" id="drv-more" aria-expanded="' + open + '">Show less</button>');
+  if (open) return;
+  const btn = byId("drv-more");
+  const show = () => {
+    chips.forEach((c, i) => {
+      c.hidden = i >= shown;
+    });
+    btn.textContent = "+" + (chips.length - shown) + " more";
+  };
+  show();
+  while (shown > 1 && btn.offsetTop >= rowEnd) {
+    shown--;
+    show();
+  }
+}
+
+function toggleDrivers() {
+  state.driversOpen = state.driversOpen === state.selected ? null : state.selected;
+  layoutDrivers();
+  const btn = byId("drv-more");
+  if (btn) btn.focus({ preventScroll: true });
   updateBelow();
 }
 
@@ -523,6 +568,7 @@ function onDetailClick(e) {
   const target = /** @type {HTMLElement} */ (e.target);
   const badge = /** @type {HTMLElement | null} */ (target.closest("[data-breakdown]"));
   if (badge) openBadgeBreakdown(badge);
+  else if (target.closest("#drv-more")) toggleDrivers();
   else if (target.closest("#more-low")) setShowLow(true);
   else if (target.closest("#below")) {
     const wrap = byId("tbl-wrap");
@@ -1152,6 +1198,7 @@ async function start() {
   window.addEventListener("resize", () => {
     updateEdges();
     updateTilesBelow();
+    layoutDrivers();
     updateBelow();
   });
   const col = byId("tiles-col");
@@ -1161,7 +1208,10 @@ async function start() {
     col.scrollBy({ top: col.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
   });
   window.addEventListener("resize", relayoutMembers);
-  if (document.fonts) void document.fonts.ready.then(relayoutMembers);
+  if (document.fonts) void document.fonts.ready.then(() => {
+    relayoutMembers();
+    layoutDrivers();
+  });
   setInterval(tickAges, AGE_TICK_MS);
   renderDesktop("off");
   void pollDesktop();
