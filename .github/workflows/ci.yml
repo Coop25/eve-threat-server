@@ -76,6 +76,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
   frontend:
     name: Frontend tests
     runs-on: ubuntu-latest

@@ -31,6 +31,13 @@ tasks:
       - go test ./...
       - node --test scripts/*.test.cjs
 
+  lint:
+    desc: gofmt, go vet and staticcheck (the same checks as CI's lint job)
+    cmds:
+      - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - go vet ./...
+      - go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
   docker-dev-up:
     desc: Build the app image from the local source and start it with Postgres in Docker Compose
     env:
