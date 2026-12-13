@@ -17,7 +17,7 @@
 - Top 5 hulls. Up to 10 losses. Hours are UTC, 24 bins. The busiest stretch is 4 hours and wraps past midnight.
 - Copy says "capsuleer". zKill links by ID, with `target="_blank" rel="noopener"`.
 - Losses never affect scoring.
-- Migration `012_victim_index.sql` is the single statement `CREATE INDEX CONCURRENTLY IF NOT EXISTS killmails_victim_char_idx ON killmails (victim_character_id, killmail_time DESC);`.
+- Migration `013_victim_index.sql` is the single statement `CREATE INDEX CONCURRENTLY IF NOT EXISTS killmails_victim_char_idx ON killmails (victim_character_id, killmail_time DESC);`.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -30,7 +30,7 @@
 ---
 
 ### Task 1: Losses query and index (store)
-**Files:** Create `internal/dbschema/sql/012_victim_index.sql`. Modify `internal/store/killmails.go`. Test `internal/store/killmails_test.go`.
+**Files:** Create `internal/dbschema/sql/013_victim_index.sql`. Modify `internal/store/killmails.go`. Test `internal/store/killmails_test.go`.
 
 **Produces:**
 ```go
