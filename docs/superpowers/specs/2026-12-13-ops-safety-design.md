@@ -78,7 +78,7 @@ performance regressions before they ship.
   ingesters and misses stalls, which are an absence of events).
 
 **Benchmark gate.**
-- *Chosen:* `BenchmarkCard100` plus `TestCardLatencyBudget` in
+- *Chosen:* the existing `BenchmarkCard100Pilots`, reseeded, plus `TestCardLatencyBudget` in
   `internal/scan`, both skipped without `ETS_TEST_DATABASE_URL`. They seed
   a year of synthetic killmails with SQL `generate_series` (fast), 100
   resolved capsuleers with a realistic spread of kills, then score a 100
@@ -171,10 +171,9 @@ runs gofmt, vet and staticcheck locally.
 As in Approaches. Seed in one transaction: ~300k killmails over 365 days
 across ~2k systems, ~1.2M attacker rows; 100 scanned capsuleers with 0–500
 kills each (skewed: most few, a handful hundreds), names and affiliations
-cached. Seeding is shared through a helper in a `_test.go` file and skipped
-when the seed marker table already exists, so local reruns are fast. CI runs
-`go test -run TestCardLatencyBudget ./internal/scan` in the existing Go job
-(already has Postgres).
+cached. Seeding is a helper in a `_test.go` file using SQL
+`generate_series` (each test gets its own schema, so it seeds every run).
+CI's existing Go job, which already has Postgres, runs it.
 
 ## Config summary (all optional)
 
