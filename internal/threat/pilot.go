@@ -261,8 +261,10 @@ type groupBoost struct {
 	reason string
 }
 
-// scorePilot scores one pilot under a profile.
-func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p profile, g groupBoost) PilotScore {
+// scorePilot scores one pilot under a profile. A blue mark makes them Low
+// with a score of 0; a watch mark raises them to at least its level. Either
+// puts its reason first.
+func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p profile, g groupBoost, m *Mark) PilotScore {
 	ps := PilotScore{CharacterID: in.CharacterID, Name: in.Name, Resolved: in.Resolved, Level: LevelUnknown}
 	if !in.Resolved {
 		ps.Reasons = []string{"name not resolved"}
@@ -314,8 +316,22 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 			ps.Level = LevelCaution
 		}
 	}
+	if m != nil && m.Standing == StandingWatch && scoreBands[m.Level][0] > scoreBands[ps.Level][0] {
+		ps.Level = m.Level
+	}
 	band := scoreBands[ps.Level]
 	ps.Score = band[0] + int(math.Round(float64(band[1]-band[0])*(1-math.Exp(-w/scoreScale))))
 	ps.Reasons = explain(kills, ctx, p, g.reason)
+	if m != nil {
+		if m.Standing == StandingBlue {
+			ps.Level, ps.Score = LevelLow, 0
+		}
+		ps.Reasons = append([]string{markReason(*m)}, ps.Reasons...)
+		if len(ps.Reasons) > maxReasons {
+			ps.Reasons = ps.Reasons[:maxReasons]
+		}
+		mk := *m
+		ps.Standing = &mk
+	}
 	return ps
 }
