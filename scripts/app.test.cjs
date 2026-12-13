@@ -880,3 +880,55 @@ test("the progress bar's stripes stop for reduced motion", () => {
   const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\n\}/g) || [];
   assert.ok(reduced.some((b) => /\.prog/.test(b)), "a reduced-motion rule covers the progress bar");
 });
+
+test("renderDangerAlerts names the system, its headline and drivers, and caps the list", () => {
+  const c = withVerdict("danger", { rows: [row({ name: "<Bob>" })] });
+  c.result.verdict.driving = [1];
+  c.result.verdict.headline = "Danger: 1 likely hunter";
+  const html = app.renderDangerAlerts([c]);
+  assert.ok(html.includes("Danger in") && html.includes("<b>Tama</b>") && html.includes("Danger: 1 likely hunter"), html);
+  assert.ok(html.includes("&lt;Bob&gt;") && !html.includes("<Bob>"));
+  assert.ok(html.includes('data-alert="30002813"') && html.includes('data-dismiss="30002813"'));
+  const many = app.renderDangerAlerts([c, c, c, c, c]);
+  assert.strictEqual(many.match(/class="danger-alert"/g).length, 3);
+  assert.ok(many.includes("+2 more in danger"));
+  assert.strictEqual(app.renderDangerAlerts([]), "");
+});
+
+test("renderScanNow shows the running scan, then that it is done", () => {
+  const html = app.renderScanNow("Jita", { stage: "names", done: 500, total: 1000 }, 2);
+  assert.ok(html.includes("Scanning Jita…") && html.includes("500 / 1,000") && html.includes("width:50%") && html.includes("+2 more"), html);
+  const done = app.renderScanNow("Jita", null, 0);
+  assert.ok(done.includes("Scanned Jita") && done.includes("Done") && !done.includes("more"));
+});
+
+test("a system that sets off the sound is alerted until opened, calmed or expired", () => {
+  const ctx = loadApp({ setTimeout: () => 0, clearTimeout() {} });
+  const state = vm.runInContext("state", ctx);
+  state.settings = { alert_sound: true };
+  const send = (level, extra) => ctx.onCardEvent(JSON.stringify({ system_id: 30002813, card: withVerdict(level, extra), raised: false }));
+  const expire = () => ctx.onExpiredEvent(JSON.stringify({ system_id: 30002813 }));
+  send("danger", { partial: true });
+  assert.strictEqual(state.alerts.size, 0, "a partial card does not alert");
+  send("danger");
+  assert.ok(state.alerts.has(30002813));
+  ctx.selectSystem(30002813);
+  assert.strictEqual(state.alerts.size, 0, "opening it clears the alert");
+  expire();
+  send("danger");
+  send("quiet");
+  assert.strictEqual(state.alerts.size, 0, "no longer danger");
+  expire();
+  send("danger");
+  expire();
+  assert.strictEqual(state.alerts.size, 0, "expired");
+  state.settings = { alert_sound: false };
+  send("danger");
+  assert.strictEqual(state.alerts.size, 0, "sound off: no alert");
+});
+
+test("a long names list cannot stretch a card in the sideways row", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  const rule = css.match(/\.tiles li \{ flex: 0 0 260px;[^}]*\}/);
+  assert.ok(rule && /min-width: 0/.test(rule[0]), "the fixed-width card may shrink below its one-line text");
+});
