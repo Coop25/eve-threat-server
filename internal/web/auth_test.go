@@ -17,6 +17,7 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
+	"github.com/Coop25/eve-threat-server/internal/standings"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -140,6 +141,14 @@ func newEnv(t *testing.T) *env {
 		Tokens:              e.st,
 		Hub:                 e.hub,
 		Breakdowns:          e.breakdowns,
+		Standings:           e.st,
+		Lists:               standings.NewCache(e.st).ListsFor,
+		Lookup: func(_ context.Context, kind, name string) (int64, string, bool, error) {
+			if kind == "alliance" && strings.EqualFold(name, "goons") {
+				return 99, "Goons", true, nil
+			}
+			return 0, "", false, nil
+		},
 		Systems:             func() SystemIndex { return snap },
 		PublicBaseURL:       "https://ets.example",
 		CardTTL:             15 * time.Minute,

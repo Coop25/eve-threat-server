@@ -19,6 +19,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
+	"github.com/Coop25/eve-threat-server/internal/standings"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"github.com/Coop25/eve-threat-server/internal/web"
@@ -74,7 +75,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	if err != nil {
 		return err
 	}
-	cards := scan.NewService(esi.NewResolver(esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout)), st, nil), st, static.Load(), nil)
+	ec := esi.NewClient(opts.ESIBaseURL, ua, externalClient(esiTimeout))
+	cards := scan.NewService(esi.NewResolver(ec, st, nil), st, static.Load(), nil)
 	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
 	zc := zkill.NewClient(zkill.Options{
@@ -112,6 +114,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	}
 	deps.Hub = hub
 	deps.Breakdowns = cards
+	deps.Lookup = ec.LookupID
 	deps.Systems = func() web.SystemIndex { return static.Load() }
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser
@@ -204,6 +207,8 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 		Sessions:      st,
 		Tokens:        st,
 		Health:        st,
+		Standings:     st,
+		Lists:         standings.NewCache(st).ListsFor,
 		PublicBaseURL: cfg.PublicBaseURL,
 		CardTTL:       cfg.CardTTL,
 		ScanLimits:    scan.Limits{MaxLines: cfg.ScanMaxLines, MaxBytes: cfg.ScanMaxBytes},
