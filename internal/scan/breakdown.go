@@ -16,6 +16,12 @@ import (
 // MaxBreakdownKills is how many kills a Breakdown lists, newest first.
 const MaxBreakdownKills = 200
 
+// MaxBreakdownHulls is how many attacking hulls a Breakdown names.
+const MaxBreakdownHulls = 5
+
+// MaxBreakdownLosses is how many losses a Breakdown lists, newest first.
+const MaxBreakdownLosses = 10
+
 // ErrUnknownCharacter means the character ID is not in the name cache.
 var ErrUnknownCharacter = errors.New("unknown character")
 
@@ -28,6 +34,36 @@ type Breakdown struct {
 	Summary  BreakdownSummary `json:"summary"`
 	// Kills are the newest MaxBreakdownKills kills in the window.
 	Kills []BreakdownKill `json:"kills"`
+	// Hulls are the ships they killed in most, over every kill in the
+	// window: most kills first, then by name; at most MaxBreakdownHulls.
+	Hulls []HullCount `json:"hulls"`
+	// Hours counts every kill in the window by UTC (EVE time) hour.
+	Hours [24]int `json:"hours"`
+	// Losses are their newest losses in the window that this server has.
+	Losses []BreakdownLoss `json:"losses"`
+}
+
+// HullCount is how many kills a capsuleer made in one ship type.
+type HullCount struct {
+	ShipTypeID int32  `json:"ship_type_id"`
+	Name       string `json:"name"`
+	Count      int    `json:"count"`
+	// Tag is "gank" for a gank hull, "hunter" for a hunter hull, else "".
+	Tag string `json:"tag"`
+}
+
+// BreakdownLoss is one kill where the capsuleer was the victim.
+type BreakdownLoss struct {
+	KillmailID int64     `json:"killmail_id"`
+	Time       time.Time `json:"time"`
+	SystemID   int32     `json:"system_id"`
+	SystemName string    `json:"system_name"`
+	Security   float64   `json:"security"`
+	ShipTypeID int32     `json:"ship_type_id"`
+	ShipName   string    `json:"ship_name"`
+	Attackers  int       `json:"attackers"`
+	Value      float64   `json:"value"`
+	ZkillURL   string    `json:"zkill_url"`
 }
 
 // BreakdownCapsuleer names the capsuleer and links them on zKillboard.
@@ -164,6 +200,23 @@ func (s *Service) KillBreakdown(ctx context.Context, characterID int64, systemID
 	for i, cat := range threat.Categories {
 		order[cat] = i
 	}
+	b.Hulls = topHulls(snap, aks)
+	for _, ak := range aks {
+		b.Hours[ak.Killmail.Time.UTC().Hour()]++
+	}
+	losses, err := s.st.LossesSince(ctx, characterID, now.Add(-window), MaxBreakdownLosses)
+	if err != nil {
+		return Breakdown{}, err
+	}
+	b.Losses = make([]BreakdownLoss, 0, len(losses))
+	for _, l := range losses {
+		sec, _ := snap.SystemSecurity(l.SystemID)
+		b.Losses = append(b.Losses, BreakdownLoss{
+			KillmailID: l.KillmailID, Time: l.Time, SystemID: l.SystemID, SystemName: snap.SystemName(l.SystemID),
+			Security: sec, ShipTypeID: l.ShipTypeID, ShipName: snap.ShipName(l.ShipTypeID), Attackers: l.AttackerCount,
+			Value: l.TotalValue, ZkillURL: "https://zkillboard.com/kill/" + strconv.FormatInt(l.KillmailID, 10) + "/",
+		})
+	}
 	sort.SliceStable(b.Summary.ByCategory, func(i, j int) bool {
 		a, c := b.Summary.ByCategory[i], b.Summary.ByCategory[j]
 		if a.Counts != c.Counts {
@@ -175,6 +228,45 @@ func (s *Service) KillBreakdown(ctx context.Context, characterID int64, systemID
 		return order[a.Category] < order[c.Category]
 	})
 	return b, nil
+}
+
+// topHulls counts the attacking ship types over every kill, most first and
+// then by name; unknown ship types (0) are skipped.
+func topHulls(snap *staticdata.Snapshot, aks []store.AttackerKill) []HullCount {
+	counts := map[int32]int{}
+	for _, ak := range aks {
+		if ak.ShipTypeID != 0 {
+			counts[ak.ShipTypeID]++
+		}
+	}
+	out := make([]HullCount, 0, len(counts))
+	for t, n := range counts {
+		h := HullCount{ShipTypeID: t, Name: snap.ShipName(t), Count: n}
+		if h.Name == "" {
+			h.Name = "Ship #" + strconv.FormatInt(int64(t), 10)
+		}
+		g, _ := snap.ShipGroup(t)
+		switch {
+		case threat.IsGankHull(t, g):
+			h.Tag = "gank"
+		case threat.IsHunterHull(g):
+			h.Tag = "hunter"
+		}
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ShipTypeID < out[j].ShipTypeID
+	})
+	if len(out) > MaxBreakdownHulls {
+		out = out[:MaxBreakdownHulls]
+	}
+	return out
 }
 
 func breakdownKill(snap *staticdata.Snapshot, ak store.AttackerKill, f threat.KillFact, e threat.KillExplanation) BreakdownKill {
