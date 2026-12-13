@@ -389,7 +389,7 @@ func TestCardMixedResolvedKeepsOrder(t *testing.T) {
 func BenchmarkCard100Pilots(b *testing.B) {
 	st, snap, names, chars := seedYear(b)
 	ctx := context.Background()
-	svc := NewService(fakeResolver{chars: chars}, st, snap, func() time.Time { return testNow })
+	svc := NewService(storeResolver(b, st, chars), st, snap, func() time.Time { return testNow })
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()); err != nil {
@@ -413,13 +413,14 @@ func TestCardLatencyBudget(t *testing.T) {
 	}
 	st, snap, names, chars := seedYear(t)
 	ctx := context.Background()
-	svc := NewService(fakeResolver{chars: chars}, st, snap, func() time.Time { return testNow })
+	// The real resolver: the name-cache query is timed too.
+	svc := NewService(storeResolver(t, st, chars), st, snap, func() time.Time { return testNow })
 	card, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()) // warm-up
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(card.Rows) != len(names) {
-		t.Fatalf("card has %d rows, want %d", len(card.Rows), len(names))
+	if len(card.Rows) != len(names) || len(card.Unresolved) != 0 {
+		t.Fatalf("card has %d rows (%d unresolved), want %d resolved", len(card.Rows), len(card.Unresolved), len(names))
 	}
 	var took []time.Duration
 	for i := 0; i < 5; i++ {

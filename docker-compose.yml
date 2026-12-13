@@ -102,6 +102,7 @@ services:
       ETS_BACKUP_HOUR: ${ETS_BACKUP_HOUR:-3}
       ETS_BACKUP_KEEP: ${ETS_BACKUP_KEEP:-7}
       ETS_BACKUP_ON_START: ${ETS_BACKUP_ON_START:-false}
+      ETS_BACKUP_TIMEOUT: ${ETS_BACKUP_TIMEOUT:-2h}
     volumes:
       - ${ETS_BACKUP_DIR:-ets-backups}:/backups
     networks: [ets]
@@ -114,6 +115,7 @@ services:
         dir="$${BACKUP_DIR:-/backups}"
         hour="$${ETS_BACKUP_HOUR:-3}"
         keep="$${ETS_BACKUP_KEEP:-7}"
+        limit="$${ETS_BACKUP_TIMEOUT:-2h}"
         case "$$hour" in ''|*[!0-9]*) hour=99 ;; esac
         if [ "$$hour" -gt 23 ]; then
           echo "backup: ETS_BACKUP_HOUR must be 0-23 (got '$${ETS_BACKUP_HOUR:-}')"; exit 1
@@ -122,29 +124,55 @@ services:
         if [ "$$keep" -lt 1 ]; then
           echo "backup: ETS_BACKUP_KEEP must be 1 or more (got '$${ETS_BACKUP_KEEP:-}')"; exit 1
         fi
+        # A whole number with an optional s, m, h or d (timeout's format).
+        if ! expr "$$limit" : '[0-9][0-9]*[smhd]\{0,1\}$$' >/dev/null || [ "$$(expr "$$limit" : '\([0-9]*\)')" -eq 0 ]; then
+          echo "backup: ETS_BACKUP_TIMEOUT must be a time like 90m or 2h (got '$$limit')"; exit 1
+        fi
         # Shell arithmetic reads 08 as bad octal: drop leading zeros.
         hour=$$(expr "$$hour" + 0); keep=$$(expr "$$keep" + 0)
         rm -f "$$dir"/*.partial
+        # Waits run in the background so a stop (SIGTERM; as PID 1 the shell
+        # would otherwise ignore it) ends them at once and cleans up.
+        child=
+        stop() {
+          [ -n "$$child" ] && kill "$$child" 2>/dev/null
+          rm -f "$$dir"/*.partial
+          echo "backup: stopping"
+          exit 0
+        }
+        trap stop TERM INT
         run_backup() {
           f="$$dir/ets-$$(date -u +%Y%m%d-%H%M%S).dump"
-          if pg_dump -Fc -f "$$f.partial"; then
+          timeout "$$limit" pg_dump -Fc -f "$$f.partial" &
+          child=$$!
+          wait "$$child"; rc=$$?
+          child=
+          if [ "$$rc" -eq 0 ]; then
             mv "$$f.partial" "$$f"
             echo "backup: wrote $$f"
-            ls -1 "$$dir"/ets-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+            # Only the dumps this writes rotate; hand-named ones are kept.
+            ls -1 "$$dir"/ets-*.dump | grep -E '/ets-[0-9]{8}-[0-9]{6}\.dump$$' | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
               rm -f "$$old" && echo "backup: removed $$old"
             done
+          elif [ "$$rc" -eq 124 ]; then
+            rm -f "$$f.partial"
+            echo "backup: pg_dump timed out after $$limit; older dumps kept"
           else
             rm -f "$$f.partial"
             echo "backup: pg_dump failed; older dumps kept"
           fi
         }
-        [ "$${ETS_BACKUP_ON_START:-false}" = true ] && run_backup
+        # The same true values as the app's own settings.
+        case "$${ETS_BACKUP_ON_START:-false}" in 1|t|T|true|TRUE|True) run_backup ;; esac
         while :; do
           now=$$(date -u +%s)
           next=$$((now - now % 86400 + hour * 3600))
           [ "$$next" -le "$$now" ] && next=$$((next + 86400))
           echo "backup: next run in $$((next - now))s"
-          sleep $$((next - now)) || exit 1
+          sleep $$((next - now)) &
+          child=$$!
+          wait "$$child" || exit 1
+          child=
           run_backup
         done
         # backup-script-end

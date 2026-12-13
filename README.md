@@ -178,7 +178,12 @@ The `backup` service dumps the database every night at `ETS_BACKUP_HOUR`
 (default 7) as `ets-YYYYMMDD-HHMMSS.dump`. Each dump is written to a `.partial`
 file and renamed only once complete, and older dumps are rotated out only
 after a success: a failed run logs `backup: pg_dump failed` and leaves them
-alone.
+alone. A dump that runs longer than `ETS_BACKUP_TIMEOUT` (default `2h`; a
+number with `s`, `m`, `h` or `d`) is stopped and logged as timed out, so a
+hung dump cannot stop the nightly runs. Only dumps named like the ones it
+writes are rotated: a file you add yourself, such as `ets-pre-upgrade.dump`,
+is kept and takes no slot. Stopping the stack stops a dump in progress at
+once and removes its partial file.
 
 Dumps go to the Docker volume `eve-threat-server-backups` unless
 `ETS_BACKUP_DIR` names a host folder. A volume on the same disk protects

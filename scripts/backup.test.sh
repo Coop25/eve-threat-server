@@ -15,17 +15,24 @@ if ! grep -q pg_dump "$work/backup.sh"; then
 	exit 1
 fi
 
-mkdir -p "$work/bin"
-# Fake pg_dump: writes to -f, fails when FAKE_PGDUMP_FAIL is set.
-cat >"$work/bin/pg_dump" <<'EOF'
+mkdir -p "$work/bin" "$work/waitbin"
+realsleep=$(command -v sleep)
+# Fake pg_dump: writes to -f, fails when FAKE_PGDUMP_FAIL is set, hangs
+# (with the partial file written) when FAKE_PGDUMP_HANG is set.
+cat >"$work/bin/pg_dump" <<EOF
 #!/bin/sh
-while [ $# -gt 0 ]; do
-	case "$1" in -f) out=$2; shift ;; esac
+while [ \$# -gt 0 ]; do
+	case "\$1" in -f) out=\$2; shift ;; esac
 	shift
 done
-echo dump >"$out"
-[ -z "${FAKE_PGDUMP_FAIL:-}" ]
+echo dump >"\$out"
+[ -n "\${FAKE_PGDUMP_HANG:-}" ] && exec "$realsleep" 30
+[ -z "\${FAKE_PGDUMP_FAIL:-}" ]
 EOF
+cp "$work/bin/pg_dump" "$work/waitbin/pg_dump"
+# A real wait, for the stop tests.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$realsleep" >"$work/waitbin/sleep"
+chmod +x "$work/waitbin/pg_dump" "$work/waitbin/sleep"
 # Fake sleep: ends the loop after the start-up run.
 printf '#!/bin/sh\nexit 1\n' >"$work/bin/sleep"
 chmod +x "$work/bin/pg_dump" "$work/bin/sleep"
@@ -93,6 +100,86 @@ for i in 1 2 3 4 5 6 7 8 9; do : >"$d/ets-2026010${i}-030000.dump"; done
 run "$d" ETS_BACKUP_HOUR=08 ETS_BACKUP_KEEP=08
 grep -q "next run in" "$work/out.log" || fail "e: did not reach the wait loop: $(cat "$work/out.log")"
 [ "$(count "$d" '\.dump$')" = 8 ] || fail "e: want 8 dumps with keep 08, got: $(ls "$d")"
+
+# (f) rotation counts only the dumps it writes: a hand-named dump is kept
+# and takes no slot.
+d="$work/f"
+mkdir -p "$d"
+for i in 1 2 3 4 5 6 7; do : >"$d/ets-2026010${i}-030000.dump"; done
+: >"$d/ets-pre-upgrade.dump"
+run "$d"
+[ -e "$d/ets-pre-upgrade.dump" ] || fail "f: hand-named dump removed"
+[ "$(ls "$d" | grep -cE '^ets-[0-9]{8}-[0-9]{6}\.dump$')" = 7 ] || fail "f: want 7 dated dumps, got: $(ls "$d")"
+[ -e "$d/ets-20260101-030000.dump" ] && fail "f: oldest dated dump kept"
+
+# (g) ETS_BACKUP_ON_START takes the same true values as the app's settings.
+for v in TRUE True 1 t; do
+	d="$work/g-$v"
+	mkdir -p "$d"
+	run "$d" ETS_BACKUP_ON_START="$v"
+	[ "$(count "$d" '\.dump$')" = 1 ] || fail "g: ETS_BACKUP_ON_START=$v made no dump"
+done
+d="$work/g-false"
+mkdir -p "$d"
+run "$d" ETS_BACKUP_ON_START=FALSE
+[ "$(count "$d" '\.dump$')" = 0 ] || fail "g: ETS_BACKUP_ON_START=FALSE made a dump"
+
+# (h) a hung pg_dump times out: no partial left, older dumps kept, and the
+# loop goes on to the next run. A bad timeout stops with a clear message.
+d="$work/h"
+mkdir -p "$d"
+: >"$d/ets-20260101-030000.dump"
+run "$d" FAKE_PGDUMP_HANG=1 ETS_BACKUP_TIMEOUT=1s
+grep -q "pg_dump timed out" "$work/out.log" || fail "h: no timeout logged: $(cat "$work/out.log")"
+grep -q "next run in" "$work/out.log" || fail "h: did not go on: $(cat "$work/out.log")"
+[ "$(count "$d" partial)" = 0 ] || fail "h: partial left: $(ls "$d")"
+[ -e "$d/ets-20260101-030000.dump" ] || fail "h: older dump removed"
+if run "$d" ETS_BACKUP_TIMEOUT=soon; then fail "h: timeout 'soon' accepted"; fi
+grep -q "ETS_BACKUP_TIMEOUT must be" "$work/out.log" || fail "h: timeout message: $(cat "$work/out.log")"
+
+# stopped DIR WAITFOR [VAR=VALUE...]: starts the script with real waits,
+# sends SIGTERM once WAITFOR shows up (in the log or as a file name), and
+# sets stop_status to how it ended, or "timeout" if not within 5 seconds.
+stopped() {
+	dir=$1 waitfor=$2
+	shift 2
+	env PATH="$work/waitbin:$PATH" BACKUP_DIR="$dir" ETS_BACKUP_HOUR=3 ETS_BACKUP_KEEP=7 "$@" \
+		"$shell" "$work/backup.sh" >"$work/out.log" 2>&1 &
+	pid=$!
+	i=0
+	until grep -q "$waitfor" "$work/out.log" 2>/dev/null || ls "$dir" | grep -q "$waitfor"; do
+		i=$((i + 1))
+		[ "$i" -gt 50 ] && break
+		"$realsleep" 0.1
+	done
+	kill -TERM "$pid"
+	i=0
+	while kill -0 "$pid" 2>/dev/null; do
+		i=$((i + 1))
+		if [ "$i" -gt 50 ]; then
+			kill -KILL "$pid"
+			stop_status=timeout
+			return
+		fi
+		"$realsleep" 0.1
+	done
+	wait "$pid"
+	stop_status=$?
+}
+
+# (i) SIGTERM while waiting for the next run stops at once, cleanly.
+d="$work/i"
+mkdir -p "$d"
+stopped "$d" "next run in" ETS_BACKUP_ON_START=false
+[ "$stop_status" = 0 ] || fail "i: SIGTERM while waiting: status $stop_status, log: $(cat "$work/out.log")"
+
+# (j) SIGTERM during a dump stops it and leaves no partial file.
+d="$work/j"
+mkdir -p "$d"
+stopped "$d" partial ETS_BACKUP_ON_START=true FAKE_PGDUMP_HANG=1
+[ "$stop_status" = 0 ] || fail "j: SIGTERM during a dump: status $stop_status, log: $(cat "$work/out.log")"
+"$realsleep" 0.3
+[ "$(count "$d" partial)" = 0 ] || fail "j: partial left: $(ls "$d")"
 
 if [ "$fails" -gt 0 ]; then
 	echo "$fails backup test(s) failed"

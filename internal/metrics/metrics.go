@@ -210,6 +210,8 @@ func (g *gaugeFunc) write(ctx context.Context, b *strings.Builder) error {
 // failure is counted in ets_metrics_scrape_errors_total.
 func (r *Registry) GaugeFunc(name, help string, labels []string, fn func(ctx context.Context) ([]Sample, error)) {
 	r.add(name, help, "gauge", &gaugeFunc{name: name, labels: labels, fn: fn})
+	// Exported at 0 from the start, so rate() works before the first error.
+	r.scrapeErrs.Add(0, name)
 }
 
 // Histogram counts observations into cumulative buckets.

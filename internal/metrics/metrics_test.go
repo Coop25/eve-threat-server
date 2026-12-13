@@ -167,3 +167,13 @@ func TestSlowGaugesShareOneDeadline(t *testing.T) {
 		t.Fatalf("fast gauge missing:\n%s", body)
 	}
 }
+
+// Every callback gauge has its error counter from the start (at 0), so a
+// rate() over it works before the first failure.
+func TestScrapeErrorsStartAtZero(t *testing.T) {
+	r := NewRegistry()
+	r.GaugeFunc("ets_ok", "Ok.", nil, func(context.Context) ([]Sample, error) { return []Sample{{Value: 1}}, nil })
+	if body := scrape(t, r); !strings.Contains(body, `ets_metrics_scrape_errors_total{metric="ets_ok"} 0`) {
+		t.Fatalf("no zero error counter:\n%s", body)
+	}
+}

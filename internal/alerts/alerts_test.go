@@ -220,3 +220,25 @@ func TestNoStallRightAfterStart(t *testing.T) {
 		t.Fatalf("stall measured from start: %q", r.n.texts)
 	}
 }
+
+// Gaps found in one check (many open gaps after a restart) go out as one
+// message, listing at most five.
+func TestNewGapsInOneCheckAreOneMessage(t *testing.T) {
+	r := newRig("")
+	for i := range 7 {
+		start := t0.Add(time.Duration(-2*(7-i)) * time.Hour)
+		r.state.Gaps = append(r.state.Gaps, Gap{ID: int64(i + 1), Start: start, End: start.Add(time.Hour)})
+	}
+	r.check(t)
+	if len(r.n.texts) != 1 {
+		t.Fatalf("sent %d messages: %q", len(r.n.texts), r.n.texts)
+	}
+	text := r.n.texts[0]
+	if !strings.HasPrefix(text, "7 ingest gaps recorded: 2026-12-12 22:00 to 2026-12-12 23:00, ") ||
+		!strings.Contains(text, "and 2 more") || strings.Count(text, " to ") != 5 {
+		t.Fatalf("text %q", text)
+	}
+	if len(r.sent) != 1 || r.sent[0] != "gap" {
+		t.Fatalf("OnSent %v", r.sent)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -100,5 +101,25 @@ func TestDiscordDoesNotRetry4xx(t *testing.T) {
 	d.Sleep = func(context.Context, time.Duration) error { return nil }
 	if err := d.Notify(context.Background(), "x"); err == nil || n != 1 || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("err %v after %d", err, n)
+	}
+}
+
+// A post that reached Discord but timed out waiting for the answer may have
+// been accepted: it is not sent again, so the channel gets no duplicate.
+func TestDiscordDoesNotRetryAfterSending(t *testing.T) {
+	var n atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		_, _ = io.ReadAll(r.Body)
+		<-release // accepted, but the answer is too slow
+	}))
+	defer srv.Close()
+	defer close(release)
+	d := NewDiscord(srv.URL, srv.Client())
+	d.Timeout = 100 * time.Millisecond
+	d.Sleep = func(context.Context, time.Duration) error { return nil }
+	if err := d.Notify(context.Background(), "x"); err == nil || n.Load() != 1 {
+		t.Fatalf("err %v after %d requests, want an error after 1", err, n.Load())
 	}
 }

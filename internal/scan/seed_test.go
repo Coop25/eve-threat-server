@@ -3,10 +3,13 @@ package scan
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/esi"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
@@ -126,4 +129,25 @@ func seedYear(tb testing.TB) (*store.Store, *staticdata.Snapshot, []string, map[
 		names = append(names, name)
 	}
 	return st, snap, names, chars
+}
+
+// storeResolver is the production resolver over the seeded store, so the
+// name-cache query is part of what is timed. Every scanned capsuleer is
+// cached with a fresh affiliation; any ESI call fails the test.
+func storeResolver(tb testing.TB, st *store.Store, chars map[string]store.Character) *esi.Resolver {
+	tb.Helper()
+	cs := make([]store.Character, 0, len(chars))
+	for _, c := range chars {
+		c.AffiliationCheckedAt = testNow
+		cs = append(cs, c)
+	}
+	if err := st.SaveCharacters(context.Background(), cs); err != nil {
+		tb.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tb.Errorf("unexpected ESI call: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	tb.Cleanup(srv.Close)
+	return esi.NewResolver(esi.NewClient(srv.URL, "ets-test", srv.Client()), st, func() time.Time { return testNow })
 }

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +28,8 @@ type Discord struct {
 	client *http.Client
 	// Sleep waits between attempts; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Timeout bounds one attempt (default 10 s).
+	Timeout time.Duration
 }
 
 // NewDiscord builds a notifier for the webhook URL. A nil client gets a
@@ -34,7 +38,7 @@ func NewDiscord(url string, client *http.Client) *Discord {
 	if client == nil {
 		client = &http.Client{}
 	}
-	return &Discord{url: url, client: client, Sleep: sleepCtx}
+	return &Discord{url: url, client: client, Sleep: sleepCtx, Timeout: attemptTimeout}
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -49,7 +53,8 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 // Notify posts text, cut to Discord's 2000 characters, with mentions off.
-// A 429, a 5xx or a failed request is retried once.
+// A 429, a 5xx or a request that never reached Discord is retried once; one
+// sent but unanswered is not, since Discord may have posted it already.
 func (d *Discord) Notify(ctx context.Context, text string) error {
 	if r := []rune(text); len(r) > maxContentRunes {
 		text = string(r[:maxContentRunes])
@@ -76,8 +81,12 @@ func (d *Discord) Notify(ctx context.Context, text string) error {
 // post makes one attempt. retry is how long to wait before the retry, or 0
 // when the failure is not worth retrying.
 func (d *Discord) post(ctx context.Context, body []byte) (retry time.Duration, err error) {
-	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
 	defer cancel()
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) },
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.url, bytes.NewReader(body))
 	if err != nil {
 		return 0, errors.New("alert webhook: bad URL")
@@ -86,6 +95,9 @@ func (d *Discord) post(ctx context.Context, body []byte) (retry time.Duration, e
 	resp, err := d.client.Do(req)
 	if err != nil {
 		// *url.Error carries the URL; say only that it failed.
+		if sent.Load() {
+			return 0, errors.New("alert webhook: no answer (the message may have been posted; not resent)")
+		}
 		return retryWait, errors.New("alert webhook: request failed")
 	}
 	defer resp.Body.Close()

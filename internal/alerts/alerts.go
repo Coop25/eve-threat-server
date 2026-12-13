@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -105,12 +106,15 @@ func (w *Watcher) Check(ctx context.Context) error {
 	}
 
 	open := make(map[int64]bool, len(s.Gaps))
+	var fresh []Gap
 	for _, g := range s.Gaps {
 		open[g.ID] = true
 		if !w.gaps[g.ID] {
-			w.send(ctx, "gap", fmt.Sprintf("Ingest gap recorded: %s to %s UTC. It will be backfilled from the daily archives.",
-				g.Start.UTC().Format("2006-01-02 15:04"), g.End.UTC().Format("2006-01-02 15:04")))
+			fresh = append(fresh, g)
 		}
+	}
+	if len(fresh) > 0 {
+		w.send(ctx, "gap", gapsText(fresh))
 	}
 	if len(open) == 0 && len(w.gaps) > 0 {
 		w.send(ctx, "gap", "All ingest gaps are backfilled.")
@@ -132,6 +136,29 @@ func (w *Watcher) send(ctx context.Context, condition, text string) {
 	if w.o.OnSent != nil {
 		w.o.OnSent(condition)
 	}
+}
+
+// gapsListed is how many gaps one message spells out.
+const gapsListed = 5
+
+// gapsText announces newly recorded gaps in one message (after a restart
+// there can be many at once).
+func gapsText(gs []Gap) string {
+	span := func(g Gap) string {
+		return g.Start.UTC().Format("2006-01-02 15:04") + " to " + g.End.UTC().Format("2006-01-02 15:04")
+	}
+	if len(gs) == 1 {
+		return "Ingest gap recorded: " + span(gs[0]) + " UTC. It will be backfilled from the daily archives."
+	}
+	spans := make([]string, 0, gapsListed)
+	for _, g := range gs[:min(len(gs), gapsListed)] {
+		spans = append(spans, span(g))
+	}
+	text := fmt.Sprintf("%d ingest gaps recorded: %s", len(gs), strings.Join(spans, ", "))
+	if more := len(gs) - gapsListed; more > 0 {
+		text += fmt.Sprintf(" and %d more", more)
+	}
+	return text + " (UTC). They will be backfilled from the daily archives."
 }
 
 // minutes renders d as whole minutes ("16m"), or hours and minutes past an
