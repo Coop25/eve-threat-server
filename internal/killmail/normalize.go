@@ -78,6 +78,9 @@ func (e esiKillmail) base() Killmail {
 		if a.CharacterID == 0 {
 			continue
 		}
+		// Field by field on purpose: a conversion would stop compiling, or
+		// silently change meaning, when either struct gains a field.
+		//lint:ignore S1016 explicit copy keeps the wire and domain types independent
 		km.Attackers = append(km.Attackers, Attacker{
 			CharacterID:   a.CharacterID,
 			CorporationID: a.CorporationID,

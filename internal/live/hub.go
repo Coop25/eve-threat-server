@@ -471,6 +471,17 @@ func (h *Hub) subsLocked(session string) []*Subscription {
 	return out
 }
 
+// Streams is the number of open subscriptions (pages) across all sessions.
+func (h *Hub) Streams() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, subs := range h.subs {
+		n += len(subs)
+	}
+	return n
+}
+
 // Epoch returns the current close epoch; see Viewer.Epoch.
 func (h *Hub) Epoch() uint64 {
 	h.mu.Lock()

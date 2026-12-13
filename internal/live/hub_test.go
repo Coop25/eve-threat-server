@@ -956,3 +956,19 @@ func TestCloseCancelsPublish(t *testing.T) {
 		t.Fatal("publish kept scoring after the hub closed")
 	}
 }
+
+func TestStreamsCount(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	if h.Streams() != 0 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.Subscribe("T", viewer("ub"), nil)
+	if h.Streams() != 2 {
+		t.Fatalf("streams %d", h.Streams())
+	}
+	a.Close()
+	if h.Streams() != 1 {
+		t.Fatalf("streams after close %d", h.Streams())
+	}
+}
