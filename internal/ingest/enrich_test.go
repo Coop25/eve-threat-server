@@ -234,8 +234,55 @@ func TestEnrichQueueDedup(t *testing.T) {
 	if n := e.QueueLen(); n != 2000 {
 		t.Fatalf("len after overflow = %d, want cap 2000", n)
 	}
-	if id, _ := e.pop(); id != 1 {
-		t.Fatalf("FIFO head = %d", id)
+	// The newest scan is at the front; the oldest waiting IDs made room.
+	if id, _ := e.pop(); id != 100 {
+		t.Fatalf("head = %d, want 100 (newest scan first)", id)
+	}
+}
+
+func popAll(e *Enricher) []int64 {
+	var out []int64
+	for {
+		id, ok := e.pop()
+		if !ok {
+			return out
+		}
+		out = append(out, id)
+	}
+}
+
+func TestEnrichNewestScanFirst(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2})
+	e.Queue([]int64{3, 4})
+	if got := popAll(e); !slices.Equal(got, []int64{3, 4, 1, 2}) {
+		t.Fatalf("order = %v, want [3 4 1 2]", got)
+	}
+}
+
+func TestEnrichQueueMovesUp(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.Queue([]int64{1, 2, 3})
+	e.Queue([]int64{3})
+	if got := popAll(e); !slices.Equal(got, []int64{3, 1, 2}) {
+		t.Fatalf("order = %v, want [3 1 2]", got)
+	}
+}
+
+func TestEnrichFullEvictsOldest(t *testing.T) {
+	e := NewEnricher(nil, &fakeEnrichStore{}, nil)
+	e.capacity = 3
+	e.Queue([]int64{1, 2, 3})
+	e.Queue([]int64{4})
+	if n := e.QueueLen(); n != 3 {
+		t.Fatalf("len = %d, want 3", n)
+	}
+	if got := popAll(e); !slices.Equal(got, []int64{4, 1, 2}) {
+		t.Fatalf("order = %v, want [4 1 2]", got)
+	}
+	e.Queue([]int64{3}) // evicted earlier, so it can be queued again
+	if got := popAll(e); !slices.Equal(got, []int64{3}) {
+		t.Fatalf("re-queued = %v, want [3]", got)
 	}
 }
 
