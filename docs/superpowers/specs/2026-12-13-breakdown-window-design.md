@@ -26,7 +26,7 @@ When a scout clicks a capsuleer's threat badge, the kill breakdown window should
 - No per-weekday activity.
 
 ## Constraints
-- **New index:** listing losses needs an index on `killmails (victim_character_id, killmail_time DESC)`. It is built with `CREATE INDEX CONCURRENTLY` in a single-statement migration, so ingest is not blocked.
+- **New index:** listing losses needs an index on `killmails (victim_character_id, killmail_time DESC)`. It is built with a plain transactional `CREATE INDEX` (changed from `CONCURRENTLY` in the final review). Migrations run before ingest starts, and a cancelled boot rolls the build back cleanly.
 - **Wording:** "capsuleer", not "pilot". zKill links by ID, opening in a new tab. All times in EVE time (UTC).
 
 ## Approaches

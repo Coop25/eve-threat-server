@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -42,5 +43,39 @@ func TestLossesSinceIgnoresZero(t *testing.T) {
 	got, err := s.LossesSince(context.Background(), 0, time.Time{}, 10)
 	if got != nil || err != nil {
 		t.Fatalf("id 0 = %v, %v", got, err)
+	}
+}
+
+// A boot cancelled while the victim index builds must leave no index
+// behind: the migration has to be transactional, so the rollback removes it
+// (a concurrent build would leave an INVALID index that IF NOT EXISTS then
+// skips forever).
+func TestVictimIndexMigrationRollsBackCleanly(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	body, err := os.ReadFile("../dbschema/sql/013_victim_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool().Exec(ctx, `DROP INDEX IF EXISTS killmails_victim_char_idx`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(body)); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("migration cannot run in a transaction: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = 'killmails_victim_char_idx'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("%d victim indexes left after rollback", n)
 	}
 }
