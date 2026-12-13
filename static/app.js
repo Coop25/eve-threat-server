@@ -186,7 +186,9 @@ function maybeNotify(card, reason) {
   if (!document.hidden && focused) return null;
   const t = notificationText(card, reason);
   try {
-    const n = new Notification(t.title, { body: t.body, tag: t.tag });
+    // renotify: a newer alert for the same system pops up again instead of
+    // silently replacing the one still sitting in the notification centre.
+    const n = new Notification(t.title, /** @type {NotificationOptions} */ ({ body: t.body, tag: t.tag, renotify: true }));
     n.onclick = () => {
       window.focus();
       if (selectSystem(card.system_id)) showSelected(card.system_id);

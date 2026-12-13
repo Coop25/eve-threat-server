@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
 )
 
@@ -150,5 +151,40 @@ func TestPartialCardCarriesDiff(t *testing.T) {
 		if ev.Card != nil {
 			t.Skip("no partial card sent for this scan")
 		}
+	}
+}
+
+// Review fix: a scan replaced before any page got its final card does not
+// swallow its arrivals; the next scan is compared with the last scan pages
+// did see.
+func TestUndeliveredScanCarriesItsBase(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	next(t, s)
+	// Scan 2 (Alice arrives) is begun but replaced before it is scored.
+	h.BeginScan(scanOf("S", sysTama, t0.Add(time.Minute), "Bob", "Zed", "Alice"))
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(2*time.Minute), "Alice", "Zed", "Carol"))
+	ev := next(t, s)
+	if fmt.Sprint(ev.Card.Arrived) != "[Alice Carol]" || leftNames(ev.Card) != "[Bob:1]" {
+		t.Fatalf("arrived %v left %s", ev.Card.Arrived, leftNames(ev.Card))
+	}
+}
+
+// Review fix: the same scan put twice (a page subscribing between the store
+// write and BeginScan) keeps its diff.
+func TestSameScanTwiceKeepsDiff(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, a)
+	sc2 := scanOf("S", sysTama, t0.Add(time.Minute), "Alice")
+	sc2.ID = 2
+	b := h.Subscribe("S", viewer("ub"), []store.Scan{sc2}) // read from the store first
+	next(t, b)
+	h.PublishScan(context.Background(), sc2) // then the submit's BeginScan
+	ev := next(t, a)
+	if !ev.Card.Compared || fmt.Sprint(ev.Card.Arrived) != "[Alice]" {
+		t.Fatalf("diff lost: compared %v arrived %v", ev.Card.Compared, ev.Card.Arrived)
 	}
 }

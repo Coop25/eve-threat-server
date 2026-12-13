@@ -133,7 +133,19 @@ type entry struct {
 	arrived  []string
 	left     []scan.Departed
 	ids      map[string]int64
+
+	// base is the scan this one was compared with: the last scan of the
+	// system whose final card reached a page. A scan replaced before that
+	// happens hands its base on, so its arrivals are not lost.
+	base      []string
+	baseIDs   map[string]int64
+	baseAt    time.Time
+	hasBase   bool
+	delivered bool // a final card of this scan was sent to a page
 }
+
+// sameScan reports whether a and b are the same stored scan.
+func sameScan(a, b store.Scan) bool { return a.ID == b.ID && a.CreatedAt.Equal(b.CreatedAt) }
 
 // stamp copies the entry's scan difference onto a card about to be sent.
 func (e *entry) stamp(c *scan.Card) {
@@ -357,11 +369,25 @@ func (h *Hub) putLocked(k cardKey, sc store.Scan) *entry {
 	if old := h.cards[k]; old != nil {
 		// Keep the old IDs until the new card is scored.
 		e.chars, e.corps, e.allies = old.chars, old.corps, old.allies
-		// Compare with the previous scan only while it was still live: a
-		// stale one would mark everybody as new.
-		if newer(sc, old.scan) && sc.CreatedAt.Sub(old.scan.CreatedAt) < h.ttl {
-			e.compared = true
-			e.arrived, e.left = diffScans(old.scan.PilotNames, sc.PilotNames, old.ids)
+		switch {
+		case sameScan(old.scan, sc):
+			// Put again (a page read it from the store before the submit
+			// reached the hub): keep what was worked out for it.
+			e.compared, e.arrived, e.left, e.ids = old.compared, old.arrived, old.left, old.ids
+			e.base, e.baseIDs, e.baseAt, e.hasBase, e.delivered = old.base, old.baseIDs, old.baseAt, old.hasBase, old.delivered
+		case newer(sc, old.scan):
+			// Compare with what pages last saw: the old scan if its card
+			// went out, else whatever it was itself compared with.
+			e.base, e.baseIDs, e.baseAt, e.hasBase = old.scan.PilotNames, old.ids, old.scan.CreatedAt, true
+			if !old.delivered && old.hasBase {
+				e.base, e.baseIDs, e.baseAt = old.base, old.baseIDs, old.baseAt
+			}
+			// Only while that scan was still live: a stale one would mark
+			// everybody as new.
+			if sc.CreatedAt.Sub(e.baseAt) < h.ttl {
+				e.compared = true
+				e.arrived, e.left = diffScans(e.base, sc.PilotNames, e.baseIDs)
+			}
 		}
 	}
 	h.cards[k] = e
@@ -602,6 +628,7 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: lvl, final: true}
 		card, scn := r.card, sc
 		e.stamp(&card)
+		e.delivered = true
 		h.sendLocked(s, Event{
 			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
 			Raised: prev.final && threat.Rank(lvl) > threat.Rank(prev.level),

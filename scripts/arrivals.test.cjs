@@ -240,3 +240,10 @@ test("the notification switch is outside the saved settings", () => {
   assert.match(html, /id="notify"/);
   assert.match(html, /Desktop notifications/);
 });
+
+test("a newer notification for the same system pops up again (renotify)", () => {
+  const t = notifyApp();
+  const c = card({ rows: [high("Bob", 1)], result: { verdict: { level: "danger", headline: "h", driving: [1] } } });
+  t.ctx.maybeNotify(c, "danger");
+  assert.strictEqual(t.made[0].opts.renotify, true);
+});
