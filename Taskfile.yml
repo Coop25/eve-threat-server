@@ -31,6 +31,13 @@ tasks:
       - go test ./...
       - node --test scripts/*.test.cjs
 
+  bench:
+    desc: Benchmark a 100-capsuleer card over a year of seeded killmails (needs `task dev-db-up`)
+    env:
+      ETS_TEST_DATABASE_URL: "{{.TEST_DB_URL}}"
+    cmds:
+      - go test -run '^$' -bench BenchmarkCard100Pilots -benchtime 10x ./internal/scan/
+
   lint:
     desc: gofmt, go vet and staticcheck (the same checks as CI's lint job)
     cmds:

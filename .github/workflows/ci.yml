@@ -49,6 +49,11 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+      # The race detector skews timing, so the scan latency gate (a year of
+      # seeded killmails, 100 capsuleers, median under 2 s) runs on its own.
+      - name: Scan latency gate
+        run: go test -count=1 -run TestCardLatencyBudget -v ./internal/scan/
+
   lint:
     name: gofmt and vet
     runs-on: ubuntu-latest

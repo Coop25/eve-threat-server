@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -386,38 +387,53 @@ func TestCardMixedResolvedKeepsOrder(t *testing.T) {
 }
 
 func BenchmarkCard100Pilots(b *testing.B) {
-	st, snap := newEnv(b)
+	st, snap, names, chars := seedYear(b)
 	ctx := context.Background()
-	chars := map[string]store.Character{}
-	var names []string
-	var kms []killmail.Killmail
-	id := int64(1)
-	for p := 0; p < 100; p++ {
-		cid := int64(2000 + p)
-		name := fmt.Sprintf("Pilot %d", p)
-		chars[strings.ToLower(name)] = store.Character{ID: cid, Name: name, CorporationID: hunterCorp + int64(p%10), AllianceID: 9000 + int64(p%3)}
-		names = append(names, name)
-		for k := 0; k < 20; k++ {
-			sys := sysNeigh
-			if k%2 == 0 {
-				sys = sysJita
-			}
-			kms = append(kms, kill(id, testNow.Add(-time.Duration(id)*time.Minute), sys, cid))
-			id++
-		}
-	}
-	for i := 0; i < len(kms); i += store.MaxUpsertBatch {
-		end := min(i+store.MaxUpsertBatch, len(kms))
-		if _, err := st.UpsertKillmails(ctx, kms[i:end]); err != nil {
-			b.Fatal(err)
-		}
-	}
 	svc := NewService(fakeResolver{chars: chars}, st, snap, func() time.Time { return testNow })
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if _, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// cardLatencyBudget is twice the design's one-second target for a
+// 100-capsuleer scan with warm caches, to absorb slow CI runners.
+const cardLatencyBudget = 2 * time.Second
+
+// TestCardLatencyBudget fails when the median of 5 warm 100-capsuleer cards
+// over a year of seeded killmails takes longer than cardLatencyBudget.
+func TestCardLatencyBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("seeds 300k killmails")
+	}
+	if raceEnabled {
+		t.Skip("timing is meaningless under -race; CI runs this without it")
+	}
+	st, snap, names, chars := seedYear(t)
+	ctx := context.Background()
+	svc := NewService(fakeResolver{chars: chars}, st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()) // warm-up
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(card.Rows) != len(names) {
+		t.Fatalf("card has %d rows, want %d", len(card.Rows), len(names))
+	}
+	var took []time.Duration
+	for i := 0; i < 5; i++ {
+		start := time.Now()
+		if _, err := svc.Card(ctx, names, sysJita, threat.DefaultSettings()); err != nil {
+			t.Fatal(err)
+		}
+		took = append(took, time.Since(start))
+	}
+	sorted := append([]time.Duration(nil), took...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	t.Logf("100-capsuleer card times: %v (median %v)", took, sorted[2])
+	if sorted[2] > cardLatencyBudget {
+		t.Fatalf("median card time %v is over the %v budget", sorted[2], cardLatencyBudget)
 	}
 }
 
