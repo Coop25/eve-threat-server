@@ -567,13 +567,83 @@ function setShowLow(on) {
 function onDetailClick(e) {
   const target = /** @type {HTMLElement} */ (e.target);
   const badge = /** @type {HTMLElement | null} */ (target.closest("[data-breakdown]"));
-  if (badge) openBadgeBreakdown(badge);
+  const menu = /** @type {HTMLElement | null} */ (target.closest("[data-standing-menu]"));
+  if (menu) openStandingMenu(menu);
+  else if (badge) openBadgeBreakdown(badge);
   else if (target.closest("#drv-more")) toggleDrivers();
   else if (target.closest("#more-low")) setShowLow(true);
   else if (target.closest("#below")) {
     const wrap = byId("tbl-wrap");
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (wrap) wrap.scrollBy({ top: wrap.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  }
+}
+
+// ---------- blue / watch row menu (#standing-pop) ----------
+
+/** The row menu button the open menu belongs to. @type {HTMLElement | null} */
+let standingFor = null;
+
+/**
+ * Opens the blue / watch menu for a row of the shown card (standings.js
+ * builds it), or closes it when it is already open for that row.
+ * @param {HTMLElement} btn
+ */
+function openStandingMenu(btn) {
+  const pop = byId("standing-pop");
+  if (!pop) return;
+  if (standingFor === btn && !pop.hidden) {
+    closeStandingMenu();
+    return;
+  }
+  const card = state.selected == null ? null : state.cards.get(state.selected);
+  const row = card && (card.rows || []).find((/** @type {any} */ r) => String(r.character_id) === btn.dataset.standingMenu);
+  if (!row) return;
+  const canServer = Boolean(state.me && state.me.permissions && state.me.permissions.can_manage_users);
+  pop.innerHTML = renderStandingMenu(row, canServer);
+  pop.hidden = false;
+  standingFor = btn;
+  btn.setAttribute("aria-expanded", "true");
+  positionFloating(pop, btn.getBoundingClientRect());
+  const first = /** @type {HTMLElement | null} */ (pop.querySelector("select"));
+  if (first) first.focus();
+  const form = /** @type {HTMLFormElement} */ (pop.querySelector("form"));
+  form.addEventListener("submit", (e) => e.preventDefault());
+  form.addEventListener("click", (e) => {
+    const act = /** @type {HTMLElement} */ (e.target).closest("[data-standing-act]");
+    if (act) void applyStanding(row, form, /** @type {HTMLElement} */ (act).dataset.standingAct || "");
+  });
+}
+
+function closeStandingMenu() {
+  const pop = byId("standing-pop");
+  if (pop) pop.hidden = true;
+  if (standingFor) {
+    standingFor.setAttribute("aria-expanded", "false");
+    if (document.body.contains(standingFor)) standingFor.focus();
+  }
+  standingFor = null;
+}
+
+/**
+ * Sends a menu action. The server reconnects this page (lists_changed) so
+ * the cards rescore with the new lists.
+ * @param {any} row @param {HTMLFormElement} form @param {string} act
+ */
+async function applyStanding(row, form, act) {
+  const f = /** @type {any} */ (form.elements);
+  const scope = form.querySelector('input[name="scope"]:checked');
+  const values = {
+    target: f.target.value, level: f.level.value, note: f.note.value,
+    scope: scope ? /** @type {HTMLInputElement} */ (scope).value : "personal",
+  };
+  const req = standingRequest(row, values, act);
+  try {
+    await api(req.url, { method: req.method, body: req.body });
+    closeStandingMenu();
+    notify(act === "remove" ? "Removed from the list." : act === "blue" ? "Marked blue." : "Added to the watchlist.");
+  } catch (e) {
+    notify("List not changed: " + /** @type {Error} */ (e).message, true);
   }
 }
 
@@ -1026,6 +1096,9 @@ function connect() {
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
+  // A blue or watch list changed: the server closes the stream; reopen it at
+  // once (not after EventSource's retry delay) to be scored with the lists.
+  es.addEventListener("lists_changed", () => connect());
   // Someone joined or left this channel: refresh the member list.
   es.addEventListener("members_changed", () => void loadSession());
   es.addEventListener("error", () => {
@@ -1191,6 +1264,13 @@ async function start() {
   byId("tiles-toggle").addEventListener("click", toggleCollapsed);
   const detail = byId("detail");
   detail.addEventListener("click", onDetailClick);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && standingFor) closeStandingMenu();
+  });
+  document.addEventListener("click", (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (standingFor && !t.closest("#standing-pop") && !t.closest("[data-standing-menu]")) closeStandingMenu();
+  });
   detail.addEventListener("change", (e) => {
     const t = /** @type {HTMLInputElement} */ (e.target);
     if (t.id === "low-tg") setShowLow(t.checked);

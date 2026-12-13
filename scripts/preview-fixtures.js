@@ -114,6 +114,8 @@
       zkill_url: zkill("character", charId),
       corp_zkill_url: corpId ? zkill("corporation", corpId) : "",
       alliance_zkill_url: allyId ? zkill("alliance", allyId) : "",
+      corporation_id: corpId, alliance_id: allyId,
+      standing: t.standing,
     };
   }
 
@@ -190,6 +192,10 @@
         threat("Vexa Morrow", "Black Lantern Syndicate", "Umbral Compact", 41, 0, "2h", "high", ["hunter"]),
         threat("Ashen Kirov", "Black Lantern Syndicate", "Umbral Compact", 28, 1, "19h", "high", ["hunter"]),
         threat("Ilse Varan", "Ninth Ledger", "Cold Meridian", 7, 0, "3d", "caution"),
+        Object.assign(threat("Sorrel Quade", "Ninth Ledger", "", 0, 0, null, "high"),
+          { standing: { standing: "watch", level: "high", note: "known Tama gank alt", scope: "server", kind: "character" } }),
+        Object.assign(threat("Lia Brenn", "Harlequin Holdings", "", 12, 0, "4h", "low"),
+          { standing: { standing: "blue", note: "corp mate", scope: "server", kind: "corporation" } }),
         threat("Drask Oyelaran", "Kessel Drift Industries", "", 2, 2, "5d", "caution", ["ganker"]),
         threat("Nyx Calloway", "Unknown corporation", "", 0, 0, null, "unknown"),
         threat("Tobben Hask", "Pator Tech School", "", 0, 0, null, "unknown"),

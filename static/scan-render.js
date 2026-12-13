@@ -52,6 +52,8 @@ function scannedBy(scan, meId) {
  */
 function compareRows(a, b) {
   if (Boolean(a.pending) !== Boolean(b.pending)) return a.pending ? 1 : -1;
+  // Blue capsuleers (standings.js) sink below everyone still scored.
+  if (isBlueRow(a) !== isBlueRow(b)) return isBlueRow(a) ? 1 : -1;
   const la = LEVEL_RANK[a.level] ?? 1;
   const lb = LEVEL_RANK[b.level] ?? 1;
   if (la !== lb) return lb - la;
@@ -367,6 +369,7 @@ function renderRow(row, raisedFrom, settings, extra) {
   let tags = "";
   if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
   if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
+  if (isWatchedRow(row)) tags += '<span class="tag tag-watch"' + tipAttr(escapeHtml(markText(row.standing))) + ">watch</span>";
   if (raisedFrom) tags += '<span class="raised-tag"' + tipAttr(raisedTip(row, raisedFrom, (extra && extra.systemName) || "this system", now)) + ">&#9650; Raised</span>";
 
   const orgText = [row.corp_name, row.alliance_name].filter(Boolean).join(" · ");
@@ -388,8 +391,11 @@ function renderRow(row, raisedFrom, settings, extra) {
     last = '<span class="' + (hot ? "last-hot" : "") + '">' + ageTime(row.last_kill, now) + "</span>";
   }
 
-  return '<tr class="row-' + level + (raisedFrom ? " raised" : "") + '" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
-    '<td class="c-name">' + name + tags + "</td>" +
+  const menu = !unknown && Number(row.character_id) > 0
+    ? '<button type="button" class="row-menu" data-standing-menu="' + escapeHtml(row.character_id) + '" aria-haspopup="dialog" title="Mark blue or watch">&#8943;</button>'
+    : "";
+  return '<tr class="row-' + level + (isBlueRow(row) ? " row-blue" : "") + (raisedFrom ? " raised" : "") + '" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
+    '<td class="c-name">' + name + tags + menu + "</td>" +
     '<td class="c-org">' + org + "</td>" +
     num(row.kills) + num(row.ganks) +
     "<td>" + last + "</td>" +
@@ -406,6 +412,9 @@ function renderRow(row, raisedFrom, settings, extra) {
  */
 function levelBadge(row, level, unknown) {
   const id = Number(row.character_id) || 0;
+  if (isBlueRow(row) && id > 0) {
+    return '<button type="button" class="lvl lvl-blue" data-breakdown="' + id + '" aria-haspopup="dialog"' + tipAttr(escapeHtml(markText(row.standing))) + ">BLUE</button>";
+  }
   if (unknown || id <= 0) return '<span class="lvl lvl-' + level + '"' + tipAttr(levelTip(row)) + ">" + LEVEL_LABEL[level] + "</span>";
   return '<button type="button" class="lvl lvl-' + level + '" data-breakdown="' + id + '" aria-haspopup="dialog"' + tipAttr(levelTip(row)) + ">" +
     LEVEL_LABEL[level] + "</button>";
