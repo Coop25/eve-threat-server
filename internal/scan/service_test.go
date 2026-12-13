@@ -588,3 +588,32 @@ func TestCardWithProgressReportsStages(t *testing.T) {
 		}
 	}
 }
+
+func TestRowsCarryAffiliationIDs(t *testing.T) {
+	st, snap := newEnv(t)
+	r := fakeResolver{chars: map[string]store.Character{
+		"bob hunter": {ID: 1001, Name: "Bob Hunter", CorporationID: hunterCorp, AllianceID: 7000},
+	}}
+	svc := NewService(r, st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(context.Background(), []string{"Bob Hunter"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := card.Rows[0]; row.CorporationID != hunterCorp || row.AllianceID != 7000 {
+		t.Fatalf("row ids = %d/%d, want %d/7000", row.CorporationID, row.AllianceID, hunterCorp)
+	}
+}
+
+func TestCardAppliesLists(t *testing.T) {
+	st, snap := newEnv(t)
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	set := threat.DefaultSettings()
+	set.Lists = &threat.Lists{Characters: map[int64]threat.Mark{1001: {Standing: threat.StandingBlue}}}
+	card, err := svc.Card(context.Background(), []string{"Bob Hunter"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := card.Rows[0].Standing; s == nil || s.Standing != threat.StandingBlue {
+		t.Fatalf("standing = %+v, want blue", s)
+	}
+}

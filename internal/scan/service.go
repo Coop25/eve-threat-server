@@ -93,6 +93,10 @@ type Row struct {
 	ZkillURL         string `json:"zkill_url"`
 	CorpZkillURL     string `json:"corp_zkill_url"`
 	AllianceZkillURL string `json:"alliance_zkill_url"`
+	// CorporationID and AllianceID let the page mark the corp or alliance
+	// blue or watched; 0 when unknown or none.
+	CorporationID int64 `json:"corporation_id,omitempty"`
+	AllianceID    int64 `json:"alliance_id,omitempty"`
 }
 
 // Watch lists the IDs on a card.
@@ -285,6 +289,7 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 		row := Row{PilotScore: card.Result.Pilots[i], Pending: isPending[i]}
 		if p.Resolved {
 			row.ZkillURL = zkillURL("character", p.CharacterID)
+			row.CorporationID, row.AllianceID = p.CorporationID, p.AllianceID
 			row.CorpName, row.CorpZkillURL = ent[p.CorporationID], zkillURL("corporation", p.CorporationID)
 			row.AllianceName, row.AllianceZkillURL = ent[p.AllianceID], zkillURL("alliance", p.AllianceID)
 		}
