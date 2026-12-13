@@ -271,8 +271,8 @@ func TestResolverRefreshesStaleAffiliation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Within the hour: no affiliation request.
-	now = now.Add(30 * time.Minute)
+	// Within the TTL: no affiliation request.
+	now = now.Add(23 * time.Hour)
 	affBefore := f.count("/characters/affiliation/")
 	if _, _, err := r.Resolve(ctx, []string{"Alice Pilot"}); err != nil {
 		t.Fatal(err)
@@ -281,11 +281,11 @@ func TestResolverRefreshesStaleAffiliation(t *testing.T) {
 		t.Fatal("fresh affiliation was refreshed")
 	}
 
-	// Past the hour: she moved corps and left the alliance.
+	// Past the TTL: she moved corps and left the alliance.
 	f.mu.Lock()
 	f.affs[1] = [2]int64{11, 0}
 	f.mu.Unlock()
-	now = now.Add(45 * time.Minute)
+	now = now.Add(2 * time.Hour)
 	found, _, err := r.Resolve(ctx, []string{"Alice Pilot"})
 	if err != nil || len(found) != 1 {
 		t.Fatalf("found %+v err %v", found, err)
@@ -324,7 +324,7 @@ func TestResolverESIDownServesStaleCache(t *testing.T) {
 	f.mu.Lock()
 	f.status = http.StatusBadGateway
 	f.mu.Unlock()
-	now = now.Add(2 * time.Hour)
+	now = now.Add(25 * time.Hour)
 	found, unresolved, err := r.Resolve(ctx, []string{"Alice Pilot", "Bob"})
 	if err != nil || len(found) != 1 || found[0].CorporationID != 10 || len(unresolved) != 1 {
 		t.Fatalf("found %+v unresolved %v err %v", found, unresolved, err)
@@ -395,7 +395,7 @@ func TestResolverCachedMakesNoESICall(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Hours later the affiliation is stale; Cached still uses it as it is.
-	now = now.Add(5 * time.Hour)
+	now = now.Add(25 * time.Hour)
 	before := f.total()
 	found, missing, err := r.Cached(ctx, []string{"Ghost", "alice pilot", "ALICE PILOT", "ghost", "Bob"})
 	if err != nil {

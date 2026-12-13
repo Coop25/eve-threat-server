@@ -420,3 +420,54 @@ func TestLabelMatchRate(t *testing.T) {
 		t.Fatalf("ganked=%v padding=%v nGanked=%d nPadding=%d", ganked, padding, nGanked, nPadding)
 	}
 }
+
+func TestUpsertRefreshesCachedAffiliations(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	checked := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+	if err := s.SaveCharacters(ctx, []Character{
+		{ID: 9, Name: "Victim", CorporationID: 1, AffiliationCheckedAt: checked},
+		{ID: 11, Name: "Hunter", CorporationID: 1, AllianceID: 2, AffiliationCheckedAt: checked},
+		{ID: 12, Name: "Fresh", CorporationID: 1, AffiliationCheckedAt: checked.Add(3 * time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	older, newer := checked.Add(time.Hour), checked.Add(2*time.Hour)
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		testKM(2, newer, killmail.SourceLive, nil,
+			killmail.Attacker{CharacterID: 11, CorporationID: 111, AllianceID: 0},
+			killmail.Attacker{CharacterID: 12, CorporationID: 120},
+			killmail.Attacker{CharacterID: 13, CorporationID: 130}),
+		testKM(1, older, killmail.SourceLive, nil,
+			killmail.Attacker{CharacterID: 11, CorporationID: 110, AllianceID: 1100}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hunter takes the newest kill's affiliation and its time.
+	c, _, err := s.CharacterByID(ctx, 11)
+	if err != nil || c.CorporationID != 111 || c.AllianceID != 0 || !c.AffiliationCheckedAt.Equal(newer) {
+		t.Fatalf("hunter %+v err %v", c, err)
+	}
+	// The victim moves too (testKM's victim is 9 in corp 90, alliance 900).
+	if c, _, _ := s.CharacterByID(ctx, 9); c.CorporationID != 90 || c.AllianceID != 900 || !c.AffiliationCheckedAt.Equal(newer) {
+		t.Fatalf("victim %+v", c)
+	}
+	// A check newer than the kill is kept.
+	if c, _, _ := s.CharacterByID(ctx, 12); c.CorporationID != 1 {
+		t.Fatalf("fresh overwritten: %+v", c)
+	}
+	// Characters the cache does not know are not added.
+	if _, ok, _ := s.CharacterByID(ctx, 13); ok {
+		t.Fatal("uncached character was inserted")
+	}
+
+	// A later backfill of an older kill does not move anyone back.
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{testKM(3, older, killmail.SourceArchive, nil,
+		killmail.Attacker{CharacterID: 11, CorporationID: 110})}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := s.CharacterByID(ctx, 11); c.CorporationID != 111 {
+		t.Fatalf("older kill applied: %+v", c)
+	}
+}

@@ -9,7 +9,10 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
-const affiliationTTL = time.Hour
+// affiliationTTL is how long a character's corporation and alliance are
+// trusted before ESI is asked again. Ingested killmails restart it (see
+// store.UpsertKillmailsTx), so active characters rarely need the call.
+const affiliationTTL = 24 * time.Hour
 
 // Resolver resolves character names using the cache first and ESI for misses.
 type Resolver struct {
