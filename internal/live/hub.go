@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,6 +125,46 @@ type entry struct {
 	allies  map[int64]struct{}
 	pending bool   // a re-score is scheduled
 	seq     uint64 // scorings started for this generation
+
+	// The difference from the previous live scan of this system, stamped
+	// on every card of this scan; ids maps lower-case names on the latest
+	// scored card to character IDs, for the next scan's Left list.
+	compared bool
+	arrived  []string
+	left     []scan.Departed
+	ids      map[string]int64
+}
+
+// stamp copies the entry's scan difference onto a card about to be sent.
+func (e *entry) stamp(c *scan.Card) {
+	c.Compared, c.Arrived, c.Left = e.compared, e.arrived, e.left
+}
+
+// diffScans returns the names in next but not prev (as spelled in next) and
+// those in prev but not next (with their IDs from ids), comparing case-
+// insensitively and keeping each list in scan order without duplicates.
+func diffScans(prev, next []string, ids map[string]int64) (arrived []string, left []scan.Departed) {
+	inPrev := make(map[string]bool, len(prev))
+	for _, n := range prev {
+		inPrev[strings.ToLower(n)] = true
+	}
+	inNext := make(map[string]bool, len(next))
+	for _, n := range next {
+		k := strings.ToLower(n)
+		if !inNext[k] && !inPrev[k] {
+			arrived = append(arrived, n)
+		}
+		inNext[k] = true
+	}
+	seen := make(map[string]bool, len(prev))
+	for _, n := range prev {
+		k := strings.ToLower(n)
+		if !inNext[k] && !seen[k] {
+			left = append(left, scan.Departed{Name: n, CharacterID: ids[k]})
+		}
+		seen[k] = true
+	}
+	return arrived, left
 }
 
 func (e *entry) setWatch(w scan.Watch) {
@@ -316,6 +357,12 @@ func (h *Hub) putLocked(k cardKey, sc store.Scan) *entry {
 	if old := h.cards[k]; old != nil {
 		// Keep the old IDs until the new card is scored.
 		e.chars, e.corps, e.allies = old.chars, old.corps, old.allies
+		// Compare with the previous scan only while it was still live: a
+		// stale one would mark everybody as new.
+		if newer(sc, old.scan) && sc.CreatedAt.Sub(old.scan.CreatedAt) < h.ttl {
+			e.compared = true
+			e.arrived, e.left = diffScans(old.scan.PilotNames, sc.PilotNames, old.ids)
+		}
 	}
 	h.cards[k] = e
 	return e
@@ -532,6 +579,12 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 	for _, r := range cards {
 		if r.err == nil {
 			e.setWatch(r.card.Watch)
+			e.ids = make(map[string]int64, len(r.card.Rows))
+			for _, row := range r.card.Rows {
+				if row.Resolved && row.CharacterID != 0 {
+					e.ids[strings.ToLower(row.Name)] = row.CharacterID
+				}
+			}
 			first, ok = r.card, true
 			break
 		}
@@ -548,6 +601,7 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 		lvl := r.card.Result.Verdict.Level
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: lvl, final: true}
 		card, scn := r.card, sc
+		e.stamp(&card)
 		h.sendLocked(s, Event{
 			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
 			Raised: prev.final && threat.Rank(lvl) > threat.Rank(prev.level),
@@ -599,6 +653,7 @@ func (h *Hub) deliverPartial(ctx context.Context, k cardKey, gen uint64, sc stor
 		}
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: prev.level, final: prev.final}
 		card, scn := r.card, sc
+		e.stamp(&card)
 		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
 	}
 }
