@@ -122,6 +122,8 @@ services:
         if [ "$$keep" -lt 1 ]; then
           echo "backup: ETS_BACKUP_KEEP must be 1 or more (got '$${ETS_BACKUP_KEEP:-}')"; exit 1
         fi
+        # Shell arithmetic reads 08 as bad octal: drop leading zeros.
+        hour=$$(expr "$$hour" + 0); keep=$$(expr "$$keep" + 0)
         rm -f "$$dir"/*.partial
         run_backup() {
           f="$$dir/ets-$$(date -u +%Y%m%d-%H%M%S).dump"

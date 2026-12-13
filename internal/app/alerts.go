@@ -37,8 +37,12 @@ func startAlerts(w workers, cfg config.Config, st *store.Store, zc *zkill.Client
 				s.BanReason = reason
 			}
 		}
-		if is.LastSuccess != nil {
-			s.LastSuccess = *is.LastSuccess
+		// A quiet feed (EVE downtime) commits no kills but still reaches
+		// its head: either counts as progress.
+		for _, t := range []*time.Time{is.LastSuccess, is.CaughtUpAt} {
+			if t != nil && t.After(s.LastSuccess) {
+				s.LastSuccess = *t
+			}
 		}
 		for _, g := range gaps {
 			s.Gaps = append(s.Gaps, alerts.Gap{ID: g.ID, Start: g.Start, End: g.End})

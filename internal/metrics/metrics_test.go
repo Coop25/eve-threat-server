@@ -145,3 +145,25 @@ func TestDuplicateNamePanics(t *testing.T) {
 	r.Gauge("ets_dup", "D.")
 	r.Counter("ets_dup", "D.")
 }
+
+// Review fix: slow callbacks share one scrape deadline instead of each
+// getting a full timeout in turn.
+func TestSlowGaugesShareOneDeadline(t *testing.T) {
+	r := NewRegistry()
+	r.funcTimeout = 300 * time.Millisecond
+	for _, n := range []string{"ets_s1", "ets_s2", "ets_s3"} {
+		r.GaugeFunc(n, "Slow.", nil, func(ctx context.Context) ([]Sample, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	}
+	r.GaugeFunc("ets_fast", "Fast.", nil, func(context.Context) ([]Sample, error) { return []Sample{{Value: 1}}, nil })
+	start := time.Now()
+	body := scrape(t, r)
+	if d := time.Since(start); d > 600*time.Millisecond {
+		t.Fatalf("scrape took %v; three slow gauges must share one 300ms deadline", d)
+	}
+	if !strings.Contains(body, "ets_fast 1\n") {
+		t.Fatalf("fast gauge missing:\n%s", body)
+	}
+}

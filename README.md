@@ -189,12 +189,14 @@ is a fraction of the database's size (see Disk usage below); check with
 once to test the setup without waiting for the night.
 
 Rebuilding a year of history from zKillboard takes days and loads their
-servers, so restoring a dump is much the better path. To restore:
+servers, so restoring a dump is much the better path. The `backup` service
+already has the database login and the dumps, so restore through it (list
+them first with `docker compose exec backup ls /backups`):
 
 ```sh
 docker compose stop app
-docker compose exec -T postgres pg_restore --clean --if-exists \
-  -U "${POSTGRES_USER:-ets}" -d "${POSTGRES_DB:-ets}" < ets-20261213-030000.dump
+docker compose run --rm --no-deps --entrypoint pg_restore backup \
+  --clean --if-exists -d "${POSTGRES_DB:-ets}" /backups/ets-20261213-030000.dump
 docker compose start app
 ```
 
@@ -209,9 +211,12 @@ there, once each time a condition starts and once when it clears:
 
 - **zKillboard ban**: zKillboard answered HTTP 403 and all zKill traffic is
   stopped (see Data health above for what to do).
-- **Stalled live feed**: no successful live fetch for `ETS_ALERT_STALL`
-  (default 15 minutes). Not sent while banned, or before the feed has ever
-  run.
+- **Stalled live feed**: the live feed has made no progress (no new kill
+  stored, and not caught up to the feed's head) for `ETS_ALERT_STALL`
+  (default 15 minutes). A quiet feed during EVE downtime still counts as
+  caught up. Not sent while banned, before the feed has ever run, or for
+  time the app itself was down: silence is counted from its start at the
+  earliest.
 - **Ingest gap**: a stretch the live feed missed was recorded; another message
   says when all gaps are backfilled.
 

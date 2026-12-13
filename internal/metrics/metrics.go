@@ -205,9 +205,9 @@ func (g *gaugeFunc) write(ctx context.Context, b *strings.Builder) error {
 }
 
 // GaugeFunc registers a gauge whose samples fn computes on every scrape.
-// fn gets a context bounded by the registry's timeout (5 s); when it fails
-// the gauge is left out of that scrape and the failure is counted in
-// ets_metrics_scrape_errors_total.
+// All callbacks of a scrape run concurrently under one deadline (5 s); when
+// fn fails or overruns it, the gauge is left out of that scrape and the
+// failure is counted in ets_metrics_scrape_errors_total.
 func (r *Registry) GaugeFunc(name, help string, labels []string, fn func(ctx context.Context) ([]Sample, error)) {
 	r.add(name, help, "gauge", &gaugeFunc{name: name, labels: labels, fn: fn})
 }
@@ -281,23 +281,31 @@ func (r *Registry) render(ctx context.Context) string {
 	r.mu.Unlock()
 	sort.Slice(fams, func(i, j int) bool { return fams[i].name < fams[j].name })
 
-	// Callback gauges run first, so their failures are in this scrape's
-	// error counter.
+	// Callback gauges run first, all at once under one shared deadline, so
+	// a hung database costs one timeout per scrape, not one per gauge.
 	parts := make(map[string]string, len(fams))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	fctx, cancel := context.WithTimeout(ctx, r.funcTimeout)
+	defer cancel()
 	for _, f := range fams {
 		if _, ok := f.c.(*gaugeFunc); !ok {
 			continue
 		}
-		var b strings.Builder
-		fctx, cancel := context.WithTimeout(ctx, r.funcTimeout)
-		err := f.c.write(fctx, &b)
-		cancel()
-		if err != nil {
-			r.scrapeErrs.Inc(f.name)
-			continue
-		}
-		parts[f.name] = b.String()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var b strings.Builder
+			if err := f.c.write(fctx, &b); err != nil {
+				r.scrapeErrs.Inc(f.name)
+				return
+			}
+			mu.Lock()
+			parts[f.name] = b.String()
+			mu.Unlock()
+		}()
 	}
+	wg.Wait()
 
 	var out strings.Builder
 	for _, f := range fams {

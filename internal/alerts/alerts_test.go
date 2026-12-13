@@ -187,3 +187,36 @@ func TestAdminURLAppended(t *testing.T) {
 		t.Fatalf("sent %q", r.n.texts)
 	}
 }
+
+// Review fix: a ban that starts while the feed is stalled must not send a
+// false "current again".
+func TestBanAfterStallSendsNoFalseRecovery(t *testing.T) {
+	r := newRig("")
+	r.now = t0.Add(20 * time.Minute)
+	r.check(t)
+	r.state.Banned = true
+	r.check(t)
+	for _, s := range r.n.texts {
+		if strings.Contains(s, "current again") {
+			t.Fatalf("false recovery: %q", r.n.texts)
+		}
+	}
+	if len(r.n.texts) != 2 {
+		t.Fatalf("want stall then ban: %q", r.n.texts)
+	}
+}
+
+// Review fix: silence before this process started is downtime, not a stall.
+func TestNoStallRightAfterStart(t *testing.T) {
+	r := newRig("")
+	r.state.LastSuccess = t0.Add(-2 * time.Hour) // the server was down
+	r.check(t)
+	if len(r.n.texts) != 0 {
+		t.Fatalf("stall right after start: %q", r.n.texts)
+	}
+	r.now = t0.Add(16 * time.Minute)
+	r.check(t)
+	if len(r.n.texts) != 1 || !strings.Contains(r.n.texts[0], "no success for 16m") {
+		t.Fatalf("stall measured from start: %q", r.n.texts)
+	}
+}

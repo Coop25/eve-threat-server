@@ -20,10 +20,10 @@ type Gap struct {
 type State struct {
 	Banned        bool
 	BanReason     string
-	LiveOn        bool // this process runs the live ingester
-	HasCheckpoint bool // the live feed has succeeded at least once
-	LastSuccess   time.Time
-	Gaps          []Gap // open ingest gaps
+	LiveOn        bool      // this process runs the live ingester
+	HasCheckpoint bool      // the live feed has succeeded at least once
+	LastSuccess   time.Time // last time the feed made progress (a kill, or reaching its head)
+	Gaps          []Gap     // open ingest gaps
 }
 
 // Notifier delivers one message.
@@ -51,6 +51,7 @@ type Watcher struct {
 	n   Notifier
 	o   Options
 
+	start           time.Time // silence before this is downtime, not a stall
 	banned, stalled bool
 	gaps            map[int64]bool // open gaps already announced
 }
@@ -60,7 +61,7 @@ func NewWatcher(src func(context.Context) (State, error), n Notifier, o Options)
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Watcher{src: src, n: n, o: o, gaps: map[int64]bool{}}
+	return &Watcher{src: src, n: n, o: o, start: o.Now(), gaps: map[int64]bool{}}
 }
 
 // Check reads the state once and sends a message for each change. When the
@@ -84,9 +85,17 @@ func (w *Watcher) Check(ctx context.Context) error {
 		}
 	}
 
-	silent := w.o.Now().Sub(s.LastSuccess)
-	stalled := s.LiveOn && s.HasCheckpoint && !s.Banned && silent > w.o.Stall
-	if stalled != w.stalled {
+	// While banned the stall state is left alone: the ban message covers it,
+	// and "current again" would be false. Silence is counted from this
+	// process's start at the earliest, so a restart after downtime is not a
+	// stall.
+	since := s.LastSuccess
+	if w.start.After(since) {
+		since = w.start
+	}
+	silent := w.o.Now().Sub(since)
+	stalled := s.LiveOn && s.HasCheckpoint && silent > w.o.Stall
+	if !s.Banned && stalled != w.stalled {
 		w.stalled = stalled
 		if stalled {
 			w.send(ctx, "stalled", fmt.Sprintf("The live killmail feed has had no success for %s. Scans may miss recent kills.", minutes(silent)))

@@ -30,6 +30,8 @@ EOF
 printf '#!/bin/sh\nexit 1\n' >"$work/bin/sleep"
 chmod +x "$work/bin/pg_dump" "$work/bin/sleep"
 
+# The postgres image's /bin/sh is dash: test with it when it is here.
+shell=$(command -v dash || echo sh)
 fails=0
 fail() {
 	echo "FAIL: $*"
@@ -41,7 +43,7 @@ run() {
 	dir=$1
 	shift
 	env PATH="$work/bin:$PATH" BACKUP_DIR="$dir" ETS_BACKUP_HOUR=3 ETS_BACKUP_KEEP=7 ETS_BACKUP_ON_START=true "$@" \
-		sh "$work/backup.sh" >"$work/out.log" 2>&1
+		"$shell" "$work/backup.sh" >"$work/out.log" 2>&1
 }
 
 count() { ls "$1" | grep -c "$2" || true; }
@@ -82,6 +84,15 @@ grep -q "ETS_BACKUP_HOUR must be 0-23" "$work/out.log" || fail "d: message: $(ca
 if run "$d" ETS_BACKUP_KEEP=0; then fail "d: keep 0 accepted"; fi
 grep -q "ETS_BACKUP_KEEP must be" "$work/out.log" || fail "d: keep message: $(cat "$work/out.log")"
 [ "$(count "$d" '\.dump$')" = 0 ] || fail "d: dumped despite bad settings"
+
+# (e) zero-padded settings (review fix): 08 is a valid hour and keep, not
+# an octal error after validation.
+d="$work/e"
+mkdir -p "$d"
+for i in 1 2 3 4 5 6 7 8 9; do : >"$d/ets-2026010${i}-030000.dump"; done
+run "$d" ETS_BACKUP_HOUR=08 ETS_BACKUP_KEEP=08
+grep -q "next run in" "$work/out.log" || fail "e: did not reach the wait loop: $(cat "$work/out.log")"
+[ "$(count "$d" '\.dump$')" = 8 ] || fail "e: want 8 dumps with keep 08, got: $(ls "$d")"
 
 if [ "$fails" -gt 0 ]; then
 	echo "$fails backup test(s) failed"
