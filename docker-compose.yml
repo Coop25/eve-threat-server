@@ -85,6 +85,68 @@ services:
       retries: 3
       start_period: 15s
 
+  # Nightly pg_dump of the database, keeping the newest ETS_BACKUP_KEEP.
+  # Dumps go to ETS_BACKUP_DIR (a host folder) or, left blank, to the named
+  # volume eve-threat-server-backups. See "Backups" in the README to restore.
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-ets}
+      PGUSER: ${POSTGRES_USER:-ets}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-ets}
+      ETS_BACKUP_HOUR: ${ETS_BACKUP_HOUR:-3}
+      ETS_BACKUP_KEEP: ${ETS_BACKUP_KEEP:-7}
+      ETS_BACKUP_ON_START: ${ETS_BACKUP_ON_START:-false}
+    volumes:
+      - ${ETS_BACKUP_DIR:-ets-backups}:/backups
+    networks: [ets]
+    # Tested by scripts/backup.test.sh, which reads it between the markers.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # backup-script-begin
+        dir="$${BACKUP_DIR:-/backups}"
+        hour="$${ETS_BACKUP_HOUR:-3}"
+        keep="$${ETS_BACKUP_KEEP:-7}"
+        case "$$hour" in ''|*[!0-9]*) hour=99 ;; esac
+        if [ "$$hour" -gt 23 ]; then
+          echo "backup: ETS_BACKUP_HOUR must be 0-23 (got '$${ETS_BACKUP_HOUR:-}')"; exit 1
+        fi
+        case "$$keep" in ''|*[!0-9]*) keep=0 ;; esac
+        if [ "$$keep" -lt 1 ]; then
+          echo "backup: ETS_BACKUP_KEEP must be 1 or more (got '$${ETS_BACKUP_KEEP:-}')"; exit 1
+        fi
+        rm -f "$$dir"/*.partial
+        run_backup() {
+          f="$$dir/ets-$$(date -u +%Y%m%d-%H%M%S).dump"
+          if pg_dump -Fc -f "$$f.partial"; then
+            mv "$$f.partial" "$$f"
+            echo "backup: wrote $$f"
+            ls -1 "$$dir"/ets-*.dump | sort -r | tail -n +$$((keep + 1)) | while read -r old; do
+              rm -f "$$old" && echo "backup: removed $$old"
+            done
+          else
+            rm -f "$$f.partial"
+            echo "backup: pg_dump failed; older dumps kept"
+          fi
+        }
+        [ "$${ETS_BACKUP_ON_START:-false}" = true ] && run_backup
+        while :; do
+          now=$$(date -u +%s)
+          next=$$((now - now % 86400 + hour * 3600))
+          [ "$$next" -le "$$now" ] && next=$$((next + 86400))
+          echo "backup: next run in $$((next - now))s"
+          sleep $$((next - now)) || exit 1
+          run_backup
+        done
+        # backup-script-end
+
   cloudflared:
     image: cloudflare/cloudflared:${CLOUDFLARED_IMAGE_TAG:-2026.10.7}
     restart: unless-stopped
@@ -102,3 +164,5 @@ networks:
 volumes:
   ets-db:
     name: eve-threat-server-db
+  ets-backups:
+    name: eve-threat-server-backups

@@ -171,6 +171,36 @@ rules), then clear it with
 `UPDATE ingest_state SET banned = false, ban_reason = NULL;` and restart the
 app.
 
+### Backups
+
+The `backup` service dumps the database every night at `ETS_BACKUP_HOUR`
+(UTC, default 3) with `pg_dump -Fc` and keeps the newest `ETS_BACKUP_KEEP`
+(default 7) as `ets-YYYYMMDD-HHMMSS.dump`. Each dump is written to a `.partial`
+file and renamed only once complete, and older dumps are rotated out only
+after a success: a failed run logs `backup: pg_dump failed` and leaves them
+alone.
+
+Dumps go to the Docker volume `eve-threat-server-backups` unless
+`ETS_BACKUP_DIR` names a host folder. A volume on the same disk protects
+against a damaged database or a mistaken `DROP`, not a dead disk: for that,
+point `ETS_BACKUP_DIR` at another disk or a synced folder. A compressed dump
+is a fraction of the database's size (see Disk usage below); check with
+`docker compose exec backup ls -lh /backups`. Set `ETS_BACKUP_ON_START=true`
+once to test the setup without waiting for the night.
+
+Rebuilding a year of history from zKillboard takes days and loads their
+servers, so restoring a dump is much the better path. To restore:
+
+```sh
+docker compose stop app
+docker compose exec -T postgres pg_restore --clean --if-exists \
+  -U "${POSTGRES_USER:-ets}" -d "${POSTGRES_DB:-ets}" < ets-20261213-030000.dump
+docker compose start app
+```
+
+The app picks up from the dump's live checkpoint; if that is more than a day
+old, it records the gap and backfills it from the daily archives.
+
 ### Alerts
 
 Set `ETS_ALERT_WEBHOOK_URL` to a Discord channel webhook (channel settings →
