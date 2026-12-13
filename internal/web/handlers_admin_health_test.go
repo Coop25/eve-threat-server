@@ -176,6 +176,10 @@ func TestAdminHealthShape(t *testing.T) {
 		lb["padding_sample"] != float64(340) || lb["sample"] != float64(460) {
 		t.Fatalf("labels = %v", lb)
 	}
+	// Padding is 88% over 340 kills: cards warn. (Ganks: 120 kills is too few.)
+	if lb["cards_warn"] != true {
+		t.Fatalf("cards_warn = %v, want true", lb["cards_warn"])
+	}
 	if got["enrichment"].(map[string]any)["queued"] != float64(7) {
 		t.Fatalf("enrichment = %v", got["enrichment"])
 	}

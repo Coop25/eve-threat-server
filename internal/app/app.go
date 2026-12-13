@@ -98,6 +98,9 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		}
 		return err
 	})
+	w.every("label quality", labelQualityEvery, func(ctx context.Context) error {
+		return refreshLabelQuality(ctx, st, cards.SetLabelQuality, time.Now())
+	})
 	w.every("scan pruning", pruneEvery, func(ctx context.Context) error {
 		return st.PruneScans(ctx, time.Now().Add(-scanKeep))
 	})

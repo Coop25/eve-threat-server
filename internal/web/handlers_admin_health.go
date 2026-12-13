@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
@@ -57,6 +58,8 @@ type labelStats struct {
 	GankedSample  int     `json:"ganked_sample"`
 	PaddingSample int     `json:"padding_sample"`
 	Sample        int     `json:"sample"`
+	// CardsWarn is true when cards show the estimated-labels warning.
+	CardsWarn bool `json:"cards_warn"`
 }
 
 // labelCache holds the last label stats and refreshes them in the
@@ -92,7 +95,9 @@ func (c *labelCache) refresh(src HealthSource, now time.Time) {
 		log.Printf("health: label match rate: %v", err)
 		return // keep any stale value; retried on a later request
 	}
-	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np}
+	q := scan.LabelQuality{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np}
+	c.stats = &labelStats{GankedMatch: g, PaddingMatch: p, GankedSample: ng, PaddingSample: np, Sample: ng + np,
+		CardsWarn: q.GankedLow() || q.PaddingLow()}
 	c.at = now
 }
 
