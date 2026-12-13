@@ -353,6 +353,75 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	return s
 }
 
+// HasCard reports whether the hub has a live card for the system in the
+// session.
+func (h *Hub) HasCard(sessionID string, systemID int32) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.cards[cardKey{sessionID, systemID}]
+	return e != nil && !h.expired(e.scan, h.clock.Now())
+}
+
+// Seed gives the hub a system's last scan from the store when it has none
+// (after a restart), so the next scan of the system is compared with it. It
+// is not scored or sent; a page that opens scores it as usual.
+func (h *Hub) Seed(sc store.Scan) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	k := cardKey{sc.SessionID, sc.SystemID}
+	if h.stopped || h.cards[k] != nil || h.expired(sc, h.clock.Now()) {
+		return
+	}
+	h.putLocked(k, sc)
+}
+
+// fillLeftIDs looks up, in the name cache, the IDs of capsuleers on the
+// Left list that the base scan had none for (nobody saw it scored, or it was
+// seeded from the store), so their zKillboard links work.
+func (h *Hub) fillLeftIDs(ctx context.Context, k cardKey, gen uint64) {
+	h.mu.Lock()
+	e := h.cards[k]
+	if e == nil || e.gen != gen {
+		h.mu.Unlock()
+		return
+	}
+	var missing []string
+	for _, d := range e.left {
+		if d.CharacterID == 0 {
+			missing = append(missing, d.Name)
+		}
+	}
+	h.mu.Unlock()
+	if len(missing) == 0 {
+		return
+	}
+	c, err := h.src.QuickCard(ctx, missing, k.system, threat.DefaultSettings())
+	if err != nil {
+		log.Printf("live: left IDs (session %s, system %d): %v", k.session, k.system, err)
+		return
+	}
+	ids := make(map[string]int64, len(c.Rows))
+	for _, r := range c.Rows {
+		if r.Resolved && r.CharacterID != 0 {
+			ids[strings.ToLower(r.Name)] = r.CharacterID
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if e = h.cards[k]; e == nil || e.gen != gen {
+		return
+	}
+	// A new slice: cards already sent share the old one.
+	left := make([]scan.Departed, len(e.left))
+	for i, d := range e.left {
+		if d.CharacterID == 0 {
+			d.CharacterID = ids[strings.ToLower(d.Name)]
+		}
+		left[i] = d
+	}
+	e.left = left
+}
+
 func newer(a, b store.Scan) bool {
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.After(b.CreatedAt)
@@ -464,6 +533,7 @@ func (h *Hub) publish(ctx context.Context, k cardKey, gen uint64, sc store.Scan,
 	stop := context.AfterFunc(h.ctx, cancel)
 	defer stop()
 	defer cancel()
+	h.fillLeftIDs(ctx, k, gen)
 	var card scan.Card
 	var ok bool
 	if len(targets) > 0 {

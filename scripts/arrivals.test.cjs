@@ -247,3 +247,27 @@ test("a newer notification for the same system pops up again (renotify)", () => 
   t.ctx.maybeNotify(c, "danger");
   assert.strictEqual(t.made[0].opts.renotify, true);
 });
+
+test("a revoked notification permission stops corner alerts with sound off", () => {
+  const t = notifyApp({ permission: "denied" }); // switch still "1" in storage
+  t.state.settings = { alert_sound: false };
+  t.ctx.onCardEvent(ev(card({ rows: [high("Old", 3)], scan: { id: 1 } })));
+  assert.strictEqual(t.made.length, 0);
+  assert.ok(!t.state.alerts.has(30002813), "no corner alert: nothing would tell the person");
+  assert.strictEqual(notifyApp({ permission: "denied" }).ctx.notifyActive(), false);
+  assert.strictEqual(notifyApp({ api: false }).ctx.notifyActive(), false);
+  assert.strictEqual(notifyApp().ctx.notifyActive(), true);
+});
+
+test("a pending row on a partial card is tagged NEW too", () => {
+  const html = app.renderRow({ character_id: 0, name: "Bob Hunter", pending: true }, undefined, {}, { arrived: new Set(["bob hunter"]) });
+  assert.match(html, /class="row-pending"/);
+  assert.match(html, /Bob Hunter<\/span><span class="tag tag-new"/);
+  assert.doesNotMatch(app.renderRow({ name: "Amy", pending: true }, undefined, {}, { arrived: new Set(["bob hunter"]) }), /tag-new/);
+});
+
+test("the sound switch says dangerous arrivals sound too", () => {
+  const fs = require("node:fs");
+  const html = fs.readFileSync(require("node:path").resolve(__dirname, "../static/index.html"), "utf8");
+  assert.match(html, /id="sound"[^\n]*Sound on danger and dangerous arrivals<\/label>/);
+});

@@ -407,7 +407,7 @@ function raisedTip(row, from, sysName, now) {
  */
 function renderRow(row, raisedFrom, settings, extra) {
   const now = extra && extra.now;
-  if (row.pending) return renderPendingRow(row);
+  if (row.pending) return renderPendingRow(row, extra && extra.arrived);
   const level = levelKey(row.level);
   const unknown = level === "unknown" || row.resolved === false;
 
@@ -465,13 +465,17 @@ function levelBadge(row, level, unknown) {
 
 /**
  * A capsuleer whose name is still being looked up (partial cards): dim, no
- * threat badge, no data yet.
+ * threat badge, no data yet; tagged NEW when they arrived.
  * @param {any} row
+ * @param {Set<string>} [arrived] lower-case names from arrivedSet
  * @returns {string}
  */
-function renderPendingRow(row) {
+function renderPendingRow(row, arrived) {
+  const tag = arrived && arrived.has(String(row.name).toLowerCase())
+    ? '<span class="tag tag-new" title="Not in the previous scan of this system">new</span>'
+    : "";
   return '<tr class="row-pending" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
-    '<td class="c-name"><span class="p-name">' + escapeHtml(row.name) + "</span></td>" +
+    '<td class="c-name"><span class="p-name">' + escapeHtml(row.name) + "</span>" + tag + "</td>" +
     '<td class="c-org"><div class="org">—</div></td>' +
     '<td class="num zero">–</td><td class="num zero">–</td>' +
     '<td><span class="last-none">no data yet</span></td>' +

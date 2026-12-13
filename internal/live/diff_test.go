@@ -149,7 +149,7 @@ func TestPartialCardCarriesDiff(t *testing.T) {
 			return
 		}
 		if ev.Card != nil {
-			t.Skip("no partial card sent for this scan")
+			t.Fatal("no partial card sent for this scan")
 		}
 	}
 }
@@ -186,5 +186,39 @@ func TestSameScanTwiceKeepsDiff(t *testing.T) {
 	ev := next(t, a)
 	if !ev.Card.Compared || fmt.Sprint(ev.Card.Arrived) != "[Alice]" {
 		t.Fatalf("diff lost: compared %v arrived %v", ev.Card.Compared, ev.Card.Arrived)
+	}
+}
+
+// A scan nobody saw scored still gives the next scan's Left list its IDs:
+// they are filled in from the name cache.
+func TestLeftIDsFilledForUnscoredBase(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Zed", "Alice"))
+	s := h.Subscribe("S", viewer("ua"), nil)
+	ev := next(t, s)
+	if fmt.Sprint(ev.Card.Arrived) != "[Alice]" || leftNames(ev.Card) != "[Bob:1]" {
+		t.Fatalf("arrived %v left %s, want [Alice] [Bob:1]", ev.Card.Arrived, leftNames(ev.Card))
+	}
+}
+
+// After a restart the hub has no memory of a system's last scan; Seed gives
+// it one (from the store), so the first new scan is still compared. Seeding
+// a system the hub already has does nothing.
+func TestSeedComparesFirstScanAfterRestart(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	if h.HasCard("S", sysTama) {
+		t.Fatal("fresh hub has a card")
+	}
+	h.Seed(scanOf("S", sysTama, t0, "Bob"))
+	if !h.HasCard("S", sysTama) {
+		t.Fatal("seeded system has no card")
+	}
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Alice"))
+	h.Seed(scanOf("S", sysTama, t0, "Carol")) // already known: ignored
+	s := h.Subscribe("S", viewer("ua"), nil)
+	ev := next(t, s)
+	if !ev.Card.Compared || fmt.Sprint(ev.Card.Arrived) != "[Alice]" || leftNames(ev.Card) != "[Bob:1]" {
+		t.Fatalf("compared %v arrived %v left %s", ev.Card.Compared, ev.Card.Arrived, leftNames(ev.Card))
 	}
 }

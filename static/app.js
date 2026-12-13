@@ -114,6 +114,14 @@ function notifyEnabled() {
   }
 }
 
+/**
+ * Whether notifications can actually show: switched on here and still
+ * allowed by the browser (the person may have revoked it since).
+ */
+function notifyActive() {
+  return notifyEnabled() && typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
 /** @param {boolean} on */
 function setNotifyEnabled(on) {
   try {
@@ -181,7 +189,7 @@ function notificationText(card, reason) {
  * @returns {Notification | null}
  */
 function maybeNotify(card, reason) {
-  if (!reason || !notifyEnabled() || typeof Notification === "undefined" || Notification.permission !== "granted") return null;
+  if (!reason || !notifyActive()) return null;
   const focused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
   if (!document.hidden && focused) return null;
   const t = notificationText(card, reason);
@@ -1097,7 +1105,7 @@ function onCardEvent(data) {
   const event = { card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival };
   const sound = shouldAlert(event, state.settings);
   const reason = alertReason(event);
-  const alert = sound || (reason !== "" && notifyEnabled());
+  const alert = sound || (reason !== "" && notifyActive());
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);
@@ -1315,7 +1323,7 @@ function wireNotifySwitch() {
     if (label) label.hidden = true;
     return;
   }
-  box.checked = notifyEnabled() && Notification.permission === "granted";
+  box.checked = notifyActive();
   box.addEventListener("change", async () => {
     const wanted = box.checked;
     const on = await toggleNotify(wanted);

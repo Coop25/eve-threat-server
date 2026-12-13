@@ -74,12 +74,21 @@ func (s *Server) submitScan(ctx context.Context, userID, text string, systemID i
 	if err != nil {
 		return store.Session{}, err
 	}
+	// After a restart the hub has no previous scan of this system: read it
+	// before this one is stored, so this scan is still compared with it.
+	var prev *store.Scan
+	if !s.deps.Hub.HasCard(cur.ID, systemID) {
+		prev = s.lastScanOf(ctx, cur.ID, systemID)
+	}
 	sc, err := s.deps.Sessions.AddScan(ctx, store.Scan{
 		SessionID: cur.ID, SubmittedBy: userID, ScannerCharacter: character,
 		SystemID: systemID, PilotNames: names, Source: source,
 	})
 	if err != nil {
 		return store.Session{}, err
+	}
+	if prev != nil {
+		s.deps.Hub.Seed(*prev)
 	}
 	// The pages must get the card after this request has answered.
 	publish := s.deps.Hub.BeginScan(sc)
@@ -89,6 +98,22 @@ func (s *Server) submitScan(ctx context.Context, userID, text string, systemID i
 		publish(pctx)
 	}()
 	return cur, nil
+}
+
+// lastScanOf is the session's newest live scan of the system from the
+// store, or nil (none, or the read failed: the scan just goes uncompared).
+func (s *Server) lastScanOf(ctx context.Context, sessionID string, systemID int32) *store.Scan {
+	scans, err := s.deps.Sessions.LatestScansBySystem(ctx, sessionID, s.deps.Now().Add(-s.deps.CardTTL))
+	if err != nil {
+		log.Printf("previous scan (session %s, system %d): %v", sessionID, systemID, err)
+		return nil
+	}
+	for i := range scans {
+		if scans[i].SystemID == systemID {
+			return &scans[i]
+		}
+	}
+	return nil
 }
 
 // writeScanError maps submitScan errors to responses.
