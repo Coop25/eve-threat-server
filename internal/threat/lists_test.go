@@ -161,3 +161,27 @@ func TestSettingsComparableWithLists(t *testing.T) {
 		t.Fatal("not usable as a map key")
 	}
 }
+
+func TestServerWatchBeatsPersonalBlue(t *testing.T) {
+	p := pilot(7, "Spy")
+	p.AllianceID = 600
+	l := &Lists{
+		Characters: map[int64]Mark{7: {Standing: StandingWatch, Level: LevelHigh, Scope: "server", Kind: "character", Note: "awoxer"}},
+		Alliances:  map[int64]Mark{600: {Standing: StandingBlue, Scope: "personal", Kind: "alliance"}},
+	}
+	m, ok := l.MarkFor(p)
+	if !ok || m.Standing != StandingWatch || m.Scope != "server" {
+		t.Fatalf("MarkFor = %+v, want the server watch (a personal blue cannot hide it)", m)
+	}
+	l.Alliances[600] = Mark{Standing: StandingBlue, Scope: "server", Kind: "alliance"}
+	if m, _ := l.MarkFor(p); m.Standing != StandingBlue {
+		t.Fatalf("server blue vs server watch = %+v, want blue", m)
+	}
+	l = &Lists{
+		Characters: map[int64]Mark{7: {Standing: StandingWatch, Level: LevelHigh, Scope: "personal", Kind: "character"}},
+		Alliances:  map[int64]Mark{600: {Standing: StandingBlue, Scope: "server", Kind: "alliance"}},
+	}
+	if m, _ := l.MarkFor(p); m.Standing != StandingBlue {
+		t.Fatalf("server blue vs personal watch = %+v, want blue", m)
+	}
+}

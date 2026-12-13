@@ -164,7 +164,7 @@ Mark friendlies **blue** so they never raise a verdict, and **watch** known thre
 - **Server list:** edited on the Admin page (needs *Can manage users*). It applies to everyone.
 - **Personal list:** edited on your Profile page and seen only by you. It adds to the server list; for the same entity the server entry wins.
 - **On a card:** each row has a `⋯` menu to mark the capsuleer, their corp or their alliance blue or watched. User managers can choose *Everyone* to edit the server list from there.
-- **Blue:** still scored, so their kills show, but Low with a BLUE badge, left out of the "possible fleet" signal, and never driving the verdict or alerts. Blue wins over watched, so an alt in a blue alliance stays quiet.
+- **Blue:** still scored, so their kills show, but Low with a BLUE badge, left out of the "possible fleet" signal, and never driving the verdict or alerts. Blue wins over watched, so an alt in a blue alliance stays quiet. The exception: your personal blue never hides someone the server list watches.
 - **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
 - **When a list changes:** every affected open page reconnects and rescores at once.
 

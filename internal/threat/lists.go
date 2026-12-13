@@ -32,11 +32,13 @@ type Lists struct {
 	Characters, Corporations, Alliances map[int64]Mark
 }
 
-// MarkFor returns the entry that applies to p. Blue wins over watched: any
-// blue entry (the capsuleer's, their corporation's or their alliance's)
-// makes them blue, the most specific one reported. Otherwise the most
-// specific watch entry applies, at the highest level among the matching
-// watch entries. A nil Lists matches nothing.
+// MarkFor returns the entry that applies to p among the capsuleer's, their
+// corporation's and their alliance's. Blue wins over watched, but a
+// personal entry never overrides the server list, so the order is: server
+// blue, server watch, personal blue, personal watch (a personal blue on an
+// alliance cannot hide a capsuleer the server watches). Within a rank the
+// most specific entry is reported; a watch applies at the highest level
+// among the matching watch entries. A nil Lists matches nothing.
 func (l *Lists) MarkFor(p PilotInput) (Mark, bool) {
 	if l == nil {
 		return Mark{}, false
@@ -53,21 +55,36 @@ func (l *Lists) MarkFor(p PilotInput) (Mark, bool) {
 	add(l.Characters, p.CharacterID)
 	add(l.Corporations, p.CorporationID)
 	add(l.Alliances, p.AllianceID)
-	for _, m := range matches {
-		if m.Standing == StandingBlue {
-			return m, true
-		}
-	}
 	if len(matches) == 0 {
 		return Mark{}, false
 	}
 	out := matches[0]
 	for _, m := range matches[1:] {
-		if scoreBands[m.Level][0] > scoreBands[out.Level][0] {
-			out.Level = m.Level
+		if markRank(m) > markRank(out) {
+			out = m
+		}
+	}
+	if out.Standing == StandingWatch {
+		for _, m := range matches {
+			if m.Standing == StandingWatch && scoreBands[m.Level][0] > scoreBands[out.Level][0] {
+				out.Level = m.Level
+			}
 		}
 	}
 	return out, true
+}
+
+// markRank orders entries for MarkFor: server blue, server watch, personal
+// blue, personal watch.
+func markRank(m Mark) int {
+	r := 0
+	if m.Standing == StandingBlue {
+		r = 1
+	}
+	if m.Scope == "server" {
+		r += 2
+	}
+	return r
 }
 
 // markReason is the reason a list entry puts first.

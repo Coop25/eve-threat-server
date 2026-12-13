@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -103,6 +104,8 @@ func normalizeStanding(e StandingEntry) (StandingEntry, error) {
 		return e, fmt.Errorf("%w: name is required", ErrInvalidStanding)
 	case utf8.RuneCountInString(e.Note) > MaxStandingNote:
 		return e, fmt.Errorf("%w: note is longer than %d characters", ErrInvalidStanding, MaxStandingNote)
+	case hasControl(e.Name) || hasControl(e.Note):
+		return e, fmt.Errorf("%w: name and note must not contain control characters", ErrInvalidStanding)
 	}
 	switch e.Standing {
 	case "blue":
@@ -118,6 +121,20 @@ func normalizeStanding(e StandingEntry) (StandingEntry, error) {
 		return e, fmt.Errorf("%w: standing %q, want blue or watch", ErrInvalidStanding, e.Standing)
 	}
 	return e, nil
+}
+
+// hasControl reports whether s holds a control character (or invalid UTF-8,
+// which Postgres would refuse).
+func hasControl(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // PutStanding adds the entry, or updates it when the entity is already on

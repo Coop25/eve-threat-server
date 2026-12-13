@@ -2,6 +2,7 @@ package standings
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/Coop25/eve-threat-server/internal/store"
@@ -70,5 +71,36 @@ func TestCacheIsBounded(t *testing.T) {
 	}
 	if n := c.size(); n > maxCached {
 		t.Fatalf("cache holds %d, want at most %d", n, maxCached)
+	}
+}
+
+func TestListsForKeysDoNotCollide(t *testing.T) {
+	// Under a plain separator-joined key these two lists had the same key.
+	c := NewCache(fakeSource{
+		"a": {{OwnerUserID: "a", Kind: "character", EntityID: 1, Standing: "blue", Note: "x\x1ec2\x1fblue\x1f\x1fpersonal\x1fy"}},
+		"b": {{OwnerUserID: "b", Kind: "character", EntityID: 1, Standing: "blue", Note: "x"}, {OwnerUserID: "b", Kind: "character", EntityID: 2, Standing: "blue", Note: "y"}},
+	})
+	a, _ := c.ListsFor(context.Background(), "a")
+	b, _ := c.ListsFor(context.Background(), "b")
+	if a == b {
+		t.Fatal("different lists share a pointer")
+	}
+}
+
+func TestCacheKeysAreCompact(t *testing.T) {
+	var entries []store.StandingEntry
+	for i := 1; i <= 50; i++ {
+		entries = append(entries, store.StandingEntry{Kind: "character", EntityID: int64(i), Standing: "watch", Level: "high", Note: strings.Repeat("n", 200)})
+	}
+	c := NewCache(fakeSource{"a": entries})
+	if _, err := c.ListsFor(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.by {
+		if len(k) > 64 {
+			t.Fatalf("cache key is %d bytes; keys must be digests so big lists do not pin memory twice", len(k))
+		}
 	}
 }

@@ -4,6 +4,8 @@ package standings
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +22,7 @@ type Source interface {
 
 // maxCached is how many distinct list combinations the cache keeps before it
 // starts over; pointers already handed out stay valid.
-const maxCached = 512
+const maxCached = 128
 
 // Cache hands out one *threat.Lists per distinct content, so viewers whose
 // lists are equal share one pointer and so one scoring in the live hub. It
@@ -104,7 +106,9 @@ func Build(entries []store.StandingEntry) *threat.Lists {
 	return l
 }
 
-// key is a canonical string of the lists' content.
+// key is a digest of the lists' content. Every field is quoted, so no note
+// can make two different lists look alike, and the digest keeps big lists
+// from being held twice (once as maps, once as a key).
 func key(l *threat.Lists) string {
 	var parts []string
 	for _, k := range []struct {
@@ -112,9 +116,11 @@ func key(l *threat.Lists) string {
 		m    map[int64]threat.Mark
 	}{{"c", l.Characters}, {"o", l.Corporations}, {"a", l.Alliances}} {
 		for id, m := range k.m {
-			parts = append(parts, k.kind+strconv.FormatInt(id, 10)+"\x1f"+string(m.Standing)+"\x1f"+string(m.Level)+"\x1f"+m.Scope+"\x1f"+m.Note)
+			parts = append(parts, k.kind+strconv.FormatInt(id, 10)+" "+strconv.Quote(string(m.Standing))+" "+
+				strconv.Quote(string(m.Level))+" "+strconv.Quote(m.Scope)+" "+strconv.Quote(m.Note))
 		}
 	}
 	sort.Strings(parts)
-	return strings.Join(parts, "\x1e")
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return hex.EncodeToString(sum[:])
 }

@@ -20,7 +20,7 @@ The goal: one admin sets the blues once, and nobody's verdict is thrown off by f
 - **Server list.** Managed on the Admin page by users with manage-users permission.
 - **Personal lists.** Managed on the Profile page. Only the owner can see their personal list.
 - **How the lists combine.** For the same entity, the server entry wins. A personal entry can't override it.
-- **Blue beats watched.** If any of a capsuleer's own entry, their corp or their alliance is blue, the capsuleer is blue.
+- **Blue beats watched.** If any of a capsuleer's own entry, their corp or their alliance is blue, the capsuleer is blue. The one exception is that a personal entry never overrides the server list. The full order is: server blue, server watch, personal blue, personal watch. So a personal blue on an alliance can't hide a capsuleer the server watches (decided in the final review).
 - **Adding an entry by name.** Type an exact name and choose capsuleer, corporation or alliance. The server resolves the name through ESI `/universe/ids/`.
 - **Adding an entry from a card.** Each card row gets a small menu with these controls:
   - target: the capsuleer, their corp or their alliance;

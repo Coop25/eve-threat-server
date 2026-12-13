@@ -136,3 +136,16 @@ func TestStandingLimit(t *testing.T) {
 		t.Fatalf("re-put existing = %v", err)
 	}
 }
+
+func TestStandingRejectsControlCharacters(t *testing.T) {
+	s, ctx := standingStore(t)
+	for _, e := range []StandingEntry{
+		{Kind: "character", EntityID: 1, Name: "A", Standing: "blue", Note: "bad\x00note"},
+		{Kind: "character", EntityID: 1, Name: "A", Standing: "blue", Note: "sep\x1fnote"},
+		{Kind: "character", EntityID: 1, Name: "A\x00", Standing: "blue"},
+	} {
+		if _, err := s.PutStanding(ctx, e); !errors.Is(err, ErrInvalidStanding) {
+			t.Fatalf("%q/%q: err = %v, want ErrInvalidStanding", e.Name, e.Note, err)
+		}
+	}
+}
