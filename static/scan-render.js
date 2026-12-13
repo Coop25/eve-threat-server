@@ -176,6 +176,9 @@ function ageTime(iso, now) {
   return '<time class="age" data-age="' + escapeHtml(iso) + '" datetime="' + escapeHtml(iso) + '">' + escapeHtml(formatAge(iso, now)) + "</time>";
 }
 
+/** Danger alerts shown at once; the rest are counted. */
+const MAX_DANGER_ALERTS = 3;
+
 /** @param {any} card */
 function drivingRows(card) {
   const ids = new Set(verdictOf(card).driving || []);
@@ -186,7 +189,7 @@ function drivingRows(card) {
  * One live-system tile; with opts.progress (a scan of it is being scored) it
  * carries a progress bar.
  * @param {any} card
- * @param {{selected: boolean, meId?: string, now?: number, progress?: any}} opts
+ * @param {{selected: boolean, meId?: string, now?: number, progress?: any, alerting?: boolean}} opts
  * @returns {string}
  */
 function renderTile(card, opts) {
@@ -204,7 +207,7 @@ function renderTile(card, opts) {
   const by = scannedBy(card.scan, opts.meId);
   const created = card.scan && card.scan.created_at;
   const who = [by ? "by <b>" + escapeHtml(by) + "</b>" : "", created ? ageTime(created, opts.now) : ""].filter(Boolean).join(" · ");
-  return '<li><button type="button" class="tile v-' + level + '" data-system="' + escapeHtml(card.system_id) + '" aria-current="' + (opts.selected ? "true" : "false") + '">' +
+  return '<li><button type="button" class="tile v-' + level + (opts.alerting ? " alerting" : "") + '" data-system="' + escapeHtml(card.system_id) + '" aria-current="' + (opts.selected ? "true" : "false") + '">' +
     '<span class="t-top"><span class="t-sys">' + escapeHtml(systemName(card)) + "</span>" +
     (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + '</span><span class="t-space">' + escapeHtml(card.space) + "</span>" : "") +
     '<span class="badge">' + VERDICT_LABEL[level] + "</span></span>" +
@@ -214,6 +217,43 @@ function renderTile(card, opts) {
     (opts.progress ? progressBar(opts.progress, "t-prog") : "") +
     '<span class="t-meta"><span>' + who + "</span><span>" + plural(rows.length, "capsuleer") + "</span></span>" +
     "</button></li>";
+}
+
+/**
+ * Corner alerts naming the systems that set off the danger sound, newest
+ * first. Clicking one opens its system; the cross dismisses it.
+ * @param {any[]} cards
+ * @returns {string}
+ */
+function renderDangerAlerts(cards) {
+  const extra = cards.length - MAX_DANGER_ALERTS;
+  return cards.slice(0, MAX_DANGER_ALERTS).map((card) => {
+    const sec = securityOf(card);
+    const id = escapeHtml(card.system_id);
+    const name = escapeHtml(systemName(card));
+    const names = drivingRows(card).map((r) => escapeHtml(r.name)).join(", ");
+    return '<div class="danger-alert"><button type="button" class="da-go" data-alert="' + id + '">' +
+      '<span class="da-top"><span class="da-word">Danger in</span> <b>' + name + "</b>" +
+      (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</span>" +
+      '<span class="da-head">' + escapeHtml(verdictOf(card).headline) + "</span>" +
+      (names ? '<span class="da-names">' + names + "</span>" : "") +
+      '</button><button type="button" class="da-x" data-dismiss="' + id + '" aria-label="Dismiss the alert for ' + name + '">×</button></div>';
+  }).join("") + (extra > 0 ? '<p class="da-more">+' + extra + " more in danger</p>" : "");
+}
+
+/**
+ * The corner's scan status: the scan being scored (or just finished, with
+ * p null) and how many others are running.
+ * @param {string} name system name, "" when the page does not know it
+ * @param {{stage: string, done: number, total: number} | null} p
+ * @param {number} others
+ * @returns {string}
+ */
+function renderScanNow(name, p, others) {
+  const bar = p ? progressBar(p, "sn-prog")
+    : '<span class="sn-prog"><span class="prog" aria-hidden="true"><i style="width:100%"></i></span><span class="prog-l">Done</span></span>';
+  return '<div class="scan-now"><b>' + (p ? "Scanning" : "Scanned") + (name ? " " + escapeHtml(name) : "") + (p ? "…" : "") + "</b>" +
+    (others > 0 ? '<span class="sn-more">+' + others + " more</span>" : "") + bar + "</div>";
 }
 
 /**

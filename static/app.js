@@ -16,6 +16,8 @@ const SETTLE_MS = 2500;
 const AGE_TICK_MS = 5000;
 /** A scan's progress with no news for this long is dropped (its card never came). */
 const PROGRESS_STALE_MS = 60 * 1000;
+/** How long the corner says a scan is done, so a quick scan is still noticed. */
+const SCAN_DONE_MS = 2500;
 
 /**
  * Tab title from the worst verdict across the cards, e.g. "⚠ 2 HIGH · Tama".
@@ -188,6 +190,12 @@ const state = {
   raisedMemory: new Map(),
   /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
   progress: new Map(),
+  /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
+  alerts: new Set(),
+  /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
+  scanDone: null,
+  /** @type {any} */
+  scanDoneTimer: null,
   /** System names seen on cards, for a scanning system that has no card yet. @type {Map<number, string>} */
   systemNames: new Map(),
   collapsed: readCollapsed(),
@@ -239,6 +247,7 @@ function selectSystem(id) {
   if (!state.cards.has(id)) return false;
   state.wanted = id;
   state.selected = id;
+  state.alerts.delete(id);
   renderAll();
   return true;
 }
@@ -325,7 +334,7 @@ function renderTiles(list) {
   const left = ul.scrollLeft;
   const scanning = scanningTiles();
   ul.innerHTML = list.length || scanning
-    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id) })).join("")
+    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id), alerting: state.alerts.has(c.system_id) })).join("")
     : renderSystemsEmpty();
   ul.scrollLeft = left;
   byId("tiles-n").textContent = String(list.length);
@@ -357,11 +366,16 @@ function onTileClick(e) {
   const tile = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".tile"));
   if (!tile) return;
   const id = Number(tile.dataset.system);
-  if (!selectSystem(id)) return;
+  if (selectSystem(id)) showSelected(id);
+}
+
+/** Focuses the tile of the system just opened and brings it and its detail into view. @param {number} id */
+function showSelected(id) {
   const again = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[data-system="' + id + '"]'));
   if (again) {
     again.focus({ preventScroll: true });
-    revealTile(again);
+    if (tilesScrollSideways()) revealTile(again);
+    else again.scrollIntoView({ block: "nearest" });
   }
   // Phones: the detail is below the row; take the reader there.
   if (window.matchMedia("(max-width: 760px)").matches) byId("detail").scrollIntoView({ block: "start" });
@@ -612,7 +626,49 @@ function renderAll() {
   const list = sortSystems([...state.cards.values()]);
   renderTiles(list);
   renderDetailArea();
+  renderCorner();
   document.title = tabTitle(list);
+}
+
+/** Sets html only when it changed, so alerts are not announced or animated again. @param {HTMLElement} el @param {string} html */
+function setHtml(el, html) {
+  if (/** @type {any} */ (el).lastHtml === html) return;
+  /** @type {any} */ (el).lastHtml = html;
+  el.innerHTML = html;
+}
+
+/** Renders the corner stack: danger alerts and the running (or just finished) scan. */
+function renderCorner() {
+  const dangers = byId("dangers");
+  const scan = byId("scan-now");
+  if (!dangers || !scan) return;
+  setHtml(dangers, renderDangerAlerts([...state.alerts].reverse().map((id) => state.cards.get(id)).filter(Boolean)));
+
+  const running = [...state.progress.entries()].sort((a, b) => b[1].at - a[1].at);
+  const name = (/** @type {number} */ id) => state.systemNames.get(id) || "";
+  clearTimeout(state.scanDoneTimer);
+  if (running.length) {
+    setHtml(scan, renderScanNow(name(running[0][0]), running[0][1], running.length - 1));
+    return;
+  }
+  const left = state.scanDone ? state.scanDone.at + SCAN_DONE_MS - Date.now() : 0;
+  if (state.scanDone && left > 0) {
+    setHtml(scan, renderScanNow(name(state.scanDone.id), null, 0));
+    state.scanDoneTimer = setTimeout(renderCorner, left + 20);
+  } else setHtml(scan, "");
+}
+
+/** Opens or dismisses a danger alert. @param {MouseEvent} e */
+function onDangersClick(e) {
+  const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button"));
+  if (!btn) return;
+  if (btn.dataset.dismiss) {
+    state.alerts.delete(Number(btn.dataset.dismiss));
+    renderAll();
+    return;
+  }
+  const id = Number(btn.dataset.alert);
+  if (selectSystem(id)) showSelected(id);
 }
 
 function tickAges() {
@@ -847,13 +903,19 @@ function onCardEvent(data) {
   if (card.partial) card.raisedFrom = new Map();
   else {
     card.raisedFrom = trackRaised(state.raisedMemory, card);
-    state.progress.delete(ev.system_id);
+    if (state.progress.delete(ev.system_id)) state.scanDone = { id: ev.system_id, at: Date.now() };
+    if (verdictOf(card).level !== "danger") state.alerts.delete(ev.system_id);
+  }
+  const alert = shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings);
+  if (alert) {
+    state.alerts.delete(ev.system_id); // back in as the newest
+    state.alerts.add(ev.system_id);
   }
   if (card.system_id && card.system_name) state.systemNames.set(card.system_id, card.system_name);
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
-  if (shouldAlert({ card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew }, state.settings)) beep();
+  if (alert) beep();
 }
 
 /** @param {string} data */
@@ -865,6 +927,7 @@ function onExpiredEvent(data) {
     return;
   }
   state.cards.delete(id);
+  state.alerts.delete(id);
   if (state.wanted === id) state.wanted = null;
   reselect();
   renderAll();
@@ -880,6 +943,7 @@ function onExpiredEvent(data) {
 function onStreamOpen() {
   state.cards.clear();
   state.progress.clear();
+  state.scanDone = null;
   state.settleUntil = Date.now() + SETTLE_MS;
   reselect();
   clearTimeout(state.settleTimer);
@@ -892,6 +956,7 @@ function onStreamOpen() {
  */
 function onSettled() {
   if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
+  for (const id of state.alerts) if (!state.cards.has(id)) state.alerts.delete(id);
   if (state.cards.size === 0) renderAll();
 }
 
@@ -1074,6 +1139,7 @@ async function start() {
   renderAll();
   const tiles = byId("tiles");
   tiles.addEventListener("click", onTileClick);
+  byId("dangers").addEventListener("click", onDangersClick);
   tiles.addEventListener("wheel", onTilesWheel, { passive: false });
   tiles.addEventListener("scroll", updateEdges, { passive: true });
   byId("tiles-toggle").addEventListener("click", toggleCollapsed);
