@@ -342,6 +342,8 @@ const state = {
   alerts: new Set(),
   /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
   arrivalSeen: new Map(),
+  /** Per system, the last of the user's own scans that took the selection, so its re-scores and resends never take it again. Never cleared on a reopen. @type {Map<number, any>} */
+  followed: new Map(),
   /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
   scanDone: null,
   /** @type {any} */
@@ -521,14 +523,34 @@ function onTileClick(e) {
   if (selectSystem(id)) showSelected(id);
 }
 
+/**
+ * Brings a system's tile into view without moving keyboard focus.
+ * @param {number} id
+ * @returns {HTMLElement | null} the tile, when it is shown
+ */
+function scrollToTile(id) {
+  const ul = byId("tiles");
+  const tile = /** @type {HTMLElement | null} */ (ul ? ul.querySelector('.tile[data-system="' + id + '"]') : null);
+  if (!tile) return null;
+  if (tilesScrollSideways()) revealTile(tile);
+  else tile.scrollIntoView({ block: "nearest" });
+  return tile;
+}
+
+/**
+ * True when the scan was sent by the signed-in user (from any of their
+ * tokens, or pasted on the page).
+ * @param {any} scan
+ */
+function isOwnScan(scan) {
+  const meId = state.me && state.me.user ? state.me.user.id : "";
+  return Boolean(meId && scan && scan.submitted_by === meId);
+}
+
 /** Focuses the tile of the system just opened and brings it and its detail into view. @param {number} id */
 function showSelected(id) {
-  const again = /** @type {HTMLElement | null} */ (byId("tiles").querySelector('.tile[data-system="' + id + '"]'));
-  if (again) {
-    again.focus({ preventScroll: true });
-    if (tilesScrollSideways()) revealTile(again);
-    else again.scrollIntoView({ block: "nearest" });
-  }
+  const again = scrollToTile(id);
+  if (again) again.focus({ preventScroll: true });
   // Phones: the detail is below the row; take the reader there.
   if (window.matchMedia("(max-width: 760px)").matches) byId("detail").scrollIntoView({ block: "start" });
 }
@@ -1208,10 +1230,18 @@ function onCardEvent(data) {
     state.alerts.delete(ev.system_id); // back in as the newest
     state.alerts.add(ev.system_id);
   }
+  // The user's own scan (any of their tokens, or a paste) takes the selection
+  // once, on its first card, outside the start-up burst.
+  const follow = isOwnScan(ev.scan) && scanId != null && Date.now() > state.settleUntil && state.followed.get(ev.system_id) !== scanId;
+  if (follow) {
+    state.followed.set(ev.system_id, scanId);
+    state.wanted = ev.system_id;
+  }
   if (card.system_id && card.system_name) state.systemNames.set(card.system_id, card.system_name);
   state.cards.set(ev.system_id, card);
   reselect();
   renderAll();
+  if (follow) scrollToTile(ev.system_id);
   if (sound) beep();
   if (alert) maybeNotify(card, reason);
 }
