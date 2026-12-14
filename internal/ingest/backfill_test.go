@@ -346,6 +346,41 @@ func TestBackfillMarksGanks(t *testing.T) {
 	}
 }
 
+func TestBackfillMarksGanksAcrossMidnight(t *testing.T) {
+	st := store.NewTestStore(t)
+	concord := func(id int64, at string, victim int64) string {
+		return fmt.Sprintf(`{"killmail_id":%d,"killmail_time":%q,"solar_system_id":30000001,
+"victim":{"character_id":%d,"corporation_id":22,"ship_type_id":622},
+"attackers":[{"corporation_id":1000125,"ship_type_id":17841,"final_blow":true}]}`, id, at, victim)
+	}
+	src := newFakeDays("20260308", "20260309")
+	src.files["20260308"] = []string{
+		// 11 ganks at 23:55; CONCORD kills 11 at 00:02, in the next day's file.
+		rawKill(1, "2026-03-08T23:55:00Z", 9, 11),
+		// 13's CONCORD kill comes 15 minutes later: too late to be this kill's.
+		rawKill(3, "2026-03-08T23:50:00Z", 7, 13),
+	}
+	src.files["20260309"] = []string{
+		concord(2, "2026-03-09T00:02:00Z", 11),
+		concord(4, "2026-03-09T00:05:00Z", 13),
+	}
+	if err := runBackfill(t, st, src, 2); err != nil {
+		t.Fatal(err)
+	}
+	labels := func(id int64) (l []string) {
+		if err := st.Pool().QueryRow(context.Background(), `SELECT labels FROM killmails WHERE killmail_id = $1`, id).Scan(&l); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if !slices.Contains(labels(1), "ganked") {
+		t.Fatalf("gank before midnight not marked: %v (days fetched %v)", labels(1), src.requested)
+	}
+	if slices.Contains(labels(3), "ganked") {
+		t.Fatalf("kill 15 minutes before its CONCORD kill marked: %v", labels(3))
+	}
+}
+
 func TestBackfillPartialDayWhenKillmailSkipped(t *testing.T) {
 	st := store.NewTestStore(t)
 	ctx := context.Background()

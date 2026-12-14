@@ -349,6 +349,59 @@ func (s *Store) DeleteKillsBefore(ctx context.Context, t time.Time) (int64, erro
 	if err != nil {
 		return 0, fmt.Errorf("delete kills: %w", err)
 	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM concord_kills WHERE killmail_time < $1`, t); err != nil {
+		return 0, fmt.Errorf("delete concord kills: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// SaveConcordKills records CONCORD kills from a daily archive. A kill
+// already recorded is left alone.
+func (s *Store) SaveConcordKills(ctx context.Context, kills []killmail.ConcordKill) error {
+	if len(kills) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(kills))
+	chars := make([]int64, len(kills))
+	times := make([]time.Time, len(kills))
+	for i, k := range kills {
+		ids[i], chars[i], times[i] = k.KillmailID, k.CharacterID, k.Time
+	}
+	_, err := s.pool.Exec(ctx, `
+        INSERT INTO concord_kills (killmail_id, character_id, killmail_time)
+        SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::timestamptz[])
+        ON CONFLICT (killmail_id) DO NOTHING`, ids, chars, times)
+	if err != nil {
+		return fmt.Errorf("save concord kills: %w", err)
+	}
+	return nil
+}
+
+// MarkMidnightGanks adds "ganked" to the highsec archive kills in the
+// gank window before either midnight of day (UTC) that one of their
+// attackers paid for with a CONCORD kill. Those are the kills whose CONCORD
+// kill can fall in the neighbouring day's file, which the in-memory check
+// of one day never sees. Run it after a day's kills and CONCORD kills are
+// stored: whichever of two neighbouring days is loaded second closes the
+// gap. It returns how many kills it marked.
+func (s *Store) MarkMidnightGanks(ctx context.Context, day time.Time, window time.Duration) (int64, error) {
+	start := day.UTC().Truncate(24 * time.Hour)
+	end := start.Add(24 * time.Hour)
+	tag, err := s.pool.Exec(ctx, `
+        UPDATE killmails k SET labels = array_append(k.labels, 'ganked'), updated_at = now()
+         WHERE k.labels_source = 'archive'
+           AND ((k.killmail_time >= $1 AND k.killmail_time < $2) OR (k.killmail_time >= $3 AND k.killmail_time < $4))
+           AND 'loc:highsec' = ANY(k.labels) AND NOT 'ganked' = ANY(k.labels)
+           AND EXISTS (
+               SELECT 1 FROM killmail_attackers a
+                 JOIN concord_kills c ON c.character_id = a.character_id
+                WHERE a.killmail_id = k.killmail_id AND a.character_id <> 0
+                  AND c.killmail_time >= k.killmail_time
+                  AND c.killmail_time <= k.killmail_time + $5::float8 * interval '1 second')`,
+		start.Add(-window), start, end.Add(-window), end, window.Seconds())
+	if err != nil {
+		return 0, fmt.Errorf("mark midnight ganks: %w", err)
+	}
 	return tag.RowsAffected(), nil
 }
 

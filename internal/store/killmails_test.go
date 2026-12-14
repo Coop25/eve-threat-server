@@ -133,6 +133,111 @@ func TestDeleteKillsBefore(t *testing.T) {
 	}
 }
 
+func labelsOf(t *testing.T, s *Store, id int64) (l []string) {
+	t.Helper()
+	if err := s.Pool().QueryRow(context.Background(), `SELECT labels FROM killmails WHERE killmail_id=$1`, id).Scan(&l); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
+func TestMarkMidnightGanks(t *testing.T) {
+	day := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
+	hs := []string{"loc:highsec"}
+	a := func(c int64) killmail.Attacker { return killmail.Attacker{CharacterID: c} }
+	kills := []killmail.Killmail{
+		testKM(1, day.Add(-5*time.Minute), killmail.SourceArchive, hs, a(11)),                                // before day: CONCORD at 00:02
+		testKM(2, day.Add(24*time.Hour-3*time.Minute), killmail.SourceArchive, hs, a(12)),                    // end of day: CONCORD after midnight
+		testKM(3, day.Add(-5*time.Minute), killmail.SourceArchive, hs, a(13)),                                // CONCORD 15 minutes later
+		testKM(4, day.Add(-5*time.Minute), killmail.SourceArchive, []string{"loc:lowsec"}, a(11)),            // not highsec
+		testKM(5, day.Add(-5*time.Minute), killmail.SourceLive, hs, a(11)),                                   // zKillboard's labels: left alone
+		testKM(6, day.Add(12*time.Hour), killmail.SourceArchive, hs, a(14)),                                  // midday: the in-memory check's job
+		testKM(7, day.Add(-5*time.Minute), killmail.SourceArchive, []string{"loc:highsec", "ganked"}, a(11)), // already marked
+	}
+	concord := []killmail.ConcordKill{
+		{KillmailID: 101, CharacterID: 11, Time: day.Add(2 * time.Minute)},
+		{KillmailID: 102, CharacterID: 12, Time: day.Add(24*time.Hour + 4*time.Minute)},
+		{KillmailID: 103, CharacterID: 13, Time: day.Add(10 * time.Minute)},
+		{KillmailID: 104, CharacterID: 14, Time: day.Add(12*time.Hour + time.Minute)},
+	}
+	check := func(t *testing.T, s *Store) {
+		t.Helper()
+		for id, want := range map[int64]bool{1: true, 2: true, 3: false, 4: false, 5: false, 6: false} {
+			if got := slices.Contains(labelsOf(t, s, id), "ganked"); got != want {
+				t.Errorf("kill %d ganked = %v, want %v (labels %v)", id, got, want, labelsOf(t, s, id))
+			}
+		}
+		if l := labelsOf(t, s, 7); len(l) != 2 {
+			t.Errorf("kill 7 marked twice: %v", l)
+		}
+	}
+	ctx := context.Background()
+	// Kills first, then the CONCORD kills of both neighbouring days.
+	t.Run("kills first", func(t *testing.T) {
+		s := NewTestStore(t)
+		if _, err := s.UpsertKillmails(ctx, kills); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveConcordKills(ctx, concord); err != nil {
+			t.Fatal(err)
+		}
+		// Re-saving is a no-op.
+		if err := s.SaveConcordKills(ctx, concord); err != nil {
+			t.Fatal(err)
+		}
+		n, err := s.MarkMidnightGanks(ctx, day, 10*time.Minute)
+		if err != nil || n != 2 {
+			t.Fatalf("marked %d, err %v", n, err)
+		}
+		check(t, s)
+		if n, err := s.MarkMidnightGanks(ctx, day, 10*time.Minute); err != nil || n != 0 {
+			t.Fatalf("second run marked %d, err %v", n, err)
+		}
+	})
+	// The other order: the CONCORD kills are stored, the neighbouring day's
+	// kills come later and that day's run closes the gap.
+	t.Run("concord first", func(t *testing.T) {
+		s := NewTestStore(t)
+		if err := s.SaveConcordKills(ctx, concord); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UpsertKillmails(ctx, kills); err != nil {
+			t.Fatal(err)
+		}
+		// Kill 1 belongs to the day before and kill 2 to this day: each
+		// day's own run catches its kill.
+		if _, err := s.MarkMidnightGanks(ctx, day.Add(-24*time.Hour), 10*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.MarkMidnightGanks(ctx, day.Add(24*time.Hour), 10*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s)
+	})
+}
+
+func TestDeleteKillsBeforeDropsConcordKills(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := s.SaveConcordKills(ctx, []killmail.ConcordKill{
+		{KillmailID: 1, CharacterID: 11, Time: now.Add(-48 * time.Hour)},
+		{KillmailID: 2, CharacterID: 11, Time: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteKillsBefore(ctx, now.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	if err := s.Pool().QueryRow(ctx, `SELECT array_agg(killmail_id) FROM concord_kills`).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids, []int64{2}) {
+		t.Fatalf("concord kills left %v, want [2]", ids)
+	}
+}
+
 func TestEntityKillsSince(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()

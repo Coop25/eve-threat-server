@@ -13,6 +13,14 @@ const (
 	SourceArchive  LabelSource = "archive"
 )
 
+// ConcordKill is a killmail on which CONCORD killed a capsuleer: what a
+// gank leaves behind, minutes after the kill it punishes.
+type ConcordKill struct {
+	KillmailID  int64
+	CharacterID int64
+	Time        time.Time
+}
+
 // Victim is the killmail's victim. Zero IDs mean absent.
 type Victim struct {
 	CharacterID, CorporationID, AllianceID int64
