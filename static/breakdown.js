@@ -121,14 +121,41 @@ function renderBreakdownError(row, message) {
     '<p class="kb-state kb-err" role="alert">Could not load the kill breakdown: ' + escapeHtml(message) + "</p>";
 }
 
+/** Confidence levels the server sends, with how the chip says them. */
+const KB_CONF = { high: "High", medium: "Medium", low: "Low" };
+
+/**
+ * A kill's confidence level, or "" when the server sent none it knows.
+ * @param {any} c {level, why}
+ * @returns {"high" | "medium" | "low" | ""}
+ */
+function kbConfLevel(c) {
+  const l = c && c.level;
+  return l === "high" || l === "medium" || l === "low" ? l : "";
+}
+
+/**
+ * The confidence chip on a kill: how sure the server is of its category,
+ * with the reason as a tooltip (the reason is also in the trail, for touch
+ * and screen readers). "" when the server sent none.
+ * @param {any} c {level, why}
+ */
+function kbConfChip(c) {
+  const l = kbConfLevel(c);
+  if (!l) return "";
+  return '<span class="kb-conf kb-conf-' + l + '" title="' + escapeHtml(c.why || "") + '">' + KB_CONF[l] + " confidence</span>";
+}
+
 /**
  * The checks that decided a kill, as a disclosure under its explanation: each
  * question in the order it was asked, with the evidence, up to the one that
- * answered yes. "" when the server sent none.
+ * answered yes, then how sure that answer is. "" when the server sent no
+ * steps.
  * @param {any[]} steps [{check, matched, detail}]
+ * @param {any} [conf] {level, why}
  * @returns {string}
  */
-function kbTrail(steps) {
+function kbTrail(steps, conf) {
   if (!Array.isArray(steps) || !steps.length) return "";
   const items = steps.map((st, i) => {
     const yes = Boolean(st && st.matched);
@@ -137,8 +164,10 @@ function kbTrail(steps) {
       '<span class="kb-step-q">' + escapeHtml(st && st.check) + "</span>" +
       '<span class="kb-step-d">' + escapeHtml(st && st.detail) + "</span></li>";
   }).join("");
+  const l = kbConfLevel(conf);
+  const why = l ? '<p class="kb-conf-why"><b class="kb-conf-' + l + '">' + KB_CONF[l] + " confidence.</b> " + escapeHtml(conf.why || "") + "</p>" : "";
   return '<details class="kb-trail"><summary>How we decided <span>' + steps.length + (steps.length === 1 ? " check" : " checks") + "</span></summary>" +
-    "<ol>" + items + "</ol></details>";
+    "<ol>" + items + "</ol>" + why + "</details>";
 }
 
 /** How the kill checks work, above the kill table. */
@@ -148,9 +177,12 @@ const KB_METHOD = '<details class="kb-method"><summary>How each kill is judged</
   "when it responds, the ganker's ship dies on a killmail of its own a few minutes later. zKillboard links the two and labels the kill " +
   "&ldquo;ganked&rdquo;. Older kills that came only from zKillboard's daily archive have no labels, so for those we look for a CONCORD " +
   "kill of one of the attackers within 10 minutes ourselves. A highsec kill with no CONCORD response means the victim was most likely legal to shoot.</p>" +
-  "<p>Each kill goes through the same questions in a fixed order: your settings, CONCORD, gank ships, fleet size, PvE victims, " +
-  "hunter hulls, pods, gankers shot, other highsec kills, and finally plain PvP. The first question that answers yes decides the kill. " +
-  "Open <b>How we decided</b> on a kill to see each question with the evidence for its answer.</p></details>";
+  "<p>Each kill goes through the same questions in a fixed order: your settings, CONCORD, gankers shot, gank ships, fleet size, " +
+  "PvE victims, hunter hulls, pods, other highsec kills, and finally plain PvP. The first question that answers yes decides the kill. " +
+  "Open <b>How we decided</b> on a kill to see each question with the evidence for its answer.</p>" +
+  "<p>Each kill also has a confidence. <b>High</b>: decided by facts on the killmail, or a CONCORD loss we found. " +
+  "<b>Medium</b>: a strong pattern with known exceptions (a gank ship, a ganker shot, a legal highsec kill), or a gang size counted " +
+  "from the attackers. <b>Low</b>: data was missing, such as an unknown system or gang size.</p></details>";
 
 /**
  * One kill in the table; the age links the kill on zKillboard.
@@ -174,8 +206,8 @@ function kbKillRow(k, now) {
     '<td class="kb-ship">' + victim + "</td>" +
     "<td>" + escapeHtml(k.attacker_ship_name || "—") + "</td>" +
     '<td class="num">' + thousands(k.attackers) + "</td>" +
-    '<td class="kb-why"><span class="kb-tag">' + tag + "</span>" + escapeHtml(k.explanation) +
-    (k.note ? '<span class="kb-note">' + escapeHtml(k.note) + "</span>" : "") + kbTrail(k.steps) + "</td>" +
+    '<td class="kb-why"><span class="kb-tag">' + tag + "</span>" + kbConfChip(k.confidence) + escapeHtml(k.explanation) +
+    (k.note ? '<span class="kb-note">' + escapeHtml(k.note) + "</span>" : "") + kbTrail(k.steps, k.confidence) + "</td>" +
     '<td class="kb-yn">' + (yes ? '<span aria-hidden="true">✓</span><span class="sr">counts</span>' : '<span aria-hidden="true">–</span><span class="sr">doesn&#39;t count</span>') + "</td></tr>";
 }
 

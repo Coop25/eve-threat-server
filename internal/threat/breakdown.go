@@ -10,21 +10,21 @@ import (
 const (
 	CategoryFiltered     = "filtered"
 	CategoryGank         = "gank"
+	CategoryAntiGank     = "anti_gank"
 	CategoryGankHull     = "gank_hull"
 	CategoryFleet        = "fleet"
 	CategoryHuntingPvE   = "hunting_pve"
 	CategoryHuntingHull  = "hunting_hull"
 	CategoryPod          = "pod"
 	CategoryPodFollowUp  = "pod_followup"
-	CategoryAntiGank     = "anti_gank"
 	CategoryLegalHighsec = "legal_highsec"
 	CategoryPvP          = "pvp"
 )
 
 // Categories lists every kill category in the order they are tried.
 var Categories = []string{
-	CategoryFiltered, CategoryGank, CategoryGankHull, CategoryFleet, CategoryHuntingPvE, CategoryHuntingHull,
-	CategoryPod, CategoryPodFollowUp, CategoryAntiGank, CategoryLegalHighsec, CategoryPvP,
+	CategoryFiltered, CategoryGank, CategoryAntiGank, CategoryGankHull, CategoryFleet, CategoryHuntingPvE,
+	CategoryHuntingHull, CategoryPod, CategoryPodFollowUp, CategoryLegalHighsec, CategoryPvP,
 }
 
 // categoryInfo is a category's short label and its general explanation.
@@ -68,6 +68,8 @@ type KillExplanation struct {
 	Note string
 	// Steps are the checks that led to Category, in order; the last matched.
 	Steps []Step
+	// Confidence is how sure the breakdown is of Category, and why.
+	Confidence Confidence
 }
 
 // isGankShipVictim reports whether a highsec victim flew a gank ship: a gank
@@ -90,23 +92,17 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 			out[i].Category = CategoryFiltered
 			out[i].Explanation = "Not counted by your settings (" + why + ")"
 			out[i].Steps = filteredSteps(why)
+			out[i].Confidence = filteredConfidence
 			continue
 		}
 		kept = append(kept, i)
 	}
 	infos := classify(kills, ctx, s) // the kept kills, in order
 
-	// This capsuleer's highsec kills on gank ships, per victim, so the
-	// victim's pod right after is anti-ganking too.
-	gankShips := map[int64][]time.Time{}
-	for _, k := range infos {
-		if k.Space == Highsec && k.VictimCharacterID != 0 && !IsCapsule(k.VictimShipGroup) && !k.ganked && isGankShipVictim(k) {
-			gankShips[k.VictimCharacterID] = append(gankShips[k.VictimCharacterID], k.Time)
-		}
-	}
 	for j, k := range infos {
 		e := &out[kept[j]]
-		e.Category, e.Explanation, e.Steps = categorize(k, gankShips)
+		e.Category, e.Explanation, e.Steps = categorize(k)
+		e.Confidence = confidenceOf(k, e.Category)
 		e.Counts = k.hunting() || k.ganked || k.gankHull
 		if k.recent && k.nearby && k.gang != gangFleet {
 			e.Note = jumps(k.JumpsAway) + ", " + shortAge(ctx.Now.Sub(k.Time)) + " ago: counts as a nearby kill"

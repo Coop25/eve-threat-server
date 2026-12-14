@@ -169,12 +169,30 @@ test("each kill shows the checks that decided it, in order, the deciding one mar
   ];
   const html = app.renderBreakdown(breakdown({ kills: [kill(1, { category: "legal_highsec", steps })] }), row(), NOW);
   const m = html.match(/<details class="kb-trail"><summary>How we decided <span>3 checks<\/span><\/summary><ol>(.*?)<\/ol><\/details>/);
+  assert.ok(!html.includes("kb-conf"), "no confidence chip when the server sent none");
   assert.ok(m, html);
   const items = m[1].match(/<li class="kb-step[^"]*">/g);
   assert.deepStrictEqual(items, ['<li class="kb-step">', '<li class="kb-step">', '<li class="kb-step kb-step-yes">']);
   const order = ["Left out by your settings?", "Did CONCORD respond", "legal to shoot?"].map((q) => m[1].indexOf(q));
   assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), m[1]);
   assert.ok(m[1].includes("No: no &quot;ganked&quot; label") && m[1].includes("inferred from CONCORD staying away"), m[1]);
+});
+
+test("each kill shows how confident the server is, with the reason in its trail", () => {
+  const steps = [{ check: "Any other highsec kill: was the victim legal to shoot?", matched: true, detail: "Yes" }];
+  const confidence = { level: "medium", why: "Inferred: no <CONCORD> response" };
+  const html = app.renderBreakdown(breakdown({ kills: [kill(1, { category: "legal_highsec", steps, confidence })] }), row(), NOW);
+  assert.ok(html.includes('<span class="kb-conf kb-conf-medium" title="Inferred: no &lt;CONCORD&gt; response">Medium confidence</span>'), html);
+  assert.ok(html.includes('<p class="kb-conf-why"><b class="kb-conf-medium">Medium confidence.</b> Inferred: no &lt;CONCORD&gt; response</p></details>'), html);
+  assert.ok(!html.includes("<CONCORD>"), html);
+  for (const [level, word] of [["high", "High"], ["low", "Low"]]) {
+    const h = app.renderBreakdown(breakdown({ kills: [kill(1, { steps, confidence: { level, why: "w" } })] }), row(), NOW);
+    assert.ok(h.includes('kb-conf kb-conf-' + level + '" title="w">' + word + " confidence"), h);
+  }
+  // An unknown level shows nothing rather than a broken chip.
+  const odd = app.renderBreakdown(breakdown({ kills: [kill(1, { steps, confidence: { level: "<x>", why: "w" } })] }), row(), NOW);
+  assert.ok(!odd.includes("kb-conf") && !odd.includes("<x>"), odd);
+  assert.ok(html.includes("Each kill also has a confidence"), html);
 });
 
 test("a kill without steps has no trail, and the method shows above the kills", () => {

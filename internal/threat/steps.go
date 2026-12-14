@@ -26,30 +26,30 @@ const CheckSettings = "Left out by your settings?"
 type rule struct {
 	category string
 	check    string
-	test     func(k killInfo, gankShips map[int64][]time.Time) (bool, string)
+	test     func(k killInfo) (bool, string)
 	text     func(k killInfo) string
 }
 
 // rules are categorize's checks, in the order of Categories (filtered aside).
 var rules = []rule{
 	{CategoryGank, "Did CONCORD respond (a gank)?", testGank, nil},
+	{CategoryAntiGank, "Shot a ganker in highsec?", testAntiGank, nil},
 	{CategoryGankHull, "Highsec kill flown in a gank ship?", testGankHull, textGankHull},
 	{CategoryFleet, "A fleet fight of 50+ capsuleers?", testFleet, nil},
 	{CategoryHuntingPvE, "A PvE ship killed solo or in a small gang?", testHuntingPvE, textHuntingPvE},
 	{CategoryHuntingHull, "Flew a hunter hull?", testHuntingHull, textHuntingHull},
 	{CategoryPod, "A pod killed on its own outside highsec?", testPod, nil},
 	{CategoryPodFollowUp, "The pod of a ship they had just killed?", testPodFollowUp, nil},
-	{CategoryAntiGank, "Shot a ganker in highsec?", testAntiGank, nil},
 	{CategoryLegalHighsec, "Any other highsec kill: was the victim legal to shoot?", testLegalHighsec, nil},
 	{CategoryPvP, "Otherwise: PvP", testPvP, textPvP},
 }
 
 // categorize picks a kept kill's category and explanation, and the checks
 // it took to get there (the settings check first).
-func categorize(k killInfo, gankShips map[int64][]time.Time) (string, string, []Step) {
+func categorize(k killInfo) (string, string, []Step) {
 	steps := []Step{{Check: CheckSettings, Detail: "No: inside your window, and no space, structure, deployable or shuttle filter leaves it out"}}
 	for _, r := range rules {
-		ok, why := r.test(k, gankShips)
+		ok, why := r.test(k)
 		steps = append(steps, Step{Check: r.check, Matched: ok, Detail: why})
 		if !ok {
 			continue
@@ -102,7 +102,7 @@ func gangDetail(k killInfo) string {
 	}
 }
 
-func testGank(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testGank(k killInfo) (bool, string) {
 	switch {
 	case k.ganked:
 		return true, "Yes: " + concordEvidence(k) + ", so the attack was illegal"
@@ -151,7 +151,7 @@ func attackerHullName(k killInfo) string {
 	return groupName(k.AttackerShipGroup).one
 }
 
-func testGankHull(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testGankHull(k killInfo) (bool, string) {
 	switch {
 	case k.gankHull:
 		return true, "Yes: in highsec, flying " + article(attackerHullName(k)) + ", a ship built for ganking"
@@ -164,14 +164,14 @@ func testGankHull(k killInfo, _ map[int64][]time.Time) (bool, string) {
 
 func textGankHull(k killInfo) string { return "Highsec kill in " + article(attackerHullName(k)) }
 
-func testFleet(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testFleet(k killInfo) (bool, string) {
 	if k.gang == gangFleet {
 		return true, "Yes: " + gangDetail(k)
 	}
 	return false, "No: " + gangDetail(k)
 }
 
-func testHuntingPvE(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testHuntingPvE(k killInfo) (bool, string) {
 	switch {
 	case !k.pve:
 		return false, "No: the victim's ship is not a miner, hauler, freighter, transport or expedition frigate"
@@ -190,7 +190,7 @@ func textHuntingPvE(k killInfo) string {
 	return "Hunting: killed " + article(groupName(k.VictimShipGroup).one) + " " + how
 }
 
-func testHuntingHull(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testHuntingHull(k killInfo) (bool, string) {
 	if k.hull {
 		return true, "Yes: they flew " + article(groupName(k.AttackerShipGroup).one) + ", a ship built for hunting"
 	}
@@ -201,7 +201,7 @@ func textHuntingHull(k killInfo) string {
 	return "Hunting: flew " + article(groupName(k.AttackerShipGroup).one)
 }
 
-func testPod(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testPod(k killInfo) (bool, string) {
 	switch {
 	case !IsCapsule(k.VictimShipGroup):
 		return false, "No: the victim was not a pod"
@@ -216,7 +216,7 @@ func testPod(k killInfo, _ map[int64][]time.Time) (bool, string) {
 	}
 }
 
-func testPodFollowUp(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testPodFollowUp(k killInfo) (bool, string) {
 	switch {
 	case !IsCapsule(k.VictimShipGroup):
 		return false, "No: the victim was not a pod"
@@ -240,14 +240,14 @@ func victimGankName(k killInfo) string {
 	return groupName(k.VictimShipGroup).one
 }
 
-func testAntiGank(k killInfo, gankShips map[int64][]time.Time) (bool, string) {
+func testAntiGank(k killInfo) (bool, string) {
 	pod := IsCapsule(k.VictimShipGroup)
 	switch {
 	case k.Space != Highsec:
 		return false, "No: not in highsec"
-	case !pod && isGankShipVictim(k):
+	case k.antiGank && !pod:
 		return true, "Yes: the victim flew " + article(victimGankName(k)) + " in highsec. A ganker turns criminal the moment they shoot, so anyone may shoot them"
-	case pod && followsWithin(gankShips[k.VictimCharacterID], k.Time):
+	case k.antiGank:
 		return true, "Yes: the pod of a ganker whose ship they had just killed in highsec"
 	case pod:
 		return false, "No: a pod, but not of a ganker whose ship they had just killed"
@@ -256,7 +256,7 @@ func testAntiGank(k killInfo, gankShips map[int64][]time.Time) (bool, string) {
 	}
 }
 
-func testLegalHighsec(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testLegalHighsec(k killInfo) (bool, string) {
 	if k.Space == Highsec {
 		return true, "Yes: a highsec kill where CONCORD did not respond, so the victim must have been legal to shoot: " +
 			"a war target, a suspect or criminal, a duel or a kill right. Killmails carry no such flag, so this is inferred from CONCORD staying away"
@@ -264,7 +264,7 @@ func testLegalHighsec(k killInfo, _ map[int64][]time.Time) (bool, string) {
 	return false, "No: in " + spaceText(k.Space) + ", where there is no CONCORD and any kill is legal"
 }
 
-func testPvP(k killInfo, _ map[int64][]time.Time) (bool, string) {
+func testPvP(k killInfo) (bool, string) {
 	switch {
 	case k.pve:
 		return true, "Yes: a PvE ship, but killed " + bigGang(k) + ": too many for hunting"

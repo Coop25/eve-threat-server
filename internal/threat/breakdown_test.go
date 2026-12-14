@@ -1,6 +1,7 @@
 package threat
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -68,9 +69,9 @@ func TestBreakdownLegalHighsecTrail(t *testing.T) {
 	wantCategory(t, "legal", got, CategoryLegalHighsec, false, "Legal highsec kill")
 	for i, want := range map[int]string{
 		1:                  `zKillboard's labels for it (#:2+) have no "ganked"`,
-		2:                  "not a Catalyst, Talos, Tornado or attack battlecruiser",
-		3:                  `a small gang (2-9), from zKillboard's "#:2+" label`,
-		len(got.Steps) - 2: "not a gank ship",
+		2:                  "not a gank ship",
+		3:                  "not a Catalyst, Talos, Tornado or attack battlecruiser",
+		4:                  `a small gang (2-9), from zKillboard's "#:2+" label`,
 		len(got.Steps) - 1: "inferred from CONCORD staying away",
 	} {
 		if !strings.Contains(got.Steps[i].Detail, want) {
@@ -210,6 +211,69 @@ func TestBreakdownAntiGank(t *testing.T) {
 	wantCategory(t, "thrasher pod", got[1], CategoryAntiGank, false, "Shot a ganker")
 	// A pod with no gank ship before it is a plain legal highsec kill.
 	wantCategory(t, "other pod", explainOne(t, pod(time.Hour, 53, Highsec), DefaultSettings()), CategoryLegalHighsec, false, "Legal highsec kill")
+}
+
+// An anti-ganker often flies the same ships as the gankers they shoot. A
+// Tornado that kills a Catalyst and its pod in highsec is anti-ganking, not
+// a gank-ship kill, and does not make its pilot a Ganker.
+func TestAntiGankerInGankHull(t *testing.T) {
+	inTornado := func(k KillFact) KillFact {
+		k.AttackerShipType, k.AttackerShipGroup = 4310, GankHullGroup
+		return k
+	}
+	catalyst := func(age time.Duration, victim int64) KillFact {
+		k := inTornado(highsec(shipOf(age, DestroyerGroupForTest, victim, Highsec)))
+		k.VictimShipType = 16240
+		return k
+	}
+	kills := []KillFact{
+		catalyst(time.Hour+time.Minute, 81),
+		inTornado(pod(time.Hour, 81, Highsec)),
+		catalyst(2*time.Hour, 82),
+	}
+	got := ExplainKills(kills, ctxIn(Highsec), DefaultSettings())
+	wantCategory(t, "catalyst", got[0], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "catalyst pod", got[1], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "second catalyst", got[2], CategoryAntiGank, false, "Shot a ganker")
+	// Anti-gank is asked right after CONCORD, before the gank hull.
+	if st := got[0].Steps; len(st) != 3 || st[2].Check != "Shot a ganker in highsec?" {
+		t.Errorf("steps = %+v, want settings, CONCORD, then anti-gank", st)
+	}
+	r := Evaluate([]PilotInput{pilot(1, "AntiGanker", kills...)}, ctxIn(Highsec), DefaultSettings())
+	if p := r.Pilots[0]; p.Ganker || p.GankHullKills != 0 || p.Level != LevelLow {
+		t.Fatalf("anti-ganker: ganker %v gank hull kills %d level %s", p.Ganker, p.GankHullKills, p.Level)
+	}
+
+	// The same Tornado on a miner is still a gank-ship kill.
+	barge := inTornado(highsec(shipOf(3*time.Hour, 463, 83, Highsec)))
+	wantCategory(t, "tornado on a barge", explainOne(t, barge, DefaultSettings()), CategoryGankHull, true, "Highsec kill in a Tornado")
+	// And a kill CONCORD answered is a gank whatever the victim flew.
+	ganked := catalyst(4*time.Hour, 84)
+	ganked.Labels = append(ganked.Labels, "ganked")
+	wantCategory(t, "ganked catalyst", explainOne(t, ganked, DefaultSettings()), CategoryGank, true, "Gank: CONCORD responded")
+}
+
+// An anti-ganker in a hunter hull is not hunting either: anti-gank is
+// asked before the hunter hull, and scoring leaves the kill out.
+func TestAntiGankerInHunterHull(t *testing.T) {
+	recon := func(k KillFact) KillFact {
+		k.AttackerShipType, k.AttackerShipGroup = 11963, 833 // Force Recon Ship
+		return k
+	}
+	thrasher := recon(highsec(shipOf(time.Hour+time.Minute, DestroyerGroupForTest, 91, Highsec)))
+	thrasher.VictimShipType = ThrasherType
+	kills := []KillFact{thrasher, recon(pod(time.Hour, 91, Highsec))}
+	for i, g := range ExplainKills(kills, ctxIn(Nullsec), DefaultSettings()) {
+		wantCategory(t, fmt.Sprintf("recon kill %d", i), g, CategoryAntiGank, false, "Shot a ganker")
+	}
+	// Scored from nullsec, where hunters drive the level: no hunting kills.
+	r := Evaluate([]PilotInput{pilot(1, "AntiGanker", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	if p := r.Pilots[0]; p.HuntingKills != 0 || p.Level != LevelLow {
+		t.Fatalf("anti-ganker in a recon: %d hunting kills, level %s", p.HuntingKills, p.Level)
+	}
+	// The same recon on a hauler in lowsec is hunting.
+	hauler := recon(shipOf(2*time.Hour, 28, 92, Lowsec))
+	wantCategory(t, "recon on a hauler", explainOne(t, hauler, DefaultSettings()), CategoryHuntingPvE, true, "Hunting")
 }
 
 func TestBreakdownLegalHighsec(t *testing.T) {
