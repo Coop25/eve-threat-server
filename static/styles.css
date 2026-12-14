@@ -745,7 +745,7 @@ a.kb-name:hover { color: var(--accent); }
 .kb-k:hover td { background: rgba(255, 255, 255, .03); }
 .kb-k-yes td:first-child { box-shadow: inset 3px 0 0 var(--danger-edge); }
 .kb-link { display: inline-flex; align-items: center; gap: 5px; }
-.kb-link::after { content: ""; position: absolute; inset: 0; }
+.kb-k .kb-link::after { content: ""; position: absolute; inset: 0; }
 .kb-link svg { color: var(--faint); }
 .kb-ship b { font-weight: 600; }
 .kb-dim { display: block; color: var(--faint); font-size: 12px; }
