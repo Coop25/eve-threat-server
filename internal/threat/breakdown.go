@@ -96,17 +96,9 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 	}
 	infos := classify(kills, ctx, s) // the kept kills, in order
 
-	// This capsuleer's highsec kills on gank ships, per victim, so the
-	// victim's pod right after is anti-ganking too.
-	gankShips := map[int64][]time.Time{}
-	for _, k := range infos {
-		if k.Space == Highsec && k.VictimCharacterID != 0 && !IsCapsule(k.VictimShipGroup) && !k.ganked && isGankShipVictim(k) {
-			gankShips[k.VictimCharacterID] = append(gankShips[k.VictimCharacterID], k.Time)
-		}
-	}
 	for j, k := range infos {
 		e := &out[kept[j]]
-		e.Category, e.Explanation, e.Steps = categorize(k, gankShips)
+		e.Category, e.Explanation, e.Steps = categorize(k)
 		e.Counts = k.hunting() || k.ganked || k.gankHull
 		if k.recent && k.nearby && k.gang != gangFleet {
 			e.Note = jumps(k.JumpsAway) + ", " + shortAge(ctx.Now.Sub(k.Time)) + " ago: counts as a nearby kill"

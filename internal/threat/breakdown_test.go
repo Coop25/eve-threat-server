@@ -212,6 +212,45 @@ func TestBreakdownAntiGank(t *testing.T) {
 	wantCategory(t, "other pod", explainOne(t, pod(time.Hour, 53, Highsec), DefaultSettings()), CategoryLegalHighsec, false, "Legal highsec kill")
 }
 
+// An anti-ganker often flies the same ships as the gankers they shoot. A
+// Tornado that kills a Catalyst and its pod in highsec is anti-ganking, not
+// a gank-ship kill, and does not make its pilot a Ganker.
+func TestAntiGankerInGankHull(t *testing.T) {
+	inTornado := func(k KillFact) KillFact {
+		k.AttackerShipType, k.AttackerShipGroup = 4310, GankHullGroup
+		return k
+	}
+	catalyst := func(age time.Duration, victim int64) KillFact {
+		k := inTornado(highsec(shipOf(age, DestroyerGroupForTest, victim, Highsec)))
+		k.VictimShipType = 16240
+		return k
+	}
+	kills := []KillFact{
+		catalyst(time.Hour+time.Minute, 81),
+		inTornado(pod(time.Hour, 81, Highsec)),
+		catalyst(2*time.Hour, 82),
+	}
+	got := ExplainKills(kills, ctxIn(Highsec), DefaultSettings())
+	wantCategory(t, "catalyst", got[0], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "catalyst pod", got[1], CategoryAntiGank, false, "Shot a ganker")
+	wantCategory(t, "second catalyst", got[2], CategoryAntiGank, false, "Shot a ganker")
+	if d := got[0].Steps[2].Detail; !strings.Contains(d, "against a ganker") {
+		t.Errorf("gank hull step = %q, want it to say why it does not apply", d)
+	}
+	r := Evaluate([]PilotInput{pilot(1, "AntiGanker", kills...)}, ctxIn(Highsec), DefaultSettings())
+	if p := r.Pilots[0]; p.Ganker || p.GankHullKills != 0 || p.Level != LevelLow {
+		t.Fatalf("anti-ganker: ganker %v gank hull kills %d level %s", p.Ganker, p.GankHullKills, p.Level)
+	}
+
+	// The same Tornado on a miner is still a gank-ship kill.
+	barge := inTornado(highsec(shipOf(3*time.Hour, 463, 83, Highsec)))
+	wantCategory(t, "tornado on a barge", explainOne(t, barge, DefaultSettings()), CategoryGankHull, true, "Highsec kill in a Tornado")
+	// And a kill CONCORD answered is a gank whatever the victim flew.
+	ganked := catalyst(4*time.Hour, 84)
+	ganked.Labels = append(ganked.Labels, "ganked")
+	wantCategory(t, "ganked catalyst", explainOne(t, ganked, DefaultSettings()), CategoryGank, true, "Gank: CONCORD responded")
+}
+
 func TestBreakdownLegalHighsec(t *testing.T) {
 	wantCategory(t, "frigate", explainOne(t, shipOf(day, 25, 61, Highsec), DefaultSettings()), CategoryLegalHighsec, false,
 		"Legal highsec kill: the victim was shootable (war target, suspect, criminal, duel or kill right)")

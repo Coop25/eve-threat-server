@@ -91,7 +91,10 @@ type killInfo struct {
 	pve      bool // victim is a PvE target
 	hull     bool // attacker flew a hunter hull
 	ganked   bool // labelled ganked
-	gankHull bool // attacker flew a gank hull in highsec
+	gankHull bool // attacker flew a gank hull in highsec, and the kill is not anti-ganking
+	// antiGank is a highsec kill on a ganker: the victim flew a gank ship, or
+	// was the pod of a ganker whose gank ship this pilot had just killed.
+	antiGank bool
 	recent   bool
 	nearby   bool
 	// soloPod is a pod kill outside highsec, solo or small gang, that is not
@@ -223,7 +226,33 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 		})
 	}
 	markSoloPods(out)
+	markAntiGank(out)
 	return out
+}
+
+// markAntiGank sets antiGank on highsec kills of gankers and their pods,
+// and clears gankHull on them: an anti-ganker often flies the same ships as
+// the gankers they shoot, and that is not ganking.
+func markAntiGank(out []killInfo) {
+	gankShips := map[int64][]time.Time{} // victim character -> this pilot's kills on their gank ships
+	for i := range out {
+		k := &out[i]
+		if k.Space == Highsec && !IsCapsule(k.VictimShipGroup) && isGankShipVictim(*k) {
+			k.antiGank = true
+			if k.VictimCharacterID != 0 && !k.ganked {
+				gankShips[k.VictimCharacterID] = append(gankShips[k.VictimCharacterID], k.Time)
+			}
+		}
+	}
+	for i := range out {
+		k := &out[i]
+		if k.Space == Highsec && IsCapsule(k.VictimShipGroup) && followsWithin(gankShips[k.VictimCharacterID], k.Time) {
+			k.antiGank = true
+		}
+		if k.antiGank {
+			k.gankHull = false
+		}
+	}
 }
 
 // weight is a kill's contribution to the score under a profile.
