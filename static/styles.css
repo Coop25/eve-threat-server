@@ -754,6 +754,12 @@ a.kb-name:hover { color: var(--accent); }
 .kb-k-yes .kb-tag { color: var(--hunter-text); border-color: var(--hunter-line); }
 .kb-note { display: block; margin-top: 3px; color: var(--caution); font-size: 12.5px; }
 /* the checks behind a kill: above the row's zKillboard link */
+.kb-conf { display: inline-block; margin-right: 6px; padding: 0 5px; font-size: 11px; font-weight: 600; border: 1px solid; cursor: help; }
+.kb-conf-high { color: var(--muted); border-color: var(--line-2); }
+.kb-conf-medium { color: var(--caution); border-color: var(--caution-edge); }
+.kb-conf-low { color: var(--danger); border-color: var(--danger-edge); }
+b.kb-conf-high { color: var(--text); }
+.kb-conf-why { margin: 6px 0 2px; font-size: 12.5px; color: var(--muted); }
 .kb-trail { position: relative; z-index: 1; margin-top: 4px; }
 .kb-trail summary, .kb-method summary { cursor: pointer; width: fit-content; font-size: 12.5px; color: var(--accent); }
 .kb-trail summary span { margin-left: 4px; color: var(--faint); }

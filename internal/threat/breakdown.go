@@ -68,6 +68,8 @@ type KillExplanation struct {
 	Note string
 	// Steps are the checks that led to Category, in order; the last matched.
 	Steps []Step
+	// Confidence is how sure the breakdown is of Category, and why.
+	Confidence Confidence
 }
 
 // isGankShipVictim reports whether a highsec victim flew a gank ship: a gank
@@ -90,6 +92,7 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 			out[i].Category = CategoryFiltered
 			out[i].Explanation = "Not counted by your settings (" + why + ")"
 			out[i].Steps = filteredSteps(why)
+			out[i].Confidence = filteredConfidence
 			continue
 		}
 		kept = append(kept, i)
@@ -99,6 +102,7 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 	for j, k := range infos {
 		e := &out[kept[j]]
 		e.Category, e.Explanation, e.Steps = categorize(k)
+		e.Confidence = confidenceOf(k, e.Category)
 		e.Counts = k.hunting() || k.ganked || k.gankHull
 		if k.recent && k.nearby && k.gang != gangFleet {
 			e.Note = jumps(k.JumpsAway) + ", " + shortAge(ctx.Now.Sub(k.Time)) + " ago: counts as a nearby kill"

@@ -445,16 +445,31 @@
   // The checks internal/threat/steps.go asks, in order, with sample evidence: [category, check, no, yes].
   const KB_RULES = [
     ["gank", "Did CONCORD respond (a gank)?", 'No: zKillboard\'s labels for it (loc:highsec, #:2+, pvp) have no "ganked". zKillboard adds that label when one of the attackers loses their ship to CONCORD right after the kill, so CONCORD did not respond', 'Yes: zKillboard labelled it "ganked": one of its attackers lost their ship to CONCORD right after, so the attack was illegal'],
+    ["anti_gank", "Shot a ganker in highsec?", "No: the victim's ship is not a gank ship (Catalyst, Talos, Tornado, Thrasher or attack battlecruiser)", "Yes: the victim flew a Tornado in highsec. A ganker turns criminal the moment they shoot, so anyone may shoot them"],
     ["gank_hull", "Highsec kill flown in a gank ship?", "No: their ship is not a Catalyst, Talos, Tornado or attack battlecruiser", "Yes: in highsec, flying a Catalyst, a ship built for ganking"],
     ["fleet", "A fleet fight of 50+ capsuleers?", 'No: a small gang (2-9), from zKillboard\'s "#:5+" label', 'Yes: a fleet of 50+, from zKillboard\'s "#:100+" label'],
     ["hunting_pve", "A PvE ship killed solo or in a small gang?", "No: the victim's ship is not a miner, hauler, freighter, transport or expedition frigate", 'Yes: the victim flew a Mining Barge, and they were solo, from zKillboard\'s "solo" label'],
     ["hunting_hull", "Flew a hunter hull?", "No: their ship is not a covert ops, bomber, recon, strategic cruiser or (heavy) interdictor", "Yes: they flew an Interdictor, a ship built for hunting"],
     ["pod", "A pod killed on its own outside highsec?", "No: the victim was not a pod", "Yes: a pod in lowsec, solo, with no kill of theirs on its ship just before"],
     ["pod_followup", "The pod of a ship they had just killed?", "No: the victim was not a pod", "Yes: they killed this capsuleer's ship at most 5 minutes before, so the pod is part of that kill"],
-    ["anti_gank", "Shot a ganker in highsec?", "No: the victim's ship is not a gank ship (Catalyst, Talos, Tornado, Thrasher or attack battlecruiser)", "Yes: the victim flew a Tornado in highsec. A ganker turns criminal the moment they shoot, so anyone may shoot them"],
     ["legal_highsec", "Any other highsec kill: was the victim legal to shoot?", "No: in lowsec, where there is no CONCORD and any kill is legal", "Yes: a highsec kill where CONCORD did not respond, so the victim must have been legal to shoot: a war target, a suspect or criminal, a duel or a kill right. Killmails carry no such flag, so this is inferred from CONCORD staying away"],
     ["pvp", "Otherwise: PvP", "", "Yes: a fight against a combat ship, in no hunter hull: not hunting"],
   ];
+
+  // Sample confidence per category, as internal/threat/confidence.go rates them.
+  const KB_CONFIDENCE = {
+    filtered: ["high", "Your own settings leave it out"],
+    gank: ["high", "zKillboard matched the kill to an attacker's loss to CONCORD: proof the attack was illegal"],
+    anti_gank: ["medium", "A gank ship dying in highsec is almost always a ganker, but it could have been lost in a war or a duel"],
+    gank_hull: ["medium", "A ship built for ganking, but no CONCORD response was found: it may have been a war, a duel or a suspect, or a gank whose CONCORD kill is missing"],
+    fleet: ["high", "The gang size is on the killmail"],
+    hunting_pve: ["high", "The victim's ship and the gang size are on the killmail"],
+    hunting_hull: ["high", "Their ship is on the killmail, and it is built for hunting"],
+    pod: ["high", "A pod, with no kill of theirs on its ship in the 5 minutes before"],
+    pod_followup: ["high", "Their kill on this capsuleer's ship is in the 5 minutes before"],
+    legal_highsec: ["medium", "Inferred: no CONCORD response was found, and killmails carry no war, suspect or duel flag"],
+    pvp: ["high", "None of the threat signs apply: no PvE victim hunted, no hunter hull, no highsec"],
+  };
 
   /** A kill's sample trail up to its category. */
   function trailOf(category) {
@@ -476,7 +491,7 @@
       killmail_id: id, time: ago(age), system_id: s[0], system_name: sys, security: s[1], space: s[2],
       victim_ship_type: 0, victim_ship_name: victim, victim_group_name: group, attacker_ship_name: theirs, attackers,
       category, counts: Boolean(COUNTS[category]), explanation: explanation || CATEGORY[category][1], note: note || "",
-      steps: trailOf(category), zkill_url: zkill("kill", id),
+      steps: trailOf(category), confidence: { level: KB_CONFIDENCE[category][0], why: KB_CONFIDENCE[category][1] }, zkill_url: zkill("kill", id),
     };
   }
 
