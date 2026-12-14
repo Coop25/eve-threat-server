@@ -247,7 +247,7 @@ function kbLosses(losses, now) {
       ? '<a class="kb-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="Open this loss on zKillboard (new tab)">' + ageTime(l.time, now) + EXT_ICON + "</a>"
       : ageTime(l.time, now);
     const sec = securityOf(l);
-    return '<tr><td class="kb-when">' + when + "</td>" +
+    return '<tr class="kb-k"><td class="kb-when">' + when + "</td>" +
       "<td>" + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
       '<td class="kb-ship"><b>' + escapeHtml(l.ship_name || "Unknown ship") + "</b></td>" +
       '<td class="num">' + thousands(l.attackers) + "</td>" +
