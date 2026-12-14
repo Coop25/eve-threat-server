@@ -218,6 +218,16 @@ func TestKillFactsEnrichment(t *testing.T) {
 	if f.AttackerShipGroup != 0 || f.VictimShipGroup != 0 || f.VictimCategory != 0 {
 		t.Fatalf("unknown ships: %+v", f)
 	}
+	// Only labels from the daily archive are ours; enriched ones are zKillboard's.
+	for src, ours := range map[killmail.LabelSource]bool{
+		killmail.SourceLive: false, killmail.SourceEnriched: false, killmail.SourceArchive: true,
+	} {
+		k := mk(sysJita)
+		k.Killmail.LabelSource = src
+		if f := killFacts(snap, nil, []store.AttackerKill{k})[1001][0]; f.LabelsOurs != ours {
+			t.Errorf("%s labels: LabelsOurs %v, want %v", src, f.LabelsOurs, ours)
+		}
+	}
 }
 
 func TestCardCoverageWarning(t *testing.T) {

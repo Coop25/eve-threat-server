@@ -54,6 +54,10 @@ func DefaultSettings() Settings {
 	}
 }
 
+// ConcordWindow is how soon after a highsec kill CONCORD must kill one of
+// its attackers for the kill to count as a gank.
+const ConcordWindow = 10 * time.Minute
+
 // KillFact is one kill a pilot took part in, as an attacker.
 type KillFact struct {
 	Time time.Time
@@ -71,6 +75,9 @@ type KillFact struct {
 	// VictimCharacterID ties a pod kill to the ship kill before it; 0 when
 	// the victim was not a player.
 	VictimCharacterID int64
+	// LabelsOurs is true when Labels were worked out here from zKillboard's
+	// daily archive, which carries none, rather than given by zKillboard.
+	LabelsOurs bool
 }
 
 // PilotInput is one pilot in local with their kills.

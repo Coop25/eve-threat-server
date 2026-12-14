@@ -444,7 +444,7 @@
 
   // The checks internal/threat/steps.go asks, in order, with sample evidence: [category, check, no, yes].
   const KB_RULES = [
-    ["gank", "Did CONCORD respond (a gank)?", 'No: no "ganked" label, so CONCORD did not kill the attackers', 'Yes: zKillboard labelled it "ganked", so CONCORD killed the attackers: an illegal attack'],
+    ["gank", "Did CONCORD respond (a gank)?", 'No: zKillboard\'s labels for it (loc:highsec, #:2+, pvp) have no "ganked". zKillboard adds that label when one of the attackers loses their ship to CONCORD right after the kill, so CONCORD did not respond', 'Yes: zKillboard labelled it "ganked": one of its attackers lost their ship to CONCORD right after, so the attack was illegal'],
     ["gank_hull", "Highsec kill flown in a gank ship?", "No: their ship is not a Catalyst, Talos, Tornado or attack battlecruiser", "Yes: in highsec, flying a Catalyst, a ship built for ganking"],
     ["fleet", "A fleet fight of 50+ capsuleers?", 'No: a small gang (2-9), from zKillboard\'s "#:5+" label', 'Yes: a fleet of 50+, from zKillboard\'s "#:100+" label'],
     ["hunting_pve", "A PvE ship killed solo or in a small gang?", "No: the victim's ship is not a miner, hauler, freighter, transport or expedition frigate", 'Yes: the victim flew a Mining Barge, and they were solo, from zKillboard\'s "solo" label'],

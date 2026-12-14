@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
@@ -402,6 +403,7 @@ func killFacts(snap *staticdata.Snapshot, near map[int32]int, aks []store.Attack
 		vc, _ := snap.ShipCategory(k.Victim.ShipTypeID)
 		facts[ak.CharacterID] = append(facts[ak.CharacterID], threat.KillFact{
 			Time: k.Time, JumpsAway: jumps, Space: sp, Labels: k.Labels,
+			LabelsOurs:    k.LabelSource == killmail.SourceArchive,
 			AttackerCount: k.AttackerCount, AttackerShipType: ak.ShipTypeID,
 			AttackerShipGroup: g, VictimShipGroup: vg, VictimCategory: vc,
 			VictimCharacterID: k.Victim.CharacterID, VictimShipType: k.Victim.ShipTypeID,

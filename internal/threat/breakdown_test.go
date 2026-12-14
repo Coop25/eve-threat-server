@@ -67,7 +67,7 @@ func TestBreakdownLegalHighsecTrail(t *testing.T) {
 	got := explainOne(t, k, DefaultSettings())
 	wantCategory(t, "legal", got, CategoryLegalHighsec, false, "Legal highsec kill")
 	for i, want := range map[int]string{
-		1:                  `no "ganked" label, so CONCORD did not kill the attackers`,
+		1:                  `zKillboard's labels for it (#:2+) have no "ganked"`,
 		2:                  "not a Catalyst, Talos, Tornado or attack battlecruiser",
 		3:                  `a small gang (2-9), from zKillboard's "#:2+" label`,
 		len(got.Steps) - 2: "not a gank ship",
@@ -82,6 +82,38 @@ func TestBreakdownLegalHighsecTrail(t *testing.T) {
 	if d := got.Steps[len(got.Steps)-2].Detail; !strings.Contains(d, "no CONCORD and any kill is legal") {
 		t.Errorf("nullsec legality detail = %q", d)
 	}
+}
+
+func TestBreakdownConcordEvidence(t *testing.T) {
+	concord := func(k KillFact) string {
+		t.Helper()
+		got := explainOne(t, k, DefaultSettings())
+		if len(got.Steps) < 2 {
+			t.Fatalf("steps %+v", got.Steps)
+		}
+		return got.Steps[1].Detail
+	}
+	has := func(name, d string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(d, w) {
+				t.Errorf("%s: detail %q, want it to contain %q", name, d, w)
+			}
+		}
+	}
+	// zKillboard's own label.
+	k := highsec(kill(day, 25, -1, "ganked", "#:2+"))
+	k.AttackerCount = 3
+	has("zkill ganked", concord(k), `Yes: zKillboard labelled it "ganked"`, "lost their ship to CONCORD", "illegal")
+
+	// Labels we worked out from the daily archive.
+	k = highsec(kill(day, 25, -1, "#:2+"))
+	k.AttackerCount = 3
+	k.LabelsOurs = true
+	has("archive clean", concord(k), "No: none of its attackers lost a ship to CONCORD in the 10 minutes after", "daily archive")
+
+	k.Labels = append(k.Labels, "ganked")
+	has("archive ganked", concord(k), "Yes: one of its attackers lost their ship to CONCORD within 10 minutes after", "daily archive")
 }
 
 func TestBreakdownFiltered(t *testing.T) {
