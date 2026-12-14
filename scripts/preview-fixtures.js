@@ -411,7 +411,7 @@
   function health() {
     return {
       live: { checkpoint: 98231457, last_success: ago("20s"), last_kill_time: ago("95s"), lag_seconds: 95, error: "", banned: false, ban_reason: "" },
-      backfill: { done: 340, total: 365, partial: 6, unavailable: 1, failed: 2 },
+      backfill: { done: 340, total: 365, partial: 6, unavailable: 1, failed: 2, rechecking: 28 },
       gaps: EMPTY ? [] : [{ from: ago("9d"), to: ago("8d") }, { from: ago("3d"), to: ago("2d") }],
       labels: { ganked_match: 0.94, padding_match: 0.88, ganked_sample: 412, padding_sample: 1290, sample: 1702 },
       labels_computing: false,

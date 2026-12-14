@@ -170,6 +170,16 @@ test("renderHealth without a lag value, backfill trouble and no label stats yet"
   assert.ok(html.includes("1 partial") && html.includes("2 failed"), html);
 });
 
+test("renderHealth shows days being rechecked for CONCORD kills, without a warning", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.renderHealth({ ...HEALTHY, backfill: { ...HEALTHY.backfill, rechecking: 12 } });
+  assert.ok(html.includes("Rechecking") && html.includes("12 days for CONCORD kills"), html);
+  assert.ok(!html.includes("adm-alert"), html);
+  assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
+  assert.ok(ctx.renderHealth({ ...HEALTHY, backfill: { ...HEALTHY.backfill, rechecking: 1 } }).includes("1 day for CONCORD kills"));
+  assert.match(ctx.renderHealth(HEALTHY), /<dt>Rechecking<\/dt><dd class="ok">none<\/dd>/);
+});
+
 test("admin users table: super-admins are not editable, names escaped, switches keep the checkbox", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const users = [

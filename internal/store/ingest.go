@@ -456,6 +456,17 @@ func (s *Store) NewestKillTime(ctx context.Context) (t time.Time, ok bool, err e
 	return *m, true, nil
 }
 
+// BackfillRechecking counts the done or partial days still to be fetched
+// again for their CONCORD kills (see migration 015).
+func (s *Store) BackfillRechecking(ctx context.Context) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM backfill_days WHERE status IN ('done', 'partial') AND NOT concord_checked`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("backfill rechecking: %w", err)
+	}
+	return n, nil
+}
+
 // BackfillStatusCounts returns the number of queued backfill days per status.
 func (s *Store) BackfillStatusCounts(ctx context.Context) (map[string]int, error) {
 	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM backfill_days GROUP BY status`)

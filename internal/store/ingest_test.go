@@ -71,6 +71,13 @@ func TestBackfillConcordRerun(t *testing.T) {
 	if d, ok := next(); !ok || !d.Equal(day) {
 		t.Fatalf("unchecked day not due: %v %v", d, ok)
 	}
+	recheck := func(want int) {
+		t.Helper()
+		if n, err := s.BackfillRechecking(ctx); err != nil || n != want {
+			t.Fatalf("rechecking = %d, %v; want %d", n, err, want)
+		}
+	}
+	recheck(1)
 	holes, err := s.CoverageHolesAt(ctx, day, day.Add(36*time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +106,7 @@ func TestBackfillConcordRerun(t *testing.T) {
 	if st, n, checked := row(); st != "done" || n != 8 || !checked {
 		t.Fatalf("after re-run: %s %d %v", st, n, checked)
 	}
+	recheck(0)
 	// A pending or failed day still fails normally.
 	other := day.AddDate(0, 0, -1)
 	if err := s.MarkBackfillDay(ctx, other, "failed", 0, 0); err != nil {
