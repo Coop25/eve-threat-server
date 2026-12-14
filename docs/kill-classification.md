@@ -160,14 +160,14 @@ Nobody flies these to mine. A kill in one means they were out looking for
 someone. Strategic Cruisers can be fitted in other ways, but they still
 count, because so many are fitted to cloak.
 
-**Why the gank hulls.** See Q2, which goes into this in depth.
+**Why the gank hulls.** See Q3, which goes into this in depth.
 
 **Why the Thrasher is only a victim-side gank ship.** The Thrasher is a
 common gank destroyer, but it is also flown for plenty of other things
 (PvP, salvaging, new players). So flying one says little, and a Thrasher
 **pilot** is never taken for a ganker. But a Thrasher that dies in highsec
 is often a ganker caught by anti-gankers, so as a **victim** it counts as
-a gank ship for the anti-gank check (Q8).
+a gank ship for the anti-gank check (Q2).
 
 ### Did CONCORD respond?
 
@@ -258,6 +258,10 @@ telling each piece of evidence is.
 Yes if the kill is in highsec and CONCORD killed one of its attackers (the
 `ganked` label, or the check in section 2).
 
+**Confidence: high.** A CONCORD loss is a fact, whether zKillboard or you
+found it. It can only be wrong in the rare case from section 2: an
+attacker's CONCORD loss for some other attack in the same 10 minutes.
+
 **Why it comes first.** It is the only check that **proves** something
 about intent. The attackers knew they would lose their ships and attacked
 anyway. Whatever else is true of the kill (the ship they flew, how many
@@ -265,18 +269,54 @@ there were, who the victim was), an illegal attack in highsec is the most
 important fact about it.
 
 This holds even if the victim was a ganker. If CONCORD answered, the attack
-itself was illegal.
+itself was illegal, so it is a gank, not anti-gank.
 
-### Q2. A highsec kill flown in a gank hull? → **Gank-ship kill**
+### Q2. Shot a ganker in highsec? → **Anti-gank**
 
-Yes if all of these are true:
+Yes if the kill is in highsec and either:
 
-- the kill is in highsec
-- **the judged capsuleer** flew a Catalyst, Talos, Tornado or any attack
-  battlecruiser
-- the victim was **not** a ganker (not a kill that Q8 would call
-  anti-gank: a victim in a gank ship, or the pod of a ganker they had just
-  killed)
+- the victim flew a **gank ship**: Catalyst, Talos, Tornado, any attack
+  battlecruiser, or a Thrasher; or
+- the victim was a **pod**, and the judged capsuleer had killed that same
+  character's gank ship in highsec at most 5 minutes before (and that kill
+  was not itself a gank).
+
+**Confidence: medium.** The victim's ship is a fact, but that they were
+ganking is a strong guess: a gank ship can also die in a war or a duel.
+
+**Why it is legal.** A ganker becomes a criminal the moment they open
+fire. For a short time anyone may shoot them, and their pod, without
+CONCORD stepping in. Anti-gankers wait for this moment, or shoot known
+gankers who are flagged.
+
+**Why it does not count as a threat.** Anti-gankers protect miners and
+haulers, the very people this guide is meant to help. Shooting gankers is
+the opposite of ganking.
+
+**Why a victim in a gank ship is taken for a ganker.** A Catalyst or
+Tornado dying in highsec without CONCORD involvement is very often a
+ganker. It is not certain: someone can lose a Catalyst in a war or a duel.
+But it is by far the most common reason.
+
+**Why the pod rule.** A ganker's pod is usually killed right after their
+ship. It belongs to the same anti-gank act.
+
+**Why it comes second.** Right after CONCORD, before anything about the
+attacker's ship or gang. Anti-gankers fly whatever kills gankers fastest:
+Tornados and Catalysts (the same gank hulls the gankers use), and recons,
+heavy interdictors or T3 cruisers to catch them (hunter hulls). If the ship
+questions came first, an active anti-ganker would look like a ganker or a
+hunter. Asking "was the victim a ganker?" first stops that. The CONCORD
+check still comes before it: an attack CONCORD answered was illegal, even
+on a ganker.
+
+### Q3. A highsec kill flown in a gank hull? → **Gank-ship kill**
+
+Yes if the kill is in highsec and **the judged capsuleer** flew a
+Catalyst, Talos, Tornado or any attack battlecruiser.
+
+**Confidence: medium.** The ship is a fact, but what they were doing in it
+is a pattern with known exceptions.
 
 **This is not "this person is a ganker".** It is a weaker hint, one step
 below a confirmed gank.
@@ -312,13 +352,12 @@ often comes from ganking.
   in Tornados and Catalysts is someone to watch, whether or not each kill
   was illegal.
 
-#### Why kills on gankers are left out
+#### Why kills on gankers never get here
 
-Anti-gankers, the people who hunt gankers, often fly the very same ships:
-a Tornado kills a Catalyst just as fast as it kills a freighter. If Q2
-counted those kills, an active anti-ganker would end up looking like a
-ganker. So a kill whose victim was a ganker is **not** a gank-ship kill.
-It goes on to the next questions, and usually ends at Q8 (anti-gank).
+Anti-gankers often fly the very same ships: a Tornado kills a Catalyst
+just as fast as it kills a freighter. Kills on gankers were already
+answered at Q2 (anti-gank), so only kills on other victims reach this
+question.
 
 #### Why it is weaker than a confirmed gank
 
@@ -330,14 +369,19 @@ shooting suspects. So:
   **Ganker** (see section 4).
 - When scoring, a confirmed gank weighs 3× and a gank-ship kill 2×.
 
-**Why it comes second.** After proof of an illegal attack, the ship built
-for illegal attacks is the next strongest sign of ganking. It comes before
+**Why it comes third.** After proof of an illegal attack (Q1), and once
+kills on gankers are set aside (Q2), the ship built for illegal attacks is
+the next strongest sign of ganking. It comes before
 the fleet check because a gank-hull kill is still telling in a big group:
 a 50-man freighter gank is a big group, but it is still a gank.
 
-### Q3. A fleet fight of 50+ capsuleers? → **Fleet fight**
+### Q4. A fleet fight of 50+ capsuleers? → **Fleet fight**
 
 Yes if the gang size is a fleet (50+).
+
+**Confidence: high** when the size comes from zKillboard's label,
+**medium** when it was counted from the attackers (NPCs included), **low**
+when it is unknown.
 
 **Why.** In a fight of 50, 200 or 1,000 capsuleers, nearly everyone on the
 field gets on nearly every killmail, often for a few points of damage. One
@@ -350,10 +394,13 @@ freighter is a PvE ship, but nobody in that fleet "hunted" it in the sense
 this guide means. Asking the fleet question first stops fleet kills from
 being counted as hunting.
 
-### Q4. A PvE ship killed solo or in a small gang? → **Hunting (PvE ship)**
+### Q5. A PvE ship killed solo or in a small gang? → **Hunting (PvE ship)**
 
 Yes if the victim flew a PvE ship (miner, hauler, freighter, transport,
 expedition frigate) **and** the gang was solo or a small gang (2-9).
+
+**Confidence: high** with zKillboard's size label (the victim's ship is a
+fact), **medium** with a counted size, **low** with an unknown one.
 
 **Why.** This is the clearest picture of a hunter: someone who goes out,
 finds a ship that cannot fight back, and kills it with few or no friends.
@@ -363,23 +410,36 @@ It is exactly the threat a miner, ratter or hauler is trying to spot.
 a camp, and the kill says little about any one member. Those kills fall
 through to PvP (Q10).
 
+**This applies in highsec too.** A small gang killing a hauler or a
+miner in highsec without a CONCORD response (a war, say) counts as
+hunting. Legal or not, it is someone going after ships that cannot fight
+back, which is exactly what this guide wants to flag.
+
 **Why it comes before the hunter hull check.** Both count as hunting. The
 victim is the more telling detail, so it gives the better explanation.
 
-### Q5. Flew a hunter hull? → **Hunting (hunter hull)**
+### Q6. Flew a hunter hull? → **Hunting (hunter hull)**
 
 Yes if the judged capsuleer flew a covert ops, stealth bomber, force recon,
 strategic cruiser, heavy interdictor or interdictor.
+
+**Confidence: high**, since the ship is on the killmail. **Medium** for a
+Strategic Cruiser, which is often, but not always, fitted to cloak.
 
 **Why.** These ships exist to find, catch and hold targets (see the ship
 lists in section 2). Whatever they killed, a capsuleer in one was out
 looking for someone. A cloaky recon in your system is a threat even if its
 last kill was a combat ship.
 
-The fleet check (Q3) has already taken out fleet kills. An interdictor in a
+The fleet check (Q4) has already taken out fleet kills. An interdictor in a
 200-man fleet bubbling a gate is not a hunter in this sense.
 
-### Q6. A pod killed on its own, outside highsec? → **Pod kill**
+**Why a gang of 10-49 still counts.** Unlike Q5, the gang size is not
+limited here, apart from fleets. The hull is the evidence: a capsuleer who
+brings an interdictor or a cloaky recon to a 20-man roam is the one doing
+the catching. A judgment call, but a deliberate one.
+
+### Q7. A pod killed on its own, outside highsec? → **Pod kill**
 
 Yes if all of these are true:
 
@@ -388,6 +448,11 @@ Yes if all of these are true:
 - the gang was solo or a small gang (2-9)
 - the judged capsuleer did **not** kill this same character's ship in the
   5 minutes before
+
+**Confidence: high** with zKillboard's size label, **medium** with a
+counted size, **low** with an unknown one. It also relies on having the
+capsuleer's other kills: if their kill on the ship is missing, a follow-up
+pod looks like a pod on its own.
 
 **Why it counts as hunting.** When a ship dies, its pilot is left in a pod
 and usually warps away at once. Catching a pod takes speed, tackle and
@@ -401,16 +466,18 @@ is one act, not two. Without this rule, every ship kill followed by a pod
 kill would count twice.
 
 **Why not in highsec.** Podding in highsec is either part of a gank or a
-legal kill, and Q1, Q8 and Q9 already cover those. Q6 is about hunting in
+legal kill, and Q1, Q2 and Q9 already cover those. Q7 is about hunting in
 space where it is normal.
 
-**Why only up to 9.** As with Q4: a large gang catching a pod says little
+**Why only up to 9.** As with Q5: a large gang catching a pod says little
 about one member.
 
-### Q7. The pod of a ship they had just killed? → **Pod after its ship**
+### Q8. The pod of a ship they had just killed? → **Pod after its ship**
 
 Yes if the victim was a pod, the kill is **not** in highsec, and the judged
 capsuleer killed this same character's ship at most 5 minutes before.
+
+**Confidence: high.** Both kills and their times are facts.
 
 **Why.** This is the second half of a kill already counted. It is shown
 separately so you can see why it does not add to the count.
@@ -421,33 +488,6 @@ killed later is a separate catch.
 
 (A highsec pod goes on to the next questions.)
 
-### Q8. Shot a ganker in highsec? → **Anti-gank**
-
-Yes if the kill is in highsec and either:
-
-- the victim flew a **gank ship**: Catalyst, Talos, Tornado, any attack
-  battlecruiser, or a Thrasher; or
-- the victim was a **pod**, and the judged capsuleer had killed that same
-  character's gank ship in highsec at most 5 minutes before (and that kill
-  was not itself a gank).
-
-**Why it is legal.** A ganker becomes a criminal the moment they open
-fire. For a short time anyone may shoot them, and their pod, without
-CONCORD stepping in. Anti-gankers wait for this moment, or shoot known
-gankers who are flagged.
-
-**Why it does not count as a threat.** Anti-gankers protect miners and
-haulers, the very people this guide is meant to help. Shooting gankers is
-the opposite of ganking.
-
-**Why a victim in a gank ship is taken for a ganker.** A Catalyst or
-Tornado dying in highsec without CONCORD involvement is very often a
-ganker. It is not certain: someone can lose a Catalyst in a war or a duel.
-But it is by far the most common reason.
-
-**Why the pod rule.** A ganker's pod is usually killed right after their
-ship. It belongs to the same anti-gank act.
-
 ### Q9. Any other highsec kill → **Legal highsec kill**
 
 Any highsec kill that reaches this question is one where CONCORD did not
@@ -457,10 +497,14 @@ suspect or criminal, a duel, or a kill right.
 Killmails carry no war, suspect, criminal or duel flag, so this is
 **inferred from CONCORD staying away**. It is not proven.
 
+**Confidence: medium.** Legal by game rules is very likely, but it is
+inferred from something missing (a CONCORD loss), and the actual reason
+(war, suspect, duel, kill right) is unknown.
+
 **Why it does not count as a threat.** Legal highsec kills are mostly wars
 and suspect fights. They show someone fights, but not that they will attack
 you out of nowhere. (An exception is a wardec corp ganking freighters
-legally. Their gank hulls still count at Q2.)
+legally. Their gank hulls still count at Q3.)
 
 ### Q10. Everything else → **PvP**
 
@@ -471,6 +515,11 @@ means one of:
   hunting)
 - a PvE ship killed by a gang of 10-49: too many for hunting
 - a pod killed on its own by a gang of 10-49: too many for hunting
+
+**Confidence: high** when the gang size and space are known: none of the
+threat signs applies. **Medium** or **low** when the gang size was counted
+or is unknown, since a too-big gang is one of the reasons kills end up
+here.
 
 **Why it does not count as a threat.** Shooting combat ships is fighting,
 not hunting: the victim could fight back. A capsuleer with many PvP kills
@@ -485,8 +534,8 @@ When you score how dangerous a capsuleer is, these kills **count**:
 
 | Counts toward | Kills |
 |---|---|
-| **Ganker** | Gank (Q1), Gank-ship kill (Q2) |
-| **Hunter** | Hunting PvE ship (Q4); Hunting hunter hull (Q5) unless the gang was a fleet of 50+; Pod kill (Q6) |
+| **Ganker** | Gank (Q1), Gank-ship kill (Q3) |
+| **Hunter** | Hunting PvE ship (Q5), Hunting hunter hull (Q6), Pod kill (Q7) |
 
 Everything else does **not** count: fleet fights, pods after their ship,
 anti-gank, legal highsec kills and plain PvP. They show a capsuleer fights,
@@ -501,11 +550,11 @@ when either:
   high threat" setting can raise this; 1 is the default. A confirmed gank
   is strong evidence on its own: they chose to lose a ship to kill
   someone.
-- or they have at least **2 gank-ship kills** in highsec (Q2). One could be
+- or they have at least **2 gank-ship kills** in highsec (Q3). One could be
   a war kill; two in ships built for ganking is a pattern.
 
 A capsuleer is a **Hunter** when they have at least **3 hunting kills**
-(Q4, Q5, Q6) by default. One or two could be luck; three is a habit.
+(Q5, Q6, Q7) by default. One or two could be luck; three is a habit.
 
 ### How it turns into a threat level
 
@@ -540,6 +589,53 @@ two months ago.
 fleet fight, raises a capsuleer to caution on its own. They are active,
 and they are near you.
 
+### How sure is each answer: confidence
+
+Every kill's category comes with a confidence, so you know how much to
+lean on it. There are three levels:
+
+| Level | Meaning |
+|---|---|
+| **High** | Decided by facts on the killmail (ships, space, gang size from zKillboard's labels) or a direct match (a CONCORD loss found). |
+| **Medium** | Decided by a strong pattern with known exceptions, or by a gang size counted from the attackers. |
+| **Low** | Decided with data missing: the system's security or the gang size is unknown. |
+
+Each category starts at its own level:
+
+| Category | Starts at | Why |
+|---|---|---|
+| Gank (Q1) | high | A CONCORD loss is proof the attack was illegal |
+| Anti-gank (Q2) | medium | A gank ship dying in highsec is almost always a ganker, but not always |
+| Gank-ship kill (Q3) | medium | Ships built for ganking are also flown in wars and duels |
+| Fleet fight (Q4) | high | Gang size is on the killmail |
+| Hunting PvE ship (Q5) | high | Victim's ship and gang size are on the killmail |
+| Hunting hunter hull (Q6) | high (medium for a Strategic Cruiser) | The ship is a fact; T3 cruisers are not always fitted to cloak |
+| Pod kill (Q7) | high | Pod and the capsuleer's other kills are facts |
+| Pod after its ship (Q8) | high | Both kills and their times are facts |
+| Legal highsec kill (Q9) | medium | Inferred from a missing CONCORD loss; the reason is unknown |
+| PvP (Q10) | high | None of the threat signs apply |
+| Left out by settings | high | Your own settings decide it |
+
+Then it can only go **down**, never up:
+
+- **Gang size.** For the categories whose answer rests on the gang size
+  (fleet fight, hunting PvE ship, pod kill, PvP), a size counted from the
+  attackers (which include NPCs) lowers it to **medium**, and an unknown
+  size to **low**.
+- **Space.** If the system's security is unknown, every category drops to
+  **low**: none of the highsec questions can be answered properly.
+
+The lowest one wins, and its reason is the one given.
+
+**How to use it.** High-confidence kills you can take at face value.
+Medium ones are almost always right, but worth a glance at the killmail if
+the verdict depends on them, for example one anti-gank kill deciding
+whether someone looks dangerous. Low ones are a best guess: check the kill
+yourself.
+
+The threat server shows this as a chip next to each kill's category, with
+the reason inside "How we decided".
+
 ### Optional filters
 
 The threat server can leave kills out before asking any question, by its
@@ -563,6 +659,11 @@ kills are cheap ships that some players farm to pad their killboard.
 - **A gank ship that dies in highsec is assumed to be a ganker.** Someone
   who loses a Catalyst in a war or a duel is counted as an anti-gank kill
   for whoever shot them.
+- **Hunting counts in highsec too** (Q5 and Q6). A small war gang killing
+  haulers in highsec is counted as hunting. That is deliberate: it is still
+  someone going after ships that cannot fight back.
+- **A hunter hull in a gang of 10-49 counts as hunting** (Q6). Only fleets
+  of 50+ are left out. Also deliberate: the hull is the evidence.
 - **Gang size is approximate** when there are no zKillboard labels. Then it
   comes from the attacker count on the killmail, which includes NPCs.
 - **Only what is on zKillboard counts.** Kills nobody shared are invisible,
@@ -574,47 +675,58 @@ kills are cheap ships that some players farm to pad their killboard.
 
 **A Catalyst kills a Retriever in a 0.7 system, and the kill is labelled
 `ganked`.**
-Q1: yes. **Gank.** Counts toward Ganker; one of these already makes them a
-Ganker.
+Q1: yes. **Gank**, high confidence. Counts toward Ganker; one of these
+already makes them a Ganker.
 
 **A Tornado kills a freighter in 0.5, with no `ganked` label.**
-Q1: no. Q2: yes, highsec in a Tornado, and the freighter is not a ganker.
-**Gank-ship kill.** Counts toward Ganker; one alone is caution.
+Q1: no. Q2: the freighter is not a gank ship, so no. Q3: yes, highsec in a
+Tornado. **Gank-ship kill**, medium confidence. Counts toward Ganker; one
+alone is caution.
 
 **A capsuleer in a Brutix kills a Tornado in 0.8.**
-Q1 and Q2: no (the Brutix is not a gank hull). Q3-Q7: no. Q8: the victim
-flew a Tornado in highsec. **Anti-gank.** Does not count.
+Q1: no. Q2: the victim flew a Tornado in highsec. **Anti-gank**, medium
+confidence. Does not count.
 
 **A capsuleer in a Tornado kills a Catalyst in 0.6, with no `ganked`
 label.**
-Q1: no. Q2: they flew a Tornado, but the victim flew a Catalyst, a gank
-ship, so no. Q3-Q7: no. Q8: yes. **Anti-gank.** Does not count.
+Q1: no. Q2: the victim flew a Catalyst, a gank ship. **Anti-gank**, medium
+confidence. Their own Tornado never comes into it, because Q2 comes before
+Q3. Does not count.
 
 **The same capsuleer then kills that Catalyst pilot's pod 1 minute later.**
-Q2: the pod of a ganker they just killed, so no. Q6 and Q7 don't apply
-(highsec). Q8: yes. **Anti-gank.**
+Q1: no. Q2: the pod of a ganker they just killed. **Anti-gank.**
 
-**A Sabre kills a Prospect solo in lowsec.**
-Q4: the Prospect is an expedition frigate (PvE ship), killed solo.
-**Hunting (PvE ship).** The Sabre is also a hunter hull, but Q4 came first.
-Counts toward Hunter.
+**A capsuleer in a Force Recon kills a Thrasher in Jita.**
+Q1: no. Q2: the victim flew a Thrasher in highsec. **Anti-gank**, not
+hunting, even though a recon is a hunter hull. Does not count.
+
+**A Sabre kills a Prospect solo in lowsec, labelled `solo`.**
+Q1-Q4: no. Q5: the Prospect is an expedition frigate (PvE ship), killed
+solo. **Hunting (PvE ship)**, high confidence. The Sabre is also a hunter
+hull, but Q5 came first. Counts toward Hunter.
+
+**The same kill, but with no zKillboard labels and 3 attackers on the
+killmail.**
+Q5: three attackers is a small gang, so still **Hunting (PvE ship)**, but
+**medium** confidence: one of the three might have been an NPC.
 
 **Three capsuleers in Rifters kill a Rupture in 0.6, with no `ganked`
 label.**
 Q1-Q8: no. Q9: a highsec kill without a CONCORD response. **Legal highsec
-kill** (probably a war target or a suspect). Does not count.
+kill**, medium confidence (probably a war target or a suspect). Does not
+count.
 
 **A gang of 30 kills a Mackinaw in nullsec.**
-Q3: not a fleet (30 < 50). Q4: a PvE ship, but 30 is too many for hunting.
-Q5: say they flew battleships, so no. Q6-Q9: no. **PvP** (a PvE ship killed
+Q4: not a fleet (30 < 50). Q5: a PvE ship, but 30 is too many for hunting.
+Q6: say they flew battleships, so no. Q7-Q9: no. **PvP** (a PvE ship killed
 by a gang too big to count as hunting). Does not count.
 
 **A solo Heron kills a pod in nullsec, with no kill of that capsuleer's
 ship just before.**
-Q6: yes. **Pod kill.** Counts toward Hunter.
+Q7: yes. **Pod kill**, high confidence. Counts toward Hunter.
 
 **A 300-man fleet kills a Titan; one member flew an Interdictor.**
-Q3: a fleet. **Fleet fight**, even though the Interdictor is a hunter hull.
+Q4: a fleet. **Fleet fight**, even though the Interdictor is a hunter hull.
 Counts for almost nothing.
 
 ---
@@ -626,8 +738,9 @@ Paste this with the guide:
 > Using the rules in this guide, classify each kill below for the capsuleer
 > named X (they are one of the attackers). For each kill, go through the
 > questions Q1 to Q10 in order, say yes or no to each with the evidence
-> from the killmail, stop at the first yes, and give the category. Then say
-> whether it counts toward Ganker or Hunter, and at the end give X's threat
+> from the killmail, stop at the first yes, and give the category and its
+> confidence (high, medium or low, with the reason, as in section 4). Then
+> say whether it counts toward Ganker or Hunter, and at the end give X's threat
 > level for the kind of space I am in (highsec, or lowsec/nullsec/wormhole)
 > using section 4. If you cannot tell whether CONCORD responded (no
 > `ganked` label and no way to look up the attackers' losses), say so
