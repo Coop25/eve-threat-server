@@ -442,6 +442,32 @@
   };
   let kbSeq = 128800000;
 
+  // The checks internal/threat/steps.go asks, in order, with sample evidence: [category, check, no, yes].
+  const KB_RULES = [
+    ["gank", "Did CONCORD respond (a gank)?", 'No: no "ganked" label, so CONCORD did not kill the attackers', 'Yes: zKillboard labelled it "ganked", so CONCORD killed the attackers: an illegal attack'],
+    ["gank_hull", "Highsec kill flown in a gank ship?", "No: their ship is not a Catalyst, Talos, Tornado or attack battlecruiser", "Yes: in highsec, flying a Catalyst, a ship built for ganking"],
+    ["fleet", "A fleet fight of 50+ capsuleers?", 'No: a small gang (2-9), from zKillboard\'s "#:5+" label', 'Yes: a fleet of 50+, from zKillboard\'s "#:100+" label'],
+    ["hunting_pve", "A PvE ship killed solo or in a small gang?", "No: the victim's ship is not a miner, hauler, freighter, transport or expedition frigate", 'Yes: the victim flew a Mining Barge, and they were solo, from zKillboard\'s "solo" label'],
+    ["hunting_hull", "Flew a hunter hull?", "No: their ship is not a covert ops, bomber, recon, strategic cruiser or (heavy) interdictor", "Yes: they flew an Interdictor, a ship built for hunting"],
+    ["pod", "A pod killed on its own outside highsec?", "No: the victim was not a pod", "Yes: a pod in lowsec, solo, with no kill of theirs on its ship just before"],
+    ["pod_followup", "The pod of a ship they had just killed?", "No: the victim was not a pod", "Yes: they killed this capsuleer's ship at most 5 minutes before, so the pod is part of that kill"],
+    ["anti_gank", "Shot a ganker in highsec?", "No: the victim's ship is not a gank ship (Catalyst, Talos, Tornado, Thrasher or attack battlecruiser)", "Yes: the victim flew a Tornado in highsec. A ganker turns criminal the moment they shoot, so anyone may shoot them"],
+    ["legal_highsec", "Any other highsec kill: was the victim legal to shoot?", "No: in lowsec, where there is no CONCORD and any kill is legal", "Yes: a highsec kill where CONCORD did not respond, so the victim must have been legal to shoot: a war target, a suspect or criminal, a duel or a kill right. Killmails carry no such flag, so this is inferred from CONCORD staying away"],
+    ["pvp", "Otherwise: PvP", "", "Yes: a fight against a combat ship, in no hunter hull: not hunting"],
+  ];
+
+  /** A kill's sample trail up to its category. */
+  function trailOf(category) {
+    if (category === "filtered") return [{ check: "Left out by your settings?", matched: true, detail: "Yes: shuttle and rookie ship kills are off" }];
+    const out = [{ check: "Left out by your settings?", matched: false, detail: "No: inside your window, and no space, structure, deployable or shuttle filter leaves it out" }];
+    for (const [cat, check, no, yes] of KB_RULES) {
+      const hit = cat === category;
+      out.push({ check, matched: hit, detail: hit ? yes : no });
+      if (hit) break;
+    }
+    return out;
+  }
+
   /** One breakdown kill: [age, system, victim ship, victim group, their ship, attackers, category, explanation?, note?]. */
   function bkill(age, sys, victim, group, theirs, attackers, category, explanation, note) {
     const s = KB_SYSTEMS[sys];
@@ -450,7 +476,7 @@
       killmail_id: id, time: ago(age), system_id: s[0], system_name: sys, security: s[1], space: s[2],
       victim_ship_type: 0, victim_ship_name: victim, victim_group_name: group, attacker_ship_name: theirs, attackers,
       category, counts: Boolean(COUNTS[category]), explanation: explanation || CATEGORY[category][1], note: note || "",
-      zkill_url: zkill("kill", id),
+      steps: trailOf(category), zkill_url: zkill("kill", id),
     };
   }
 

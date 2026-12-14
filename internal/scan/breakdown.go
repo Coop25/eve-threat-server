@@ -102,22 +102,23 @@ type CategoryCount struct {
 
 // BreakdownKill is one kill with its category.
 type BreakdownKill struct {
-	KillmailID       int64        `json:"killmail_id"`
-	Time             time.Time    `json:"time"`
-	SystemID         int32        `json:"system_id"`
-	SystemName       string       `json:"system_name"`
-	Security         float64      `json:"security"`
-	Space            threat.Space `json:"space"`
-	VictimShipType   int32        `json:"victim_ship_type"`
-	VictimShipName   string       `json:"victim_ship_name"`
-	VictimGroupName  string       `json:"victim_group_name"`
-	AttackerShipName string       `json:"attacker_ship_name"`
-	Attackers        int          `json:"attackers"`
-	Category         string       `json:"category"`
-	Counts           bool         `json:"counts"`
-	Explanation      string       `json:"explanation"`
-	Note             string       `json:"note"`
-	ZkillURL         string       `json:"zkill_url"`
+	KillmailID       int64         `json:"killmail_id"`
+	Time             time.Time     `json:"time"`
+	SystemID         int32         `json:"system_id"`
+	SystemName       string        `json:"system_name"`
+	Security         float64       `json:"security"`
+	Space            threat.Space  `json:"space"`
+	VictimShipType   int32         `json:"victim_ship_type"`
+	VictimShipName   string        `json:"victim_ship_name"`
+	VictimGroupName  string        `json:"victim_group_name"`
+	AttackerShipName string        `json:"attacker_ship_name"`
+	Attackers        int           `json:"attackers"`
+	Category         string        `json:"category"`
+	Counts           bool          `json:"counts"`
+	Explanation      string        `json:"explanation"`
+	Note             string        `json:"note"`
+	Steps            []threat.Step `json:"steps"`
+	ZkillURL         string        `json:"zkill_url"`
 }
 
 // KillBreakdown loads a capsuleer's kills in the settings window (the same
@@ -286,7 +287,7 @@ func breakdownKill(snap *staticdata.Snapshot, ak store.AttackerKill, f threat.Ki
 		KillmailID: k.ID, Time: k.Time, SystemID: k.SystemID, SystemName: snap.SystemName(k.SystemID),
 		Security: sec, Space: f.Space, VictimShipType: k.Victim.ShipTypeID, VictimShipName: victim,
 		VictimGroupName: group, AttackerShipName: snap.ShipName(ak.ShipTypeID), Attackers: k.AttackerCount,
-		Category: e.Category, Counts: e.Counts, Explanation: e.Explanation, Note: e.Note,
+		Category: e.Category, Counts: e.Counts, Explanation: e.Explanation, Note: e.Note, Steps: e.Steps,
 		ZkillURL: "https://zkillboard.com/kill/" + strconv.FormatInt(k.ID, 10) + "/",
 	}
 }
