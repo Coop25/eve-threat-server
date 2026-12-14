@@ -633,6 +633,41 @@ test("a picked system missing from a reopened stream does not pin the selection"
   assert.strictEqual(state.selected, 2, "a later return does not steal the selection");
 });
 
+test("the user's own scan takes the selection once, on its first card", () => {
+  const { ctx, state } = streamApp();
+  const scrolled = [];
+  ctx.scrollToTile = (id) => { scrolled.push(id); return null; };
+  state.me = { user: { id: "me" } };
+  const mine = { id: 7, submitted_by: "me", created_at: "2026-12-11T10:00:00Z" };
+  const theirs = { id: 8, submitted_by: "u2", created_at: "2026-12-11T10:00:00Z" };
+  const danger = withVerdict("danger", { system_id: 1, system_name: "A", rows: [row()], scan: theirs });
+  const quiet = (over = {}) => withVerdict("quiet", { system_id: 2, system_name: "B", scan: mine, ...over });
+  ctx.onCardEvent(cardEv(danger));
+  assert.strictEqual(state.selected, 1);
+  ctx.onCardEvent(cardEv(quiet({ partial: true })));
+  assert.strictEqual(state.selected, 2, "the first card of my scan, even partial, takes the selection from a worse system");
+  assert.deepStrictEqual(scrolled, [2]);
+  assert.strictEqual(ctx.selectSystem(1), true);
+  ctx.onCardEvent(cardEv(quiet()));
+  assert.strictEqual(state.selected, 1, "the same scan's later cards leave the user's pick alone");
+  ctx.onCardEvent(cardEv(withVerdict("caution", { system_id: 3, system_name: "C", scan: { ...theirs, id: 9 } })));
+  assert.strictEqual(state.selected, 1, "someone else's scan does not take it");
+  ctx.onCardEvent(cardEv(quiet({ scan: { ...mine, id: 10 } })));
+  assert.strictEqual(state.selected, 2, "my next scan of the system takes it again");
+  assert.deepStrictEqual(scrolled, [2, 2]);
+});
+
+test("the user's own scans in a reopened stream's burst do not take the selection", () => {
+  const { ctx, state } = streamApp();
+  ctx.scrollToTile = () => null;
+  state.me = { user: { id: "me" } };
+  ctx.onStreamOpen();
+  ctx.onCardEvent(cardEv(withVerdict("quiet", { system_id: 2, system_name: "B", scan: { id: 7, submitted_by: "me" } })));
+  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 1, system_name: "A", rows: [row()], scan: { id: 8, submitted_by: "u2" } })));
+  assert.strictEqual(state.selected, 1, "the burst still ends on the worst system");
+  assert.strictEqual(state.wanted, null);
+});
+
 test("the tooltip's aria-describedby is removed when it hides", () => {
   const ctx = loadApp();
   const attrs = {};
