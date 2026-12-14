@@ -34,6 +34,82 @@ func TestQueueBackfillDaysIdempotentAndRequeues(t *testing.T) {
 	}
 }
 
+func TestBackfillConcordRerun(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
+	next := func() (time.Time, bool) {
+		t.Helper()
+		d, ok, err := s.NextBackfillDay(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, ok
+	}
+	row := func() (status string, count int, checked bool) {
+		t.Helper()
+		if err := s.Pool().QueryRow(ctx, `SELECT status, killmail_count, concord_checked FROM backfill_days WHERE day = $1`, day).
+			Scan(&status, &count, &checked); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	// A day backfilled now is checked: it is not fetched again.
+	if err := s.MarkBackfillDay(ctx, day, "done", 7, 0); err != nil {
+		t.Fatal(err)
+	}
+	if st, n, checked := row(); st != "done" || n != 7 || !checked {
+		t.Fatalf("after done: %s %d %v", st, n, checked)
+	}
+	if d, ok := next(); ok {
+		t.Fatalf("checked day due again: %v", d)
+	}
+	// A day finished before migration 015 is due again, though still done.
+	if _, err := s.Pool().Exec(ctx, `UPDATE backfill_days SET concord_checked = false, last_attempt_at = now() - interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := next(); !ok || !d.Equal(day) {
+		t.Fatalf("unchecked day not due: %v %v", d, ok)
+	}
+	holes, err := s.CoverageHolesAt(ctx, day, day.Add(36*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range holes {
+		if h.Kind == "day" && h.Start.Equal(day) {
+			t.Fatalf("day waiting for its re-run reads as a hole: %+v", h)
+		}
+	}
+	// A re-run that fails keeps the day done, and waits before trying again.
+	for _, status := range []string{"failed", "unavailable"} {
+		if err := s.MarkBackfillDay(ctx, day, status, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		if st, n, checked := row(); st != "done" || n != 7 || checked {
+			t.Fatalf("after %s re-run: %s %d %v", status, st, n, checked)
+		}
+		if d, ok := next(); ok {
+			t.Fatalf("day due right after a %s re-run: %v", status, d)
+		}
+	}
+	// A re-run that finishes checks it.
+	if err := s.MarkBackfillDay(ctx, day, "done", 8, 0); err != nil {
+		t.Fatal(err)
+	}
+	if st, n, checked := row(); st != "done" || n != 8 || !checked {
+		t.Fatalf("after re-run: %s %d %v", st, n, checked)
+	}
+	// A pending or failed day still fails normally.
+	other := day.AddDate(0, 0, -1)
+	if err := s.MarkBackfillDay(ctx, other, "failed", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	var st string
+	if err := s.Pool().QueryRow(ctx, `SELECT status FROM backfill_days WHERE day = $1`, other).Scan(&st); err != nil || st != "failed" {
+		t.Fatalf("failed day: %q %v", st, err)
+	}
+}
+
 func TestRecordGapExtendsOpenGapWithSameStart(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
