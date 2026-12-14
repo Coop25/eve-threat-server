@@ -33,13 +33,13 @@ type rule struct {
 // rules are categorize's checks, in the order of Categories (filtered aside).
 var rules = []rule{
 	{CategoryGank, "Did CONCORD respond (a gank)?", testGank, nil},
+	{CategoryAntiGank, "Shot a ganker in highsec?", testAntiGank, nil},
 	{CategoryGankHull, "Highsec kill flown in a gank ship?", testGankHull, textGankHull},
 	{CategoryFleet, "A fleet fight of 50+ capsuleers?", testFleet, nil},
 	{CategoryHuntingPvE, "A PvE ship killed solo or in a small gang?", testHuntingPvE, textHuntingPvE},
 	{CategoryHuntingHull, "Flew a hunter hull?", testHuntingHull, textHuntingHull},
 	{CategoryPod, "A pod killed on its own outside highsec?", testPod, nil},
 	{CategoryPodFollowUp, "The pod of a ship they had just killed?", testPodFollowUp, nil},
-	{CategoryAntiGank, "Shot a ganker in highsec?", testAntiGank, nil},
 	{CategoryLegalHighsec, "Any other highsec kill: was the victim legal to shoot?", testLegalHighsec, nil},
 	{CategoryPvP, "Otherwise: PvP", testPvP, textPvP},
 }
@@ -157,8 +157,6 @@ func testGankHull(k killInfo) (bool, string) {
 		return true, "Yes: in highsec, flying " + article(attackerHullName(k)) + ", a ship built for ganking"
 	case k.Space != Highsec:
 		return false, "No: not in highsec"
-	case k.antiGank && IsGankHull(k.AttackerShipType, k.AttackerShipGroup):
-		return false, "No: they flew " + article(attackerHullName(k)) + ", but against a ganker: anti-gankers fly the same ships, so the next checks decide"
 	default:
 		return false, "No: their ship is not a Catalyst, Talos, Tornado or attack battlecruiser"
 	}

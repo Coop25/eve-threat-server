@@ -106,9 +106,10 @@ type killInfo struct {
 	followUp bool
 }
 
-// hunting reports whether the kill counts toward Hunter.
+// hunting reports whether the kill counts toward Hunter. A kill on a ganker
+// never does: anti-gankers fly hunter hulls too.
 func (k killInfo) hunting() bool {
-	return (k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet) || k.soloPod
+	return !k.antiGank && ((k.pve && k.gang <= gangSmall) || (k.hull && k.gang != gangFleet) || k.soloPod)
 }
 
 // podFollowUp is how soon after a ship kill the same pilot's kill on that
@@ -232,7 +233,8 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 
 // markAntiGank sets antiGank on highsec kills of gankers and their pods,
 // and clears gankHull on them: an anti-ganker often flies the same ships as
-// the gankers they shoot, and that is not ganking.
+// the gankers they shoot (and hunter hulls), and that is neither ganking
+// nor hunting. hunting() leaves these kills out.
 func markAntiGank(out []killInfo) {
 	gankShips := map[int64][]time.Time{} // victim character -> this pilot's kills on their gank ships
 	for i := range out {

@@ -10,21 +10,21 @@ import (
 const (
 	CategoryFiltered     = "filtered"
 	CategoryGank         = "gank"
+	CategoryAntiGank     = "anti_gank"
 	CategoryGankHull     = "gank_hull"
 	CategoryFleet        = "fleet"
 	CategoryHuntingPvE   = "hunting_pve"
 	CategoryHuntingHull  = "hunting_hull"
 	CategoryPod          = "pod"
 	CategoryPodFollowUp  = "pod_followup"
-	CategoryAntiGank     = "anti_gank"
 	CategoryLegalHighsec = "legal_highsec"
 	CategoryPvP          = "pvp"
 )
 
 // Categories lists every kill category in the order they are tried.
 var Categories = []string{
-	CategoryFiltered, CategoryGank, CategoryGankHull, CategoryFleet, CategoryHuntingPvE, CategoryHuntingHull,
-	CategoryPod, CategoryPodFollowUp, CategoryAntiGank, CategoryLegalHighsec, CategoryPvP,
+	CategoryFiltered, CategoryGank, CategoryAntiGank, CategoryGankHull, CategoryFleet, CategoryHuntingPvE,
+	CategoryHuntingHull, CategoryPod, CategoryPodFollowUp, CategoryLegalHighsec, CategoryPvP,
 }
 
 // categoryInfo is a category's short label and its general explanation.
