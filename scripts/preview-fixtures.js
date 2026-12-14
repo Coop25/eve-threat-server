@@ -411,7 +411,7 @@
   function health() {
     return {
       live: { checkpoint: 98231457, last_success: ago("20s"), last_kill_time: ago("95s"), lag_seconds: 95, error: "", banned: false, ban_reason: "" },
-      backfill: { done: 340, total: 365, partial: 6, unavailable: 1, failed: 2 },
+      backfill: { done: 340, total: 365, partial: 6, unavailable: 1, failed: 2, rechecking: 28 },
       gaps: EMPTY ? [] : [{ from: ago("9d"), to: ago("8d") }, { from: ago("3d"), to: ago("2d") }],
       labels: { ganked_match: 0.94, padding_match: 0.88, ganked_sample: 412, padding_sample: 1290, sample: 1702 },
       labels_computing: false,
@@ -444,7 +444,7 @@
 
   // The checks internal/threat/steps.go asks, in order, with sample evidence: [category, check, no, yes].
   const KB_RULES = [
-    ["gank", "Did CONCORD respond (a gank)?", 'No: no "ganked" label, so CONCORD did not kill the attackers', 'Yes: zKillboard labelled it "ganked", so CONCORD killed the attackers: an illegal attack'],
+    ["gank", "Did CONCORD respond (a gank)?", 'No: zKillboard\'s labels for it (loc:highsec, #:2+, pvp) have no "ganked". zKillboard adds that label when one of the attackers loses their ship to CONCORD right after the kill, so CONCORD did not respond', 'Yes: zKillboard labelled it "ganked": one of its attackers lost their ship to CONCORD right after, so the attack was illegal'],
     ["gank_hull", "Highsec kill flown in a gank ship?", "No: their ship is not a Catalyst, Talos, Tornado or attack battlecruiser", "Yes: in highsec, flying a Catalyst, a ship built for ganking"],
     ["fleet", "A fleet fight of 50+ capsuleers?", 'No: a small gang (2-9), from zKillboard\'s "#:5+" label', 'Yes: a fleet of 50+, from zKillboard\'s "#:100+" label'],
     ["hunting_pve", "A PvE ship killed solo or in a small gang?", "No: the victim's ship is not a miner, hauler, freighter, transport or expedition frigate", 'Yes: the victim flew a Mining Barge, and they were solo, from zKillboard\'s "solo" label'],

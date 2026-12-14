@@ -9,7 +9,7 @@ import (
 
 // gankWindow is how soon after a highsec kill CONCORD must kill an attacker
 // for the kill to count as a gank.
-const gankWindow = 10 * time.Minute
+const gankWindow = threat.ConcordWindow
 
 // isSolo is exactly one player attacker and no NPC attackers.
 func isSolo(km Killmail) bool {

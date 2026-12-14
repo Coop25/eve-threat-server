@@ -144,8 +144,10 @@ function kbTrail(steps) {
 /** How the kill checks work, above the kill table. */
 const KB_METHOD = '<details class="kb-method"><summary>How each kill is judged</summary>' +
   "<p>A killmail says who died, who shot, where and in what ships. It carries no war, suspect, criminal or duel flag, " +
-  "so whether a highsec kill was legal is worked out from what is on the mail: when CONCORD responds, zKillboard labels the kill " +
-  "&ldquo;ganked&rdquo;, and a highsec kill without that label means the victim was most likely legal to shoot.</p>" +
+  "so whether a highsec kill was legal is worked out from what CONCORD did. CONCORD never appears on the victim's killmail: " +
+  "when it responds, the ganker's ship dies on a killmail of its own a few minutes later. zKillboard links the two and labels the kill " +
+  "&ldquo;ganked&rdquo;. Older kills that came only from zKillboard's daily archive have no labels, so for those we look for a CONCORD " +
+  "kill of one of the attackers within 10 minutes ourselves. A highsec kill with no CONCORD response means the victim was most likely legal to shoot.</p>" +
   "<p>Each kill goes through the same questions in a fixed order: your settings, CONCORD, gank ships, fleet size, PvE victims, " +
   "hunter hulls, pods, gankers shot, other highsec kills, and finally plain PvP. The first question that answers yes decides the kill. " +
   "Open <b>How we decided</b> on a kill to see each question with the evidence for its answer.</p></details>";

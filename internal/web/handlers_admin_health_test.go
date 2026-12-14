@@ -23,6 +23,7 @@ type fakeHealth struct {
 	newest     *time.Time
 	done, tot  int
 	counts     map[string]int
+	recheck    int
 	holes      []store.Hole
 	holesSince time.Time
 	labelCalls int
@@ -43,6 +44,7 @@ func (f *fakeHealth) BackfillProgress(context.Context) (int, int, error) { retur
 func (f *fakeHealth) BackfillStatusCounts(context.Context) (map[string]int, error) {
 	return f.counts, nil
 }
+func (f *fakeHealth) BackfillRechecking(context.Context) (int, error) { return f.recheck, nil }
 func (f *fakeHealth) CoverageHolesAt(_ context.Context, since, _ time.Time) ([]store.Hole, error) {
 	f.mu.Lock()
 	f.holesSince = since
@@ -143,6 +145,7 @@ func TestAdminHealthShape(t *testing.T) {
 	h.health.newest = &newest
 	h.health.done, h.health.tot = 300, 365
 	h.health.counts = map[string]int{"partial": 2, "unavailable": 1, "failed": 3}
+	h.health.recheck = 4
 	h.health.holes = []store.Hole{
 		{Kind: "gap", Start: h.now.Add(-48 * time.Hour), End: h.now.Add(-30 * time.Hour)},
 		{Kind: "day", Start: h.now.Add(-4 * time.Hour), End: h.now.Add(-time.Hour), Status: "missing"},
@@ -160,7 +163,7 @@ func TestAdminHealthShape(t *testing.T) {
 	}
 	bf := got["backfill"].(map[string]any)
 	if bf["done"] != float64(300) || bf["total"] != float64(365) || bf["partial"] != float64(2) ||
-		bf["unavailable"] != float64(1) || bf["failed"] != float64(3) {
+		bf["unavailable"] != float64(1) || bf["failed"] != float64(3) || bf["rechecking"] != float64(4) {
 		t.Fatalf("backfill = %v", bf)
 	}
 	// Admin reports the same holes the scans use: open gaps, days without

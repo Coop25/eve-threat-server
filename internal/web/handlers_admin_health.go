@@ -29,6 +29,7 @@ type HealthSource interface {
 	NewestKillTime(ctx context.Context) (time.Time, bool, error)
 	BackfillProgress(ctx context.Context) (done, total int, err error)
 	BackfillStatusCounts(ctx context.Context) (map[string]int, error)
+	BackfillRechecking(ctx context.Context) (int, error)
 	CoverageHolesAt(ctx context.Context, since, now time.Time) ([]store.Hole, error)
 	LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error)
 }
@@ -119,6 +120,9 @@ type backfillHealth struct {
 	Partial     int `json:"partial"`
 	Unavailable int `json:"unavailable"`
 	Failed      int `json:"failed"`
+	// Rechecking is the done or partial days still to be fetched again for
+	// their CONCORD kills; they keep their status meanwhile.
+	Rechecking int `json:"rechecking"`
 }
 
 type gapJSON struct {
@@ -189,6 +193,10 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Backfill.Partial, out.Backfill.Unavailable, out.Backfill.Failed = counts["partial"], counts["unavailable"], counts["failed"]
+	if out.Backfill.Rechecking, err = src.BackfillRechecking(ctx); err != nil {
+		fail("backfill rechecking", err)
+		return
+	}
 
 	// The same holes the scans check (open gaps, days with no data, a stalled
 	// live feed), over the longest scan window, so admin and verdicts agree.

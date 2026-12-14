@@ -264,9 +264,11 @@ func (s *Store) EnsureBackfillRange(ctx context.Context, from, to time.Time) err
 
 // NextBackfillDay returns the next day to fetch: pending days newest first,
 // then unavailable and partial days last tried over 6h ago (45m for an
-// unavailable day within the last 2 days) and failed days whose backoff
-// (1m doubling per attempt, capped at 30m) has passed. ok is false when no
-// day is due.
+// unavailable day within the last 2 days), failed days whose backoff
+// (1m doubling per attempt, capped at 30m) has passed, and done or partial
+// days not yet fetched with their CONCORD kills kept (concord_checked),
+// again 30m after a re-run that did not finish. ok is false when no day is
+// due.
 func (s *Store) NextBackfillDay(ctx context.Context) (day time.Time, ok bool, err error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT day FROM backfill_days
@@ -276,6 +278,8 @@ WHERE status = 'pending'
              THEN $4::interval ELSE $1::interval END))
    OR (status = 'failed' AND (last_attempt_at IS NULL
         OR last_attempt_at < now() - LEAST($2::interval, interval '1 minute' * power(2, LEAST(attempts, 10) - 1))))
+   OR (status IN ('done', 'partial') AND NOT concord_checked
+        AND (last_attempt_at IS NULL OR last_attempt_at < now() - $2::interval))
 ORDER BY (status = 'pending') DESC, day DESC
 LIMIT 1`, unavailableRetry, failedRetryCap, recentDays, recentUnavailableRetry)
 	if err != nil {
@@ -291,10 +295,17 @@ LIMIT 1`, unavailableRetry, failedRetryCap, recentDays, recentUnavailableRetry)
 	return day.UTC(), true, nil
 }
 
+// keepDone is true when an attempt that did not finish meets a day already
+// done or partial: the day keeps what it had.
+const keepDone = `(backfill_days.status IN ('done', 'partial') AND EXCLUDED.status IN ('failed', 'unavailable'))`
+
 // MarkBackfillDay records the outcome of an attempt on day (skipped counts killmails
 // that could not be stored, for a partial day). A failed attempt
 // counts toward the backoff; done resets the counter and stores count. Marking
-// a day done also resolves every open gap whose UTC days are all done.
+// a day done also resolves every open gap whose UTC days are all done. A done
+// or partial day sets concord_checked. A failed or unavailable re-run of a
+// done or partial day keeps its status and counts, so its kills, stored
+// before, never read as a coverage hole; it is tried again later.
 func (s *Store) MarkBackfillDay(ctx context.Context, day time.Time, status string, count, skipped int) error {
 	u := day.UTC()
 	d := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
@@ -304,11 +315,15 @@ func (s *Store) MarkBackfillDay(ctx context.Context, day time.Time, status strin
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `
-INSERT INTO backfill_days (day, status, attempts, killmail_count, skipped_count, last_attempt_at)
-VALUES ($1, $2, CASE WHEN $2 = 'failed' THEN 1 ELSE 0 END, $3, $4, now())
-ON CONFLICT (day) DO UPDATE SET status = EXCLUDED.status, killmail_count = EXCLUDED.killmail_count, skipped_count = EXCLUDED.skipped_count,
-    last_attempt_at = now(),
-    attempts = CASE WHEN EXCLUDED.status = 'failed' THEN backfill_days.attempts + 1
+INSERT INTO backfill_days (day, status, attempts, killmail_count, skipped_count, last_attempt_at, concord_checked)
+VALUES ($1, $2, CASE WHEN $2 = 'failed' THEN 1 ELSE 0 END, $3, $4, now(), $2 IN ('done', 'partial'))
+ON CONFLICT (day) DO UPDATE SET last_attempt_at = now(),
+    concord_checked = backfill_days.concord_checked OR EXCLUDED.concord_checked,
+    status = CASE WHEN `+keepDone+` THEN backfill_days.status ELSE EXCLUDED.status END,
+    killmail_count = CASE WHEN `+keepDone+` THEN backfill_days.killmail_count ELSE EXCLUDED.killmail_count END,
+    skipped_count = CASE WHEN `+keepDone+` THEN backfill_days.skipped_count ELSE EXCLUDED.skipped_count END,
+    attempts = CASE WHEN `+keepDone+` THEN backfill_days.attempts
+                    WHEN EXCLUDED.status = 'failed' THEN backfill_days.attempts + 1
                     WHEN EXCLUDED.status = 'done' THEN 0 ELSE backfill_days.attempts END`,
 		d, status, count, skipped); err != nil {
 		return fmt.Errorf("mark backfill day %s: %w", d.Format("2006-01-02"), err)
@@ -439,6 +454,17 @@ func (s *Store) NewestKillTime(ctx context.Context) (t time.Time, ok bool, err e
 		return time.Time{}, false, nil
 	}
 	return *m, true, nil
+}
+
+// BackfillRechecking counts the done or partial days still to be fetched
+// again for their CONCORD kills (see migration 015).
+func (s *Store) BackfillRechecking(ctx context.Context) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM backfill_days WHERE status IN ('done', 'partial') AND NOT concord_checked`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("backfill rechecking: %w", err)
+	}
+	return n, nil
 }
 
 // BackfillStatusCounts returns the number of queued backfill days per status.

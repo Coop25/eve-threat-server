@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/Coop25/eve-threat-server/internal/threat"
 	"github.com/Coop25/eve-threat-server/internal/zkill"
 )
 
@@ -29,6 +30,8 @@ type BackfillStore interface {
 	NextBackfillDay(ctx context.Context) (time.Time, bool, error)
 	MarkBackfillDay(ctx context.Context, day time.Time, status string, count, skipped int) error
 	UpsertKillmails(ctx context.Context, kms []killmail.Killmail) ([]int64, error)
+	SaveConcordKills(ctx context.Context, kills []killmail.ConcordKill) error
+	MarkMidnightGanks(ctx context.Context, day time.Time, window time.Duration) (int64, error)
 	SetIngestError(ctx context.Context, msg string, banned bool) error
 }
 
@@ -139,7 +142,7 @@ func (b *Backfill) doDay(ctx context.Context, day time.Time, totals map[string]i
 	if _, ok := totals[day.Format("20060102")]; !ok {
 		return b.st.MarkBackfillDay(ctx, day, "unavailable", 0, 0)
 	}
-	kms, skipped, err := b.fetchDay(ctx, day)
+	kms, concord, skipped, err := b.fetchDay(ctx, day)
 	switch {
 	case err == nil:
 	case errors.Is(err, zkill.ErrNotFound):
@@ -161,6 +164,16 @@ func (b *Backfill) doDay(ctx context.Context, day time.Time, totals map[string]i
 			return b.st.MarkBackfillDay(ctx, day, "failed", 0, 0)
 		}
 	}
+	// A gank just before midnight has its CONCORD kill in the next day's
+	// file: keep this day's CONCORD kills and close the gap at both ends.
+	if err := b.st.SaveConcordKills(ctx, concord); err != nil {
+		slog.Warn("backfill: store failed", "day", day.Format("2006-01-02"), "err", err)
+		return b.st.MarkBackfillDay(ctx, day, "failed", 0, 0)
+	}
+	if _, err := b.st.MarkMidnightGanks(ctx, day, threat.ConcordWindow); err != nil {
+		slog.Warn("backfill: store failed", "day", day.Format("2006-01-02"), "err", err)
+		return b.st.MarkBackfillDay(ctx, day, "failed", 0, 0)
+	}
 	if skipped > 0 {
 		slog.Warn("backfill: day is partial", "day", day.Format("2006-01-02"), "stored", len(kms), "skipped", skipped)
 		return b.st.MarkBackfillDay(ctx, day, "partial", len(kms), skipped)
@@ -169,13 +182,13 @@ func (b *Backfill) doDay(ctx context.Context, day time.Time, totals map[string]i
 }
 
 // fetchDay streams a day into normalized killmails (one day in memory), then
-// adds "ganked" using the CONCORD kills seen in the same day. A killmail that
+// adds "ganked" using the CONCORD kills seen in the same day, which it also
+// returns. A killmail that
 // does not parse is skipped, logged and counted; the day is then recorded as
 // partial rather than done.
-func (b *Backfill) fetchDay(ctx context.Context, day time.Time) (kms []killmail.Killmail, skipped int, err error) {
-	concord := map[int64][]time.Time{}
+func (b *Backfill) fetchDay(ctx context.Context, day time.Time) (kms []killmail.Killmail, concord []killmail.ConcordKill, skipped int, err error) {
 	err = b.waitRetryAfter(ctx, func() error {
-		kms, skipped, concord = nil, 0, map[int64][]time.Time{} // a retry restarts the file
+		kms, concord, skipped = nil, nil, 0 // a retry restarts the file
 		return b.c.RawDay(ctx, day, func(id int64, esi json.RawMessage) error {
 			km, err := killmail.FromArchive(esi, b.s)
 			if err != nil {
@@ -185,14 +198,18 @@ func (b *Backfill) fetchDay(ctx context.Context, day time.Time) (kms []killmail.
 			}
 			kms = append(kms, km)
 			if victim, at, ok := killmail.ConcordVictim(esi); ok {
-				concord[victim] = append(concord[victim], at)
+				concord = append(concord, killmail.ConcordKill{KillmailID: id, CharacterID: victim, Time: at})
 			}
 			return nil
 		})
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
-	killmail.MarkArchiveGanks(kms, concord)
-	return kms, skipped, nil
+	byVictim := map[int64][]time.Time{}
+	for _, c := range concord {
+		byVictim[c.CharacterID] = append(byVictim[c.CharacterID], c.Time)
+	}
+	killmail.MarkArchiveGanks(kms, byVictim)
+	return kms, concord, skipped, nil
 }

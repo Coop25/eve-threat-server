@@ -2,6 +2,7 @@ package threat
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -104,12 +105,42 @@ func gangDetail(k killInfo) string {
 func testGank(k killInfo, _ map[int64][]time.Time) (bool, string) {
 	switch {
 	case k.ganked:
-		return true, `Yes: zKillboard labelled it "ganked", so CONCORD killed the attackers: an illegal attack`
+		return true, "Yes: " + concordEvidence(k) + ", so the attack was illegal"
 	case k.Space != Highsec:
 		return false, "No: in " + spaceText(k.Space) + ", where there is no CONCORD"
 	default:
-		return false, `No: no "ganked" label, so CONCORD did not kill the attackers`
+		return false, "No: " + concordEvidence(k)
 	}
+}
+
+// concordEvidence says how we know whether CONCORD killed one of a highsec
+// kill's attackers. A killmail never names CONCORD for the victim: CONCORD
+// shows up on its own killmail, for the ganker's ship, minutes later.
+// zKillboard links the two and labels the kill "ganked"; kills that came
+// only from its daily archive carry no labels, so we link them ourselves,
+// across midnight too (see store.MarkMidnightGanks).
+func concordEvidence(k killInfo) string {
+	window := fmt.Sprintf("%d minutes", int(ConcordWindow/time.Minute))
+	if k.LabelsOurs {
+		const how = "This kill came from zKillboard's daily archive, which has no labels, so we checked the archive's CONCORD kills ourselves"
+		if k.ganked {
+			return "one of its attackers lost their ship to CONCORD within " + window + " after. " + how
+		}
+		return "none of its attackers lost a ship to CONCORD in the " + window + " after. " + how
+	}
+	if k.ganked {
+		return `zKillboard labelled it "ganked": one of its attackers lost their ship to CONCORD right after`
+	}
+	return `zKillboard's labels for it (` + labelList(k.Labels) + `) have no "ganked". ` +
+		"zKillboard adds that label when one of the attackers loses their ship to CONCORD right after the kill, so CONCORD did not respond"
+}
+
+// labelList joins labels for display, or says there are none.
+func labelList(labels []string) string {
+	if len(labels) == 0 {
+		return "none"
+	}
+	return strings.Join(labels, ", ")
 }
 
 // attackerHullName names a gank hull the attacker flew.

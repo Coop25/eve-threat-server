@@ -348,6 +348,8 @@ function renderHealth(h, updatedAt) {
       healthRow("Partial", escapeHtml(bf.partial || 0) + " partial", bf.partial ? "bad" : "ok") +
       healthRow("Unavailable", escapeHtml(bf.unavailable || 0) + " unavailable", bf.unavailable ? "bad" : "ok") +
       healthRow("Failed", escapeHtml(bf.failed || 0) + " failed", bf.failed ? "bad" : "ok") +
+      healthRow("Rechecking", bf.rechecking ? escapeHtml(bf.rechecking) + " " + (bf.rechecking === 1 ? "day" : "days") + " for CONCORD kills" : "none",
+        bf.rechecking ? "" : "ok") +
       "</dl>",
     "One year of daily zKillboard history.",
   );
