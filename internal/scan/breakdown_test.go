@@ -235,13 +235,14 @@ func TestKillBreakdownUnknownAndEmpty(t *testing.T) {
 }
 
 func TestBreakdownKillJSONIsSnakeCase(t *testing.T) {
-	raw, err := json.Marshal(BreakdownKill{KillmailID: 1, Time: testNow, Category: "pvp"})
+	raw, err := json.Marshal(BreakdownKill{KillmailID: 1, Time: testNow, Category: "pvp",
+		Steps: []threat.Step{{Check: "Otherwise: PvP", Matched: true, Detail: "Yes"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `{"killmail_id":1,"time":"2026-12-11T12:00:00Z","system_id":0,"system_name":"","security":0,"space":"","victim_ship_type":0,` +
 		`"victim_ship_name":"","victim_group_name":"","attacker_ship_name":"","attackers":0,"category":"pvp","counts":false,` +
-		`"explanation":"","note":"","zkill_url":""}`
+		`"explanation":"","note":"","steps":[{"check":"Otherwise: PvP","matched":true,"detail":"Yes"}],"zkill_url":""}`
 	if string(raw) != want {
 		t.Fatalf("kill JSON =\n%s\nwant\n%s", raw, want)
 	}

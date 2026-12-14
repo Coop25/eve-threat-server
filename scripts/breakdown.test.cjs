@@ -88,7 +88,7 @@ test("renderBreakdown escapes every server string", () => {
   const b = breakdown({
     capsuleer: { character_id: 7, name: evil, corp_name: evil, alliance_name: evil, zkill_url: "https://zkillboard.com/character/7/", corp_zkill_url: "", alliance_zkill_url: "" },
     summary: { kills: 1, counted: 0, level: evil, window_days: 90, by_category: [cat(evil, 1, false, { label: evil, explanation: evil })] },
-    kills: [kill(1, { system_name: evil, victim_ship_name: evil, victim_group_name: evil, attacker_ship_name: evil, category: evil, explanation: evil, note: evil, time: evil, killmail_id: evil })],
+    kills: [kill(1, { system_name: evil, victim_ship_name: evil, victim_group_name: evil, attacker_ship_name: evil, category: evil, explanation: evil, note: evil, time: evil, killmail_id: evil, steps: [{ check: evil, matched: true, detail: evil }] })],
   });
   const html = app.renderBreakdown(b, row(), NOW);
   assert.ok(!html.includes("<script"), html);
@@ -159,6 +159,35 @@ test("loading and error states keep the title and escape the message", () => {
   assert.ok(/<h2 id="kb-title"/.test(loading) && loading.includes('role="status"') && !loading.includes("<i>A"), loading);
   const err = app.renderBreakdownError(row(), "<b>boom</b>");
   assert.ok(/<h2 id="kb-title"/.test(err) && err.includes('role="alert"') && err.includes("&lt;b&gt;boom") && !err.includes("<b>boom"), err);
+});
+
+test("each kill shows the checks that decided it, in order, the deciding one marked", () => {
+  const steps = [
+    { check: "Left out by your settings?", matched: false, detail: "No: inside your window" },
+    { check: "Did CONCORD respond (a gank)?", matched: false, detail: 'No: no "ganked" label' },
+    { check: "Any other highsec kill: was the victim legal to shoot?", matched: true, detail: "Yes: inferred from CONCORD staying away" },
+  ];
+  const html = app.renderBreakdown(breakdown({ kills: [kill(1, { category: "legal_highsec", steps })] }), row(), NOW);
+  const m = html.match(/<details class="kb-trail"><summary>How we decided <span>3 checks<\/span><\/summary><ol>(.*?)<\/ol><\/details>/);
+  assert.ok(m, html);
+  const items = m[1].match(/<li class="kb-step[^"]*">/g);
+  assert.deepStrictEqual(items, ['<li class="kb-step">', '<li class="kb-step">', '<li class="kb-step kb-step-yes">']);
+  const order = ["Left out by your settings?", "Did CONCORD respond", "legal to shoot?"].map((q) => m[1].indexOf(q));
+  assert.ok(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), m[1]);
+  assert.ok(m[1].includes("No: no &quot;ganked&quot; label") && m[1].includes("inferred from CONCORD staying away"), m[1]);
+});
+
+test("a kill without steps has no trail, and the method shows above the kills", () => {
+  const html = app.renderBreakdown(breakdown({ kills: [kill(1)] }), row(), NOW);
+  assert.ok(!html.includes("kb-trail"), html);
+  const at = html.indexOf('<details class="kb-method">');
+  assert.ok(at > html.indexOf('id="kb-kills-h"') && at < html.indexOf("<table><thead><tr><th>When</th><th>System</th><th>Victim"), html);
+  assert.ok(html.includes("no war, suspect, criminal or duel flag") && html.includes("first question that answers yes decides"), html);
+});
+
+test("the trail sits above the row's zKillboard link", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.ok(/\.kb-trail \{[^}]*position: relative;[^}]*z-index: 1;/.test(css), "the row link's overlay would swallow clicks on the trail");
 });
 
 // ---------- the dialog ----------

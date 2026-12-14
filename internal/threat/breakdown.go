@@ -66,6 +66,8 @@ type KillExplanation struct {
 	// Note, when set, says the kill is a recent nearby kill, which can raise
 	// a capsuleer to caution on its own.
 	Note string
+	// Steps are the checks that led to Category, in order; the last matched.
+	Steps []Step
 }
 
 // isGankShipVictim reports whether a highsec victim flew a gank ship: a gank
@@ -87,6 +89,7 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 		if why := dropReason(k, ctx, s); why != "" {
 			out[i].Category = CategoryFiltered
 			out[i].Explanation = "Not counted by your settings (" + why + ")"
+			out[i].Steps = filteredSteps(why)
 			continue
 		}
 		kept = append(kept, i)
@@ -103,52 +106,13 @@ func ExplainKills(kills []KillFact, ctx Context, s Settings) []KillExplanation {
 	}
 	for j, k := range infos {
 		e := &out[kept[j]]
-		e.Category, e.Explanation = categorize(k, gankShips)
+		e.Category, e.Explanation, e.Steps = categorize(k, gankShips)
 		e.Counts = k.hunting() || k.ganked || k.gankHull
 		if k.recent && k.nearby && k.gang != gangFleet {
 			e.Note = jumps(k.JumpsAway) + ", " + shortAge(ctx.Now.Sub(k.Time)) + " ago: counts as a nearby kill"
 		}
 	}
 	return out
-}
-
-// categorize picks a kept kill's category and explanation.
-func categorize(k killInfo, gankShips map[int64][]time.Time) (string, string) {
-	switch {
-	case k.ganked:
-		return CategoryGank, CategoryText(CategoryGank)
-	case k.gankHull:
-		name, ok := gankTypeNames[k.AttackerShipType]
-		if !ok {
-			name = groupName(k.AttackerShipGroup)
-		}
-		return CategoryGankHull, "Highsec kill in " + article(name.one)
-	case k.gang == gangFleet:
-		return CategoryFleet, CategoryText(CategoryFleet)
-	case k.pve && k.gang <= gangSmall:
-		how := "solo"
-		if k.gang != gangSolo {
-			how = "in a small gang"
-		}
-		return CategoryHuntingPvE, "Hunting: killed " + article(groupName(k.VictimShipGroup).one) + " " + how
-	case k.hull:
-		return CategoryHuntingHull, "Hunting: flew " + article(groupName(k.AttackerShipGroup).one)
-	case k.soloPod:
-		return CategoryPod, CategoryText(CategoryPod)
-	case IsCapsule(k.VictimShipGroup) && k.Space != Highsec && k.followUp:
-		return CategoryPodFollowUp, CategoryText(CategoryPodFollowUp)
-	case k.Space == Highsec && !IsCapsule(k.VictimShipGroup) && isGankShipVictim(k),
-		k.Space == Highsec && IsCapsule(k.VictimShipGroup) && followsWithin(gankShips[k.VictimCharacterID], k.Time):
-		return CategoryAntiGank, CategoryText(CategoryAntiGank)
-	case k.Space == Highsec:
-		return CategoryLegalHighsec, CategoryText(CategoryLegalHighsec)
-	case k.pve:
-		return CategoryPvP, "Killed " + article(groupName(k.VictimShipGroup).one) + " " + bigGang(k) + ": too big to count as hunting"
-	case IsCapsule(k.VictimShipGroup) && !k.followUp:
-		return CategoryPvP, "Killed a pod " + bigGang(k) + ": too big to count as hunting"
-	default:
-		return CategoryPvP, CategoryText(CategoryPvP)
-	}
 }
 
 // bigGang words a kill's gang that is too big for hunting but not a fleet:

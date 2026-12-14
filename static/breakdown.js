@@ -122,6 +122,35 @@ function renderBreakdownError(row, message) {
 }
 
 /**
+ * The checks that decided a kill, as a disclosure under its explanation: each
+ * question in the order it was asked, with the evidence, up to the one that
+ * answered yes. "" when the server sent none.
+ * @param {any[]} steps [{check, matched, detail}]
+ * @returns {string}
+ */
+function kbTrail(steps) {
+  if (!Array.isArray(steps) || !steps.length) return "";
+  const items = steps.map((st, i) => {
+    const yes = Boolean(st && st.matched);
+    return '<li class="kb-step' + (yes ? " kb-step-yes" : "") + '">' +
+      '<span class="kb-step-n" aria-hidden="true">' + (i + 1) + "</span>" +
+      '<span class="kb-step-q">' + escapeHtml(st && st.check) + "</span>" +
+      '<span class="kb-step-d">' + escapeHtml(st && st.detail) + "</span></li>";
+  }).join("");
+  return '<details class="kb-trail"><summary>How we decided <span>' + steps.length + (steps.length === 1 ? " check" : " checks") + "</span></summary>" +
+    "<ol>" + items + "</ol></details>";
+}
+
+/** How the kill checks work, above the kill table. */
+const KB_METHOD = '<details class="kb-method"><summary>How each kill is judged</summary>' +
+  "<p>A killmail says who died, who shot, where and in what ships. It carries no war, suspect, criminal or duel flag, " +
+  "so whether a highsec kill was legal is worked out from what is on the mail: when CONCORD responds, zKillboard labels the kill " +
+  "&ldquo;ganked&rdquo;, and a highsec kill without that label means the victim was most likely legal to shoot.</p>" +
+  "<p>Each kill goes through the same questions in a fixed order: your settings, CONCORD, gank ships, fleet size, PvE victims, " +
+  "hunter hulls, pods, gankers shot, other highsec kills, and finally plain PvP. The first question that answers yes decides the kill. " +
+  "Open <b>How we decided</b> on a kill to see each question with the evidence for its answer.</p></details>";
+
+/**
  * One kill in the table; the age links the kill on zKillboard.
  * @param {any} k
  * @param {number} now
@@ -144,7 +173,7 @@ function kbKillRow(k, now) {
     "<td>" + escapeHtml(k.attacker_ship_name || "—") + "</td>" +
     '<td class="num">' + thousands(k.attackers) + "</td>" +
     '<td class="kb-why"><span class="kb-tag">' + tag + "</span>" + escapeHtml(k.explanation) +
-    (k.note ? '<span class="kb-note">' + escapeHtml(k.note) + "</span>" : "") + "</td>" +
+    (k.note ? '<span class="kb-note">' + escapeHtml(k.note) + "</span>" : "") + kbTrail(k.steps) + "</td>" +
     '<td class="kb-yn">' + (yes ? '<span aria-hidden="true">✓</span><span class="sr">counts</span>' : '<span aria-hidden="true">–</span><span class="sr">doesn&#39;t count</span>') + "</td></tr>";
 }
 
@@ -288,6 +317,7 @@ function renderBreakdown(data, row, now) {
   if (kills.length) {
     const total = Number(s.kills) || kills.length;
     h += '<section class="kb-sec" aria-labelledby="kb-kills-h"><h3 id="kb-kills-h">Kills<span>newest first · each opens on zKillboard</span></h3>' +
+      KB_METHOD +
       (total > kills.length ? '<p class="kb-capnote">Showing newest ' + thousands(kills.length) + " of " + thousands(total) + " kills.</p>" : "") +
       '<div class="kb-tbl"><table><thead><tr><th>When</th><th>System</th><th>Victim</th><th>Their ship</th><th class="num">Attackers</th><th>Why</th><th>Counts</th></tr></thead><tbody>' +
       kills.map((/** @type {any} */ k) => kbKillRow(k, t)).join("") +

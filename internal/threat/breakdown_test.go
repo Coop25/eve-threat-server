@@ -30,6 +30,58 @@ func wantCategory(t *testing.T, name string, got KillExplanation, cat string, co
 	if !strings.Contains(got.Explanation, textHas) {
 		t.Errorf("%s: explanation %q, want it to contain %q", name, got.Explanation, textHas)
 	}
+	wantTrail(t, name, got)
+}
+
+// wantTrail checks a kill's steps: the settings check first, then the rules
+// in order up to the kill's category, only the last one matched, each with
+// its evidence.
+func wantTrail(t *testing.T, name string, got KillExplanation) {
+	t.Helper()
+	checks := []string{CheckSettings}
+	if got.Category != CategoryFiltered {
+		for _, r := range rules {
+			checks = append(checks, r.check)
+			if r.category == got.Category {
+				break
+			}
+		}
+	}
+	if len(got.Steps) != len(checks) {
+		t.Fatalf("%s: %d steps %+v, want %d", name, len(got.Steps), got.Steps, len(checks))
+	}
+	for i, st := range got.Steps {
+		last := i == len(got.Steps)-1
+		if st.Check != checks[i] || st.Matched != last || st.Detail == "" {
+			t.Errorf("%s: step %d = %+v, want check %q matched %v with a detail", name, i, st, checks[i], last)
+		}
+		if want := map[bool]string{true: "Yes: ", false: "No: "}[st.Matched]; !strings.HasPrefix(st.Detail, want) {
+			t.Errorf("%s: step %d detail %q, want it to start %q", name, i, st.Detail, want)
+		}
+	}
+}
+
+func TestBreakdownLegalHighsecTrail(t *testing.T) {
+	k := highsec(kill(day, 25, -1, "#:2+"))
+	k.AttackerCount = 3
+	got := explainOne(t, k, DefaultSettings())
+	wantCategory(t, "legal", got, CategoryLegalHighsec, false, "Legal highsec kill")
+	for i, want := range map[int]string{
+		1:                  `no "ganked" label, so CONCORD did not kill the attackers`,
+		2:                  "not a Catalyst, Talos, Tornado or attack battlecruiser",
+		3:                  `a small gang (2-9), from zKillboard's "#:2+" label`,
+		len(got.Steps) - 2: "not a gank ship",
+		len(got.Steps) - 1: "inferred from CONCORD staying away",
+	} {
+		if !strings.Contains(got.Steps[i].Detail, want) {
+			t.Errorf("step %d detail %q, want it to contain %q", i, got.Steps[i].Detail, want)
+		}
+	}
+	// Outside highsec the legality check says why it does not apply.
+	got = explainOne(t, kill(day, 25, -1, "solo"), DefaultSettings())
+	if d := got.Steps[len(got.Steps)-2].Detail; !strings.Contains(d, "no CONCORD and any kill is legal") {
+		t.Errorf("nullsec legality detail = %q", d)
+	}
 }
 
 func TestBreakdownFiltered(t *testing.T) {
