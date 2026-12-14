@@ -75,23 +75,75 @@ flown for many other things.
 
 ### Did CONCORD respond?
 
-A killmail never shows CONCORD on the victim's mail, even in a gank. When
-CONCORD responds, the **ganker's own ship** dies on a separate killmail a
-few minutes later, with CONCORD (corporation ID `1000125`) among its
-attackers.
+This is the most important check, and the one people ask about most. A
+killmail has **no field that says "this was illegal"** and no flag for war,
+suspect, criminal or duel. So the answer has to come from what CONCORD
+did, and that leaves its own trace.
 
-So a highsec kill was a gank when **one of its attackers lost a ship to
-CONCORD within 10 minutes after the kill**. There are two ways to find out:
+#### What happens in a gank
 
-- **Easy way:** the kill has zKillboard's `ganked` label. zKillboard does
-  the matching.
-- **By hand** (for example, kills with no zKillboard labels): for each
-  player attacker, look for a killmail where that character is the victim,
-  a CONCORD attacker is on it, and it happened from 0 to 10 minutes after
-  the kill. That killmail can fall on the next UTC day, so check across
-  midnight too.
+1. In highsec, shooting someone you have no legal reason to shoot makes you
+   a criminal on the spot.
+2. CONCORD warps in after a short delay: a few seconds in a 1.0 system, up
+   to roughly 20 seconds in a 0.5 system. You cannot tank it or escape it;
+   it destroys your ship.
+3. Gankers know this. They bring enough damage to kill the victim **before**
+   CONCORD lands, and they accept losing their own ships as the price.
+4. If the victim dies, there is a killmail for the victim. Then each
+   ganker's ship dies to CONCORD, and **each of those is a separate
+   killmail**, where the ganker is the victim and CONCORD (corporation ID
+   `1000125`) is the attacker.
 
-If none of the attackers died to CONCORD, CONCORD did not respond.
+CONCORD never shows up as an attacker on the **victim's** killmail. It
+arrives after the damage is done, and it shoots the gankers, not the
+victim. That is why you cannot answer this question from the victim's
+killmail alone. You have to find the gankers' own losses.
+
+(If CONCORD lands before the victim dies, the gank failed. Then there is no
+victim killmail at all, only the gankers' losses, so there is nothing to
+classify.)
+
+#### The rule
+
+A highsec kill was a gank when **at least one of its attackers lost a ship
+to CONCORD between 0 and 10 minutes after the kill**.
+
+- **Any one attacker is enough.** In a fleet gank, some gankers may warp
+  off or be out of range when CONCORD arrives. One CONCORD loss already
+  shows the attack was illegal.
+- **Why 10 minutes.** The real gap is usually seconds to a minute. Ten
+  minutes leaves room for killmail times being rounded or out of step,
+  while staying short enough that an unrelated CONCORD loss is unlikely to
+  be matched by mistake.
+- **CONCORD only.** If faction police or a navy kill a capsuleer because
+  their security status is too low (an outlaw), that is not CONCORD. Their
+  corporation ID is not `1000125`, so it does not count.
+
+#### Two ways to check
+
+- **Easy way:** the kill has zKillboard's `ganked` label. zKillboard links
+  the kill to the attacker's CONCORD loss for you.
+- **By hand** (for kills with no zKillboard labels, such as kills that
+  only come from zKillboard's daily archive files): for each player
+  attacker, look for a killmail where that character is the **victim**,
+  CONCORD is among the attackers, and the time is 0 to 10 minutes after
+  the kill. That killmail can fall on the next UTC day (a gank at 23:55,
+  CONCORD at 00:02), so check across midnight.
+
+If no attacker died to CONCORD in that window, CONCORD did not respond.
+
+#### When this can be wrong
+
+- **The CONCORD loss is missing.** zKillboard only has killmails that
+  someone shared with it. CONCORD losses almost always get there, but if
+  one did not, a real gank looks like a legal kill.
+- **An unrelated CONCORD loss in the window.** If an attacker did a second,
+  separate illegal attack within 10 minutes and died to CONCORD for that,
+  the first kill would be called a gank too. This is rare.
+- **"No CONCORD" does not prove the kill was fair.** It only means it was
+  legal under game rules: a war, a suspect or criminal flag, a duel, or a
+  kill right. A wardec corp killing freighters is legal, but it is still
+  predatory.
 
 ---
 
@@ -108,8 +160,57 @@ accepted losing their ships to kill the victim.
 ### Q2. A highsec kill flown in a gank hull? → **Gank-ship kill**
 
 Yes if the kill is in highsec and **the judged capsuleer** flew a Catalyst,
-Talos, Tornado or any attack battlecruiser. These ships are built for
-ganking, even when this one kill drew no CONCORD response.
+Talos, Tornado or any attack battlecruiser.
+
+**This is not "this person is a ganker".** It is a weaker hint, one step
+below a confirmed gank. Here is why it is asked at all, and why it comes
+right after Q1.
+
+#### Why these ships
+
+CONCORD destroys a ganker's ship whatever they fly, so ganking comes down
+to **the most damage in one volley for the least money**, with no tank at
+all:
+
+- **Catalyst:** a cheap destroyer with blasters. The standard ship for
+  ganking miners and small haulers, usually in groups.
+- **Tornado** (artillery) and **Talos** (blasters): attack battlecruisers.
+  They carry battleship-sized guns on a fragile, fairly cheap hull. They
+  are the standard ships for ganking expensive targets: freighters,
+  officer-fit ships, faction battleships.
+- **Every other attack battlecruiser** (the Oracle and Naga too): the same
+  idea with other weapons.
+
+In highsec you can only fight legally in a war, against a suspect or
+criminal, in a duel, or with a kill right. These ships are poor at most of
+that, because they die very fast. So a highsec kill in one of them very
+often comes from ganking.
+
+#### Why it counts even without a CONCORD response
+
+- **The CONCORD check can miss** (see "When this can be wrong" above).
+  This catches ganks whose CONCORD loss was not found.
+- **Ganking under a war declaration** is legal, so CONCORD never comes, but
+  the people doing it fly exactly these ships against exactly the same
+  targets. To a miner or a hauler, they are just as dangerous.
+- **It is the same behavior.** Someone who keeps killing things in highsec
+  in Tornados and Catalysts is someone to watch, whether or not each kill
+  was illegal.
+
+#### Why it is weaker than a confirmed gank
+
+There are honest reasons to fly these ships in highsec: wars, duels,
+shooting suspects, and **anti-ganking**. That last one is a real problem;
+see "Known limitations" below. So:
+
+- One gank-ship kill alone only raises a capsuleer to **caution**.
+- It takes **two** gank-ship kills, or one confirmed gank, to call them a
+  **Ganker** (see section 4).
+- When scoring, a confirmed gank weighs 3× and a gank-ship kill 2×.
+
+The **Thrasher** is left out here on purpose. It is a common gank
+destroyer, but it is flown for so many other things that a kill in one
+says little. It only counts when a Thrasher is the **victim** (Q8).
 
 ### Q3. A fleet fight of 50+ capsuleers? → **Fleet fight**
 
@@ -197,6 +298,25 @@ Everything else does **not** count: fleet fights, pods after their ship,
 anti-gank, legal highsec kills and plain PvP. They show a capsuleer fights,
 but not that they hunt or gank.
 
+### What it takes to be called a Ganker
+
+Within the time window (90 days by default), a capsuleer is a **Ganker**
+when either:
+
+- they have at least **1 confirmed gank** (Q1). The server's "ganks for
+  high threat" setting can raise this; 1 is the default. A confirmed gank
+  is strong evidence on its own: they chose to lose a ship to kill
+  someone.
+- or they have at least **2 gank-ship kills** in highsec (Q2). One could be
+  a war kill or an anti-gank kill; two in ships built for ganking is a
+  pattern.
+
+A capsuleer with only **one** gank-ship kill and no confirmed gank is
+**caution**, not Ganker.
+
+A **Hunter** is someone with at least 3 hunting kills (Q4, Q5, Q6) by
+default. Fewer than that is caution.
+
 A kill from the last 48 hours near where you are is worth more attention
 on its own, unless it was a fleet fight.
 
@@ -215,6 +335,19 @@ settings:
 All of these are kept by default.
 
 ---
+
+### Known limitations
+
+- **Anti-gankers who fly gank hulls.** Many anti-gankers shoot gankers in
+  Tornados, Taloses and Catalysts, because those ships kill fast too. The
+  questions are asked in order, and Q2 (flew a gank hull) comes before Q8
+  (shot a ganker). So an anti-ganker in a Tornado who kills a Catalyst
+  ganker is classified as a **gank-ship kill**, not anti-gank. When you
+  judge by hand, look at the victim's ship before trusting a Q2 answer: if
+  the victim flew a gank ship, it is most likely anti-ganking.
+- **Legal highsec kills are a guess.** See "When this can be wrong" above.
+- **Gang size is approximate** when there are no zKillboard labels. Then it
+  comes from the attacker count on the killmail, which includes NPCs.
 
 ## 5. Worked examples
 
