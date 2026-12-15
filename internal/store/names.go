@@ -146,3 +146,74 @@ func (s *Store) KnownName(ctx context.Context, kind string, id int64) (name stri
 	name, ok = names[id]
 	return name, ok, nil
 }
+
+// CheckedCharacter is a cached character's ID and when its affiliation was
+// last checked.
+type CheckedCharacter struct {
+	ID        int64
+	CheckedAt time.Time
+}
+
+// OldestCharacters returns up to limit cached characters whose affiliation
+// was last checked before the cutoff, the longest ago first.
+func (s *Store) OldestCharacters(ctx context.Context, before time.Time, limit int) ([]CheckedCharacter, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, affiliation_checked_at FROM characters WHERE affiliation_checked_at < $1
+		ORDER BY affiliation_checked_at LIMIT $2`, before, limit)
+	if err != nil {
+		return nil, fmt.Errorf("oldest characters: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[CheckedCharacter])
+}
+
+// AffiliationUpdate is a character's corporation and alliance from ESI.
+type AffiliationUpdate struct {
+	ID, CorporationID, AllianceID int64
+}
+
+// SaveAffiliations records an affiliation check made at: the characters in
+// got move to their corporation and alliance, and every character in asked
+// is marked checked, so one ESI did not answer for is not asked again at
+// once. A character checked after at (a newer killmail) is left alone.
+func (s *Store) SaveAffiliations(ctx context.Context, asked []int64, got []AffiliationUpdate, at time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if len(got) > 0 {
+		ids := make([]int64, len(got))
+		corps := make([]int64, len(got))
+		alliances := make([]int64, len(got))
+		ats := make([]time.Time, len(got))
+		for i, a := range got {
+			ids[i], corps[i], alliances[i], ats[i] = a.ID, a.CorporationID, a.AllianceID, at
+		}
+		if _, err := tx.Exec(ctx, refreshAffiliationsSQL, ids, corps, alliances, ats); err != nil {
+			return fmt.Errorf("save affiliations: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE characters SET affiliation_checked_at = $2
+		 WHERE id = ANY($1) AND affiliation_checked_at < $2`, asked, at); err != nil {
+		return fmt.Errorf("mark affiliations checked: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// AffiliationAges counts the cached characters, those last checked before
+// the cutoff (stale), and returns the oldest check (ok false when the cache
+// is empty).
+func (s *Store) AffiliationAges(ctx context.Context, before time.Time) (total, stale int, oldest time.Time, ok bool, err error) {
+	var old *time.Time
+	err = s.pool.QueryRow(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE affiliation_checked_at < $1), min(affiliation_checked_at)
+		  FROM characters`, before).Scan(&total, &stale, &old)
+	if err != nil {
+		return 0, 0, time.Time{}, false, fmt.Errorf("affiliation ages: %w", err)
+	}
+	if old != nil {
+		oldest, ok = *old, true
+	}
+	return total, stale, oldest, ok, nil
+}

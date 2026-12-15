@@ -113,6 +113,14 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	w.every("scan pruning", pruneEvery, func(ctx context.Context) error {
 		return st.PruneScans(ctx, time.Now().Add(-scanKeep))
 	})
+	var refresher *esi.Refresher
+	if cfg.AffiliationRefresh {
+		refresher = esi.NewRefresher(ec, st, esi.RefreshOptions{
+			Batch: cfg.AffiliationBatch, MinWait: cfg.AffiliationWaitMin, MaxWait: cfg.AffiliationWaitMax,
+			RefreshAfter: cfg.AffiliationRefreshAfter,
+		})
+		w.start("affiliation refresh", refresher.Run)
+	}
 	enr, err := startIngest(ctx, w, cfg, st, zc, hub, static)
 	if err != nil {
 		return stopAll(w, err)
@@ -135,6 +143,9 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser
 	deps.ZKill = zc
+	if refresher != nil {
+		deps.Affiliations = refresher
+	}
 	if enr != nil {
 		deps.Enricher = enr
 	}

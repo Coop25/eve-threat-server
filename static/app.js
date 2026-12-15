@@ -22,6 +22,8 @@ const AGE_TICK_MS = 5000;
 const PROGRESS_STALE_MS = 60 * 1000;
 /** How long the corner says a scan is done, so a quick scan is still noticed. */
 const SCAN_DONE_MS = 2500;
+/** How long a danger alert stays in the corner unless opened or dismissed first. */
+const DANGER_ALERT_MS = 30 * 1000;
 
 /**
  * Tab title from the worst verdict across the cards, e.g. "⚠ 2 HIGH · Tama".
@@ -338,8 +340,10 @@ const state = {
   listEditAt: 0,
   /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
   progress: new Map(),
-  /** Systems that set off the danger sound and were not opened or dismissed yet, oldest first. @type {Set<number>} */
-  alerts: new Set(),
+  /** Systems that set off the danger sound and were not opened, dismissed or timed out (DANGER_ALERT_MS) yet, oldest first, with when they alerted (ms). @type {Map<number, number>} */
+  alerts: new Map(),
+  /** @type {any} */
+  alertTimer: null,
   /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
   arrivalSeen: new Map(),
   /** Per system, the last of the user's own scans that took the selection, so its re-scores and resends never take it again. Never cleared on a reopen. @type {Map<number, any>} */
@@ -933,11 +937,27 @@ function wireRichTips() {
 
 /** Re-renders the systems column and the detail from state, and the tab title. */
 function renderAll() {
+  pruneAlerts(Date.now());
   const list = sortSystems([...state.cards.values()]);
   renderTiles(list);
   renderDetailArea();
   renderCorner();
   document.title = tabTitle(list);
+}
+
+/**
+ * Drops danger alerts older than DANGER_ALERT_MS and sets a timer to render
+ * again when the next one runs out (its tile loses the alerting mark too).
+ * @param {number} now
+ */
+function pruneAlerts(now) {
+  let next = Infinity;
+  for (const [id, at] of [...state.alerts]) {
+    if (now - at >= DANGER_ALERT_MS) state.alerts.delete(id);
+    else next = Math.min(next, at + DANGER_ALERT_MS);
+  }
+  clearTimeout(state.alertTimer);
+  state.alertTimer = next === Infinity ? null : setTimeout(renderAll, next - now + 20);
 }
 
 /** Sets html only when it changed, so alerts are not announced or animated again. @param {HTMLElement} el @param {string} html */
@@ -952,7 +972,7 @@ function renderCorner() {
   const dangers = byId("dangers");
   const scan = byId("scan-now");
   if (!dangers || !scan) return;
-  setHtml(dangers, renderDangerAlerts([...state.alerts].reverse().map((id) => state.cards.get(id)).filter(Boolean)));
+  setHtml(dangers, renderDangerAlerts([...state.alerts.keys()].reverse().map((id) => state.cards.get(id)).filter(Boolean)));
 
   const running = [...state.progress.entries()].sort((a, b) => b[1].at - a[1].at);
   const name = (/** @type {number} */ id) => state.systemNames.get(id) || "";
@@ -1228,7 +1248,7 @@ function onCardEvent(data) {
   const alert = sound || (reason !== "" && notifyActive());
   if (alert) {
     state.alerts.delete(ev.system_id); // back in as the newest
-    state.alerts.add(ev.system_id);
+    state.alerts.set(ev.system_id, Date.now());
   }
   // The user's own scan (any of their tokens, or a paste) takes the selection
   // once, on its first card, outside the start-up burst.
@@ -1284,7 +1304,7 @@ function onStreamOpen() {
  */
 function onSettled() {
   if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
-  for (const id of state.alerts) if (!state.cards.has(id)) state.alerts.delete(id);
+  for (const id of [...state.alerts.keys()]) if (!state.cards.has(id)) state.alerts.delete(id);
   if (state.cards.size === 0) renderAll();
 }
 

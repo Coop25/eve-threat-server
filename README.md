@@ -104,6 +104,18 @@ On first start the app:
   of hours (about 12 hours at most, likely less; bandwidth and disk matter); the
   admin page's data health panel shows progress by day. After that it re-checks
   hourly for new days.
+- keeps the corporations and alliances of capsuleers it has seen in scans
+  fresh, in waves: after a random 5 to 20 minutes
+  (`ETS_AFFILIATION_WAIT_MIN`, `ETS_AFFILIATION_WAIT_MAX`), if any
+  capsuleer's data is over 6 hours old (`ETS_AFFILIATION_REFRESH_AFTER`), one
+  ESI call checks the 1000 (`ETS_AFFILIATION_BATCH`) checked longest ago: the
+  overdue ones first, then the next oldest to fill the call. Data under an
+  hour old (from a scan, a killmail or a wave) is never asked for again, and
+  no wave runs at startup. Scans only refresh data over 24 hours old themselves, so
+  with the refresh keeping up they find fresh data and call ESI only for new
+  names. The defaults check about 4,800 capsuleers an hour: up to about
+  29,000 go round every 6 hours, 50,000 in about 10 hours.
+  `ETS_AFFILIATION_REFRESH=false` turns it off.
 
 The site works immediately. Until the window is covered, verdicts say that
 coverage is incomplete rather than calling a system safe. Days after the live

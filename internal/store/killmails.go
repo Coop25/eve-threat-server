@@ -332,6 +332,44 @@ func (s *Store) EntityActivitySince(ctx context.Context, corpIDs, allianceIDs []
 	return out, rows.Err()
 }
 
+// EntityGankersSince returns, per corporation and alliance, the distinct
+// characters who were in it (at the time of the kill) on a killmail labelled
+// "ganked" since the cutoff. Only entities with gankers are in the map. IDs
+// of 0 are ignored; corporation and alliance IDs share the map.
+func (s *Store) EntityGankersSince(ctx context.Context, corpIDs, allianceIDs []int64, since time.Time) (map[int64][]int64, error) {
+	corpIDs, allianceIDs = nonZero(corpIDs), nonZero(allianceIDs)
+	out := map[int64][]int64{}
+	if len(corpIDs) == 0 && len(allianceIDs) == 0 {
+		return out, nil
+	}
+	// The predicate matches killmails_ganked_time_idx word for word.
+	rows, err := s.pool.Query(ctx, `
+        WITH g AS (
+            SELECT a.character_id, a.corporation_id, a.alliance_id
+              FROM killmails k JOIN killmail_attackers a USING (killmail_id)
+             WHERE 'ganked' = ANY(k.labels) AND k.killmail_time >= $3
+               AND a.character_id <> 0
+               AND (a.corporation_id = ANY($1) OR a.alliance_id = ANY($2)))
+        SELECT corporation_id, array_agg(DISTINCT character_id) FROM g
+         WHERE corporation_id = ANY($1) GROUP BY corporation_id
+        UNION ALL
+        SELECT alliance_id, array_agg(DISTINCT character_id) FROM g
+         WHERE alliance_id = ANY($2) GROUP BY alliance_id`, corpIDs, allianceIDs, since)
+	if err != nil {
+		return nil, fmt.Errorf("entity gankers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var chars []int64
+		if err := rows.Scan(&id, &chars); err != nil {
+			return nil, fmt.Errorf("scan entity gankers: %w", err)
+		}
+		out[id] = chars
+	}
+	return out, rows.Err()
+}
+
 func nonZero(ids []int64) []int64 {
 	out := make([]int64, 0, len(ids))
 	for _, id := range ids {

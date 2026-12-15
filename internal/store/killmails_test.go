@@ -452,6 +452,49 @@ func TestEntityActivitySince(t *testing.T) {
 	}
 }
 
+func TestEntityGankersSince(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := func(char, corp, ally int64) killmail.Attacker {
+		return killmail.Attacker{CharacterID: char, CorporationID: corp, AllianceID: ally}
+	}
+	kms := []killmail.Killmail{
+		// Two gankers of corp 110 (alliance 1100); 11 ganks twice, counted once.
+		testKM(1, now.Add(-time.Hour), killmail.SourceLive, []string{"ganked"}, a(11, 110, 1100), a(12, 110, 1100)),
+		testKM(2, now.Add(-2*time.Hour), killmail.SourceLive, []string{"ganked"}, a(11, 110, 1100)),
+		// Not a gank: 14 is no ganker.
+		testKM(3, now.Add(-time.Hour), killmail.SourceLive, []string{"solo"}, a(14, 110, 1100)),
+		// Too old.
+		testKM(4, now.Add(-48*time.Hour), killmail.SourceLive, []string{"ganked"}, a(15, 110, 1100)),
+		// Another corp of the same alliance.
+		testKM(5, now.Add(-time.Hour), killmail.SourceLive, []string{"ganked"}, a(16, 120, 1100)),
+		// Unaffiliated attacker (corp 0, alliance 0) must never match.
+		testKM(6, now.Add(-time.Hour), killmail.SourceLive, []string{"ganked"}, a(17, 0, 0)),
+	}
+	if _, err := s.UpsertKillmails(ctx, kms); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.EntityGankersSince(ctx, []int64{110, 130, 0}, []int64{1100, 0}, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sorted := func(ids []int64) []int64 { slices.Sort(ids); return ids }
+	if g := sorted(got[110]); !slices.Equal(g, []int64{11, 12}) {
+		t.Fatalf("corp 110: %v", g)
+	}
+	if g := sorted(got[1100]); !slices.Equal(g, []int64{11, 12, 16}) {
+		t.Fatalf("alliance 1100: %v", g)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %v, want only 110 and 1100", got)
+	}
+	empty, err := s.EntityGankersSince(ctx, []int64{0}, nil, now.Add(-24*time.Hour))
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty: %+v %v", empty, err)
+	}
+}
+
 func TestArchiveMonthsForCharacters(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()

@@ -48,7 +48,7 @@ func (f *fakeCards) QuickCard(ctx context.Context, names []string, sys int32, se
 	return c, err
 }
 
-func (f *fakeCards) CardWithProgress(ctx context.Context, names []string, sys int32, set threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+func (f *fakeCards) CardWithProgress(ctx context.Context, names []string, sys int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
 	f.mu.Lock()
 	gate := f.gate
 	f.mu.Unlock()

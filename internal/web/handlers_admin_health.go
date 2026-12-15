@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/esi"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
@@ -32,7 +33,12 @@ type HealthSource interface {
 	BackfillRechecking(ctx context.Context) (int, error)
 	CoverageHolesAt(ctx context.Context, since, now time.Time) ([]store.Hole, error)
 	LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error)
+	AffiliationAges(ctx context.Context, before time.Time) (total, stale int, oldest time.Time, ok bool, err error)
 }
+
+// AffiliationReporter reports the background affiliation refresh
+// (*esi.Refresher).
+type AffiliationReporter interface{ Status() esi.RefreshStatus }
 
 // QueueLener reports the enrichment queue length (*ingest.Enricher).
 type QueueLener interface{ QueueLen() int }
@@ -125,6 +131,25 @@ type backfillHealth struct {
 	Rechecking int `json:"rechecking"`
 }
 
+// affiliationHealth is the background affiliation refresh: the character
+// cache's ages and what the waves did. Times are null until they happen.
+type affiliationHealth struct {
+	Total             int        `json:"total"`
+	Stale             int        `json:"stale"`
+	Oldest            *time.Time `json:"oldest"`
+	StaleAfterSeconds int64      `json:"stale_after_seconds"`
+	MinAgeSeconds     int64      `json:"min_age_seconds"`
+	Batch             int        `json:"batch"`
+	MinWaitSeconds    int64      `json:"min_wait_seconds"`
+	MaxWaitSeconds    int64      `json:"max_wait_seconds"`
+	NextWave          *time.Time `json:"next_wave"`
+	LastWave          *time.Time `json:"last_wave"`
+	LastChecked       int        `json:"last_checked"`
+	LastError         string     `json:"last_error"`
+	Failures          int        `json:"failures"`
+	Checked           int        `json:"checked"`
+}
+
 type gapJSON struct {
 	Kind string    `json:"kind"` // "gap", "day" or "live"
 	From time.Time `json:"from"`
@@ -142,6 +167,8 @@ type healthJSON struct {
 	Enrichment      struct {
 		Queued int `json:"queued"`
 	} `json:"enrichment"`
+	// Affiliations is null when the refresh is off.
+	Affiliations *affiliationHealth `json:"affiliations"`
 }
 
 // handleAdminHealth reports ingest and data health for the admin page.
@@ -221,6 +248,42 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	if !isNil(s.deps.Enricher) {
 		out.Enrichment.Queued = s.deps.Enricher.QueueLen()
 	}
+	if !isNil(s.deps.Affiliations) {
+		a, err := s.affiliationHealth(ctx, src, now)
+		if err != nil {
+			fail("affiliation ages", err)
+			return
+		}
+		out.Affiliations = a
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
+}
+
+// affiliationHealth combines the refresher's status with the cache's ages.
+func (s *Server) affiliationHealth(ctx context.Context, src HealthSource, now time.Time) (*affiliationHealth, error) {
+	st := s.deps.Affiliations.Status()
+	out := &affiliationHealth{
+		StaleAfterSeconds: int64(st.StaleAfter / time.Second), MinAgeSeconds: int64(st.MinAge / time.Second), Batch: st.Batch,
+		MinWaitSeconds: int64(st.MinWait / time.Second), MaxWaitSeconds: int64(st.MaxWait / time.Second),
+		LastChecked: st.LastChecked, LastError: st.LastError, Failures: st.Failures, Checked: st.Checked,
+	}
+	total, stale, oldest, ok, err := src.AffiliationAges(ctx, now.Add(-st.StaleAfter))
+	if err != nil {
+		return nil, err
+	}
+	out.Total, out.Stale = total, stale
+	if ok {
+		out.Oldest = &oldest
+	}
+	for _, t := range []struct {
+		v   time.Time
+		dst **time.Time
+	}{{st.NextWave, &out.NextWave}, {st.LastWave, &out.LastWave}} {
+		if !t.v.IsZero() {
+			v := t.v
+			*t.dst = &v
+		}
+	}
+	return out, nil
 }

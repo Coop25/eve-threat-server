@@ -384,6 +384,32 @@ function tagTip(kind, row, settings) {
 }
 
 /**
+ * The "ganker corp" / "ganker alliance" tag: other capsuleers in this one's
+ * corporation or alliance took part in highsec ganks in the window. Empty
+ * when neither has any, and for blue capsuleers.
+ * @param {any} row
+ * @param {any} settings
+ * @returns {string}
+ */
+function gankOrgTag(row, settings) {
+  const corp = Number(row.corp_gankers) || 0;
+  const ally = Number(row.alliance_gankers) || 0;
+  if ((!corp && !ally) || isBlueRow(row)) return "";
+  const s = settings || {};
+  const within = s.window ? " in your " + escapeHtml(s.window) + " window" : " in your window";
+  /** @param {number} n @param {string} kind @param {string} name */
+  const line = (n, kind, name) => "<p>" + (name ? "<b>" + escapeHtml(name) + "</b>" : "Their " + kind) + " had <b>" +
+    plural(n, "other ganker") + "</b>" + within + ".</p>";
+  const label = corp ? "ganker corp" : "ganker alliance";
+  const tip = '<div class="ft-h"><span class="tag tag-gank-org">' + label + "</span></div>" +
+    (corp ? line(corp, "corporation", row.corp_name) : "") +
+    (ally ? line(ally, "alliance", row.alliance_name) : "") +
+    '<p class="ft-dim">Capsuleers who were in it when they took part in a kill zKillboard tags as ganked. ' +
+    escapeHtml(row.name) + " is not counted. This is a hint only: it does not change the threat level.</p>";
+  return '<span class="tag tag-gank-org"' + tipAttr(tip) + ">" + label + "</span>";
+}
+
+/**
  * "▲ Raised" tooltip: what level the capsuleer rose from on this scan.
  * @param {any} row
  * @param {string} from the level they rose from
@@ -418,6 +444,7 @@ function renderRow(row, raisedFrom, settings, extra) {
   let tags = "";
   if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
   if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
+  tags += gankOrgTag(row, settings);
   if (isWatchedRow(row)) tags += '<span class="tag tag-watch"' + tipAttr(escapeHtml(markText(row.standing))) + ">watch</span>";
   if (extra && extra.arrived && extra.arrived.has(String(row.name).toLowerCase())) {
     tags += '<span class="tag tag-new" title="Not in the previous scan of this system">new</span>';

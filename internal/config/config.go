@@ -59,6 +59,19 @@ type Config struct {
 	IngestBackfill bool `envconfig:"INGEST_BACKFILL" default:"true"`
 	Enrichment     bool `envconfig:"ENRICHMENT" default:"true"`
 
+	// AffiliationRefresh keeps cached capsuleers' corporations and
+	// alliances fresh in the background: every AffiliationWaitMin to
+	// AffiliationWaitMax (random, never at startup) one ESI call checks up to
+	// AffiliationBatch (at most 1000) of those last checked over
+	// AffiliationRefreshAfter ago. Scans themselves refresh data over 24h old.
+	AffiliationRefresh bool          `envconfig:"AFFILIATION_REFRESH" default:"true"`
+	AffiliationBatch   int           `envconfig:"AFFILIATION_BATCH" default:"1000"`
+	AffiliationWaitMin time.Duration `envconfig:"AFFILIATION_WAIT_MIN" default:"5m"`
+	AffiliationWaitMax time.Duration `envconfig:"AFFILIATION_WAIT_MAX" default:"20m"`
+	// AffiliationRefreshAfter is kept under 24h so the background refresh
+	// gets to capsuleers before a scan would have to.
+	AffiliationRefreshAfter time.Duration `envconfig:"AFFILIATION_REFRESH_AFTER" default:"6h"`
+
 	// AlertWebhookURL, when set, is a Discord webhook (https) told about a
 	// zKillboard ban, a live feed silent for AlertStall, and ingest gaps.
 	AlertWebhookURL string        `envconfig:"ALERT_WEBHOOK_URL"`
@@ -107,6 +120,18 @@ func Load() (Config, error) {
 		if u, err := url.Parse(c.AlertWebhookURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return Config{}, errors.New("ETS_ALERT_WEBHOOK_URL must be an https:// URL")
 		}
+	}
+	if c.AffiliationBatch < 1 || c.AffiliationBatch > 1000 {
+		return Config{}, errors.New("ETS_AFFILIATION_BATCH must be from 1 to 1000 (ESI's limit for one call)")
+	}
+	if c.AffiliationWaitMin < time.Minute {
+		return Config{}, errors.New("ETS_AFFILIATION_WAIT_MIN must be at least 1m")
+	}
+	if c.AffiliationWaitMax < c.AffiliationWaitMin {
+		return Config{}, errors.New("ETS_AFFILIATION_WAIT_MAX must not be below ETS_AFFILIATION_WAIT_MIN")
+	}
+	if c.AffiliationRefreshAfter < time.Hour || c.AffiliationRefreshAfter > 24*time.Hour {
+		return Config{}, errors.New("ETS_AFFILIATION_REFRESH_AFTER must be from 1h to 24h")
 	}
 	if c.R2Z2RPS >= maxR2Z2RPS {
 		return Config{}, fmt.Errorf("ETS_R2Z2_RPS must be below %d (zKillboard's per-IP limit)", maxR2Z2RPS)

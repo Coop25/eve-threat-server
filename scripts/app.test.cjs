@@ -974,6 +974,30 @@ test("a system that sets off the sound is alerted until opened, calmed or expire
   assert.strictEqual(state.alerts.size, 0, "sound off: no alert");
 });
 
+test("a danger alert times out on its own", () => {
+  const ctx = loadApp({ setTimeout: () => 0, clearTimeout() {} });
+  const state = vm.runInContext("state", ctx);
+  state.settings = { alert_sound: true };
+  ctx.onCardEvent(JSON.stringify({ system_id: 30002813, card: withVerdict("danger"), raised: false }));
+  assert.ok(state.alerts.has(30002813));
+  const limit = vm.runInContext("DANGER_ALERT_MS", ctx);
+  ctx.pruneAlerts(state.alerts.get(30002813) + limit - 1);
+  assert.ok(state.alerts.has(30002813), "still up just before the limit");
+  ctx.pruneAlerts(state.alerts.get(30002813) + limit);
+  assert.strictEqual(state.alerts.size, 0, "gone at the limit");
+});
+
+test("renderRow tags a capsuleer whose corp or alliance had gankers", () => {
+  const corp = app.renderRow(row({ corp_gankers: 2, alliance_gankers: 5 }), undefined, SETTINGS);
+  assert.ok(corp.includes(">ganker corp</span>"), corp);
+  assert.ok(corp.includes("2 other gankers") && corp.includes("5 other gankers"), corp);
+  const ally = app.renderRow(row({ alliance_gankers: 1 }), undefined, SETTINGS);
+  assert.ok(ally.includes(">ganker alliance</span>") && ally.includes("1 other ganker&lt;"), ally);
+  assert.ok(!app.renderRow(row(), undefined, SETTINGS).includes("tag-gank-org"));
+  const blue = app.renderRow(row({ corp_gankers: 3, standing: { standing: "blue" } }), undefined, SETTINGS);
+  assert.ok(!blue.includes("tag-gank-org"), "never on a blue capsuleer");
+});
+
 test("a long names list cannot stretch a card in the sideways row", () => {
   const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
   const rule = css.match(/\.tiles li \{ flex: 0 0 260px;[^}]*\}/);

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -92,5 +93,65 @@ func TestKnownName(t *testing.T) {
 		if err != nil || name != c.name || ok != c.ok {
 			t.Errorf("KnownName(%s, %d) = %q, %v, %v; want %q, %v", c.kind, c.id, name, ok, err, c.name, c.ok)
 		}
+	}
+}
+
+func TestStaleCharactersAndSaveAffiliations(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 3, 9, 12, 0, 0, 0, time.UTC)
+	if err := s.SaveCharacters(ctx, []Character{
+		{ID: 1, Name: "Oldest", CorporationID: 10, AffiliationCheckedAt: now.Add(-72 * time.Hour)},
+		{ID: 2, Name: "Old", CorporationID: 10, AffiliationCheckedAt: now.Add(-48 * time.Hour)},
+		{ID: 3, Name: "Fresh", CorporationID: 10, AffiliationCheckedAt: now.Add(-time.Hour)},
+		{ID: 4, Name: "Older", CorporationID: 10, AffiliationCheckedAt: now.Add(-60 * time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(before time.Time, limit int) string {
+		t.Helper()
+		cs, err := s.OldestCharacters(ctx, before, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]int64, len(cs))
+		for i, c := range cs {
+			out[i] = c.ID
+		}
+		return fmt.Sprint(out)
+	}
+	if got := ids(now.Add(-24*time.Hour), 2); got != "[1 4]" {
+		t.Fatalf("stale = %v, want the two oldest [1 4]", got)
+	}
+	if cs, _ := s.OldestCharacters(ctx, now, 1); len(cs) != 1 || !cs[0].CheckedAt.Equal(now.Add(-72*time.Hour)) {
+		t.Fatalf("oldest = %+v, want 1 checked 72h ago", cs)
+	}
+	// ESI answered for 1 only; 4 is still marked checked. 3 was checked
+	// after this wave (say by a killmail) and keeps its newer data.
+	if err := s.SaveAffiliations(ctx, []int64{1, 4, 3}, []AffiliationUpdate{
+		{ID: 1, CorporationID: 20, AllianceID: 200},
+		{ID: 3, CorporationID: 30},
+	}, now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		id         int64
+		corp, ally int64
+		at         time.Time
+	}{
+		{1, 20, 200, now.Add(-2 * time.Hour)},
+		{4, 10, 0, now.Add(-2 * time.Hour)},
+		{3, 10, 0, now.Add(-time.Hour)},
+	} {
+		c, _, err := s.CharacterByID(ctx, want.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.CorporationID != want.corp || c.AllianceID != want.ally || !c.AffiliationCheckedAt.Equal(want.at) {
+			t.Fatalf("character %d = %+v, want corp %d alliance %d at %v", want.id, c, want.corp, want.ally, want.at)
+		}
+	}
+	if got := ids(now.Add(-24*time.Hour), 10); got != "[2]" {
+		t.Fatalf("stale after save = %v, want [2]", got)
 	}
 }

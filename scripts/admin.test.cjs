@@ -152,9 +152,10 @@ test("renderHealth is all quiet when nothing is wrong", () => {
   const html = ctx.renderHealth(HEALTHY, "21:47:12");
   assert.ok(!html.includes("adm-alert"), html);
   assert.match(html, /Healthy/);
-  assert.strictEqual(count(html, /<li class="htile /g), 5);
+  assert.strictEqual(count(html, /<li class="htile /g), 6);
+  // The corp refresh is off in HEALTHY (no affiliations): its tile is grey.
   assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
-  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue"]) assert.ok(html.includes(name), name);
+  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue", "Corp refresh"]) assert.ok(html.includes(name), name);
   assert.ok(html.includes("42s") && html.includes("behind") && html.includes("21:47:12"), html);
   assert.ok(html.includes('aria-valuenow="365"'));
 });
@@ -354,4 +355,57 @@ test("admin avatars use the Discord image when there is one", () => {
   const ch = ctx.renderChannels([{ id: "c", owner_id: "1", owner_name: "Alice", member_count: 1, created_at: "2026-12-12T00:00:00Z",
     members: [{ user_id: "1", username: "Alice", avatar_url: "https://cdn.discordapp.com/avatars/1/abc.png" }] }]);
   assert.strictEqual((ch.match(/class="av-img"/g) || []).length, 2, "owner and member chip");
+});
+
+const AFF = {
+  total: 50000, stale: 12000, oldest: "2026-12-09T00:00:00Z", stale_after_seconds: 21600, min_age_seconds: 3600, batch: 1000,
+  min_wait_seconds: 300, max_wait_seconds: 1200, next_wave: "2026-12-15T12:07:00Z", last_wave: "2026-12-15T11:55:00Z",
+  last_checked: 1000, last_error: "", failures: 0, checked: 38000,
+};
+
+test("affiliationTile shows how many capsuleers are due and when the next wave runs", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const html = ctx.affiliationTile(AFF, now);
+  for (const want of ["Catching up", "12,000", "of 50,000 due", 'data-at="2026-12-15T12:07:00Z"', ">in 7m 0s</time>", "2026-12-15 11:55 UTC · 1,000 checked",
+    "2026-12-09 00:00 UTC", "38,000 checked", "Up to 1,000 every 5m–20m", "once any is over 6h old", "never data under 1h old", 'aria-valuenow="38000"']) {
+    assert.ok(html.includes(want), want + " missing from " + html);
+  }
+  // 12 waves at an average of 12m 30s.
+  assert.ok(html.includes("about 2h 30m"), html);
+  assert.match(html, /htile v-quiet/);
+  const done = ctx.affiliationTile({ ...AFF, stale: 0 }, now);
+  assert.ok(done.includes("Up to date") && done.includes(">now<"), done);
+  const off = ctx.affiliationTile(null, now);
+  assert.ok(off.includes(">Off<") && off.includes("ETS_AFFILIATION_REFRESH=false"), off);
+});
+
+test("a failing corp refresh shows on its tile, and warns after three waves in a row", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const once = { ...AFF, failures: 1, last_error: "esi: HTTP 502 <x>" };
+  const tile = ctx.affiliationTile(once, now);
+  assert.match(tile, /htile v-caution/);
+  assert.ok(tile.includes("Failing") && tile.includes("esi: HTTP 502 &lt;x&gt;") && tile.includes("· failed"), tile);
+  assert.strictEqual(ctx.healthProblems({ ...HEALTHY, affiliations: once }).length, 0, "one failure is no warning");
+  const problems = ctx.healthProblems({ ...HEALTHY, affiliations: { ...once, failures: 3 } });
+  assert.strictEqual(problems.length, 1);
+  assert.ok(problems[0].html.includes("failed 3 waves in a row") && problems[0].html.includes("&lt;x&gt;"), problems[0].html);
+  assert.ok(ctx.renderHealth({ ...HEALTHY, affiliations: AFF }).includes("Corp refresh"));
+});
+
+test("the next-wave countdown ticks down to due now", () => {
+  const els = [];
+  const fakeEl = (at, text) => ({ textContent: text, getAttribute: (k) => (k === "data-at" ? at : null) });
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const at = "2026-12-15T12:07:00Z";
+  const t0 = Date.parse("2026-12-15T12:00:00Z");
+  assert.strictEqual(ctx.nextWaveText(at, t0), "in 7m 0s");
+  assert.strictEqual(ctx.nextWaveText(at, t0 + 1000), "in 6m 59s");
+  assert.strictEqual(ctx.nextWaveText(at, Date.parse(at) - 500), "due now");
+  assert.strictEqual(ctx.nextWaveText(at, Date.parse(at) + 60000), "due now");
+  els.push(fakeEl(at, "in 7m 0s"));
+  ctx.document.querySelectorAll = (sel) => (sel === "time.aff-next[data-at]" ? els : []);
+  ctx.tickCountdowns(t0 + 5000);
+  assert.strictEqual(els[0].textContent, "in 6m 55s");
 });

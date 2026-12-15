@@ -20,8 +20,10 @@ const (
 	// minScanBody is the smallest paste-box body cap; it grows with the scan
 	// limit to leave room for JSON escaping (see Server.scanBodyLimit).
 	minScanBody = 512 << 10
-	// publishTimeout bounds scoring a new scan for the session's pages.
-	publishTimeout = 30 * time.Second
+	// publishTimeout bounds scoring a new scan for the session's pages. A
+	// big local of names the server has never seen takes ESI a while; past
+	// this the scan is dropped and its pages never get the final card.
+	publishTimeout = 2 * time.Minute
 	// maxSystemMatches caps /api/systems.
 	maxSystemMatches = 10
 )
