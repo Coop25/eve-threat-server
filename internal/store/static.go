@@ -15,6 +15,23 @@ type StaticSystem struct {
 	Security        float64
 	ConstellationID int32
 	RegionID        int32
+	// X and Y are the EVE Ref 2D map position; nil when the archive has none.
+	X, Y *float64
+}
+
+// StaticRegion is one region id and its English name.
+type StaticRegion struct {
+	ID   int32
+	Name string
+}
+
+// MapSystem is a positioned, gated k-space system for the galaxy map.
+type MapSystem struct {
+	ID       int32
+	Name     string
+	Security float64
+	RegionID int32
+	X, Y     float64
 }
 
 // StaticNeighbour is a directed stargate link between two systems.
@@ -44,24 +61,32 @@ func (s *Store) StaticBuild(ctx context.Context) (string, error) {
 	return v, nil
 }
 
-// ReplaceStatic replaces the systems, system_neighbours and ship_types tables
-// and the stored build in one transaction.
-func (s *Store) ReplaceStatic(ctx context.Context, build string, systems []StaticSystem, neighbours []StaticNeighbour, types []StaticType) error {
+// ReplaceStatic replaces the systems, regions, system_neighbours and ship_types
+// tables and the stored build in one transaction.
+func (s *Store) ReplaceStatic(ctx context.Context, build string, systems []StaticSystem, regions []StaticRegion, neighbours []StaticNeighbour, types []StaticType) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `TRUNCATE systems, system_neighbours, ship_types`); err != nil {
+	if _, err := tx.Exec(ctx, `TRUNCATE systems, regions, system_neighbours, ship_types`); err != nil {
 		return fmt.Errorf("truncate static: %w", err)
 	}
 	sysRows := make([][]any, len(systems))
 	for i, x := range systems {
-		sysRows[i] = []any{x.ID, x.Name, x.Security, x.ConstellationID, x.RegionID}
+		sysRows[i] = []any{x.ID, x.Name, x.Security, x.ConstellationID, x.RegionID, x.X, x.Y}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"systems"},
-		[]string{"system_id", "name", "security", "constellation_id", "region_id"}, pgx.CopyFromRows(sysRows)); err != nil {
+		[]string{"system_id", "name", "security", "constellation_id", "region_id", "x", "y"}, pgx.CopyFromRows(sysRows)); err != nil {
 		return fmt.Errorf("copy systems: %w", err)
+	}
+	regionRows := make([][]any, len(regions))
+	for i, r := range regions {
+		regionRows[i] = []any{r.ID, r.Name}
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"regions"},
+		[]string{"region_id", "name"}, pgx.CopyFromRows(regionRows)); err != nil {
+		return fmt.Errorf("copy regions: %w", err)
 	}
 	nbRows := make([][]any, len(neighbours))
 	for i, n := range neighbours {
@@ -145,4 +170,88 @@ func (s *Store) LoadStatic(ctx context.Context) ([]StaticSystem, []StaticNeighbo
 		return nil, nil, nil, err
 	}
 	return systems, nbs, types, nil
+}
+
+// MapData returns the galaxy-map systems (positioned k-space systems with at
+// least one stargate), all regions, and the stargate links between the
+// returned systems as unordered pairs (lower id first, each pair once).
+func (s *Store) MapData(ctx context.Context) ([]MapSystem, []StaticRegion, [][2]int32, error) {
+	rows, err := s.pool.Query(ctx, `SELECT system_id, name, security, region_id, x, y FROM systems
+		WHERE x IS NOT NULL AND y IS NOT NULL AND system_id < 31000000
+		AND EXISTS (SELECT 1 FROM system_neighbours n WHERE n.system_id = systems.system_id)
+		ORDER BY system_id`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("query map systems: %w", err)
+	}
+	var systems []MapSystem
+	for rows.Next() {
+		var m MapSystem
+		if err := rows.Scan(&m.ID, &m.Name, &m.Security, &m.RegionID, &m.X, &m.Y); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		systems = append(systems, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	rows, err = s.pool.Query(ctx, `SELECT region_id, name FROM regions ORDER BY region_id`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("query regions: %w", err)
+	}
+	var regions []StaticRegion
+	for rows.Next() {
+		var r StaticRegion
+		if err := rows.Scan(&r.ID, &r.Name); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		regions = append(regions, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+
+	rows, err = s.pool.Query(ctx, `SELECT DISTINCT n.system_id, n.neighbour_id FROM system_neighbours n
+		JOIN systems a ON a.system_id = n.system_id AND a.x IS NOT NULL AND a.y IS NOT NULL AND a.system_id < 31000000
+		JOIN systems b ON b.system_id = n.neighbour_id AND b.x IS NOT NULL AND b.y IS NOT NULL AND b.system_id < 31000000
+		WHERE n.system_id < n.neighbour_id
+		UNION
+		SELECT n.neighbour_id, n.system_id FROM system_neighbours n
+		JOIN systems a ON a.system_id = n.system_id AND a.x IS NOT NULL AND a.y IS NOT NULL AND a.system_id < 31000000
+		JOIN systems b ON b.system_id = n.neighbour_id AND b.x IS NOT NULL AND b.y IS NOT NULL AND b.system_id < 31000000
+		WHERE n.system_id > n.neighbour_id
+		ORDER BY 1, 2`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("query map gates: %w", err)
+	}
+	var gates [][2]int32
+	for rows.Next() {
+		var g [2]int32
+		if err := rows.Scan(&g[0], &g[1]); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
+		}
+		gates = append(gates, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	return systems, regions, gates, nil
+}
+
+// MapCoordsMissing reports whether systems are loaded but none has a 2D
+// position yet (the first boot after the positions column was added).
+func (s *Store) MapCoordsMissing(ctx context.Context) (bool, error) {
+	var missing bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM systems)
+		AND NOT EXISTS (SELECT 1 FROM systems WHERE x IS NOT NULL)`).Scan(&missing)
+	if err != nil {
+		return false, fmt.Errorf("check map coords: %w", err)
+	}
+	return missing, nil
 }

@@ -176,7 +176,7 @@ func testSnapshot(t *testing.T, st *store.Store) *staticdata.Snapshot {
 		{ID: sysTama, Name: "Tama", Security: 0.3},
 		{ID: sysJita, Name: "Jita", Security: 0.9},
 		{ID: 30000001, Name: "Tanoo", Security: 0.8},
-	}, nil, nil); err != nil {
+	}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := staticdata.NewSnapshot(ctx, st)

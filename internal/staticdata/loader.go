@@ -18,12 +18,18 @@ import (
 )
 
 type refSystem struct {
-	ID              int32             `json:"solar_system_id"`
-	Name            map[string]string `json:"name"`
-	Security        *float64          `json:"security_status"`
-	ConstellationID int32             `json:"constellation_id"`
-	RegionID        int32             `json:"region_id"`
-	Stargates       []int32           `json:"stargates_to_system_ids"`
+	ID              int32                   `json:"solar_system_id"`
+	Name            map[string]string       `json:"name"`
+	Security        *float64                `json:"security_status"`
+	ConstellationID int32                   `json:"constellation_id"`
+	RegionID        int32                   `json:"region_id"`
+	Stargates       []int32                 `json:"stargates_to_system_ids"`
+	Position2D      *struct{ X, Y float64 } `json:"position2_d"`
+}
+
+type refRegion struct {
+	ID   int32             `json:"region_id"`
+	Name map[string]string `json:"name"`
 }
 
 type refType struct {
@@ -82,6 +88,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 	var (
 		meta     *refMeta
 		systems  []store.StaticSystem
+		regions  []store.StaticRegion
 		nbs      []store.StaticNeighbour
 		types    []refType
 		catByGrp = map[int32]int32{}
@@ -100,7 +107,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 			continue
 		}
 		switch path.Base(hdr.Name) {
-		case "meta.json", "solar_systems.json", "types.json", "groups.json":
+		case "meta.json", "solar_systems.json", "types.json", "groups.json", "regions.json":
 			if seen[path.Base(hdr.Name)] {
 				return fmt.Errorf("static data archive has more than one %s", path.Base(hdr.Name))
 			}
@@ -138,11 +145,34 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 				if s.Name["en"] == "" {
 					return fmt.Errorf("system %d has no name.en", s.ID)
 				}
-				systems = append(systems, store.StaticSystem{ID: s.ID, Name: s.Name["en"],
-					Security: *s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID})
+				sys := store.StaticSystem{ID: s.ID, Name: s.Name["en"],
+					Security: *s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID}
+				if s.Position2D != nil {
+					sys.X, sys.Y = &s.Position2D.X, &s.Position2D.Y
+				}
+				systems = append(systems, sys)
 				for _, to := range s.Stargates {
 					nbs = append(nbs, store.StaticNeighbour{From: s.ID, To: to})
 				}
+				return nil
+			})
+		case "regions.json":
+			err = streamEntries(tr, func(key string, raw json.RawMessage) error {
+				var r refRegion
+				if err := json.Unmarshal(raw, &r); err != nil {
+					return err
+				}
+				if r.ID == 0 {
+					id, ok := keyID(key)
+					if !ok {
+						return nil
+					}
+					r.ID = id
+				}
+				if r.Name["en"] == "" {
+					return nil
+				}
+				regions = append(regions, store.StaticRegion{ID: r.ID, Name: r.Name["en"]})
 				return nil
 			})
 		case "types.json":
@@ -202,7 +232,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 	if dropped := len(types) - len(out); len(out) == 0 || dropped*10 > len(types) {
 		return fmt.Errorf("static data archive: %d of %d types have no group or name", dropped, len(types))
 	}
-	return st.ReplaceStatic(ctx, meta.build(), systems, nbs, out)
+	return st.ReplaceStatic(ctx, meta.build(), systems, regions, nbs, out)
 }
 
 func keyID(key string) (int32, bool) {
