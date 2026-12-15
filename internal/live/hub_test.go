@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -113,9 +114,14 @@ type fakeScorer struct {
 	lookups   [][2]int // onLookup reports each Run makes before scoring
 	script    func(fs *fakeStream)
 	bases     []*scan.Card // the base of each NewStream, in order
+	streams   int          // NewStream calls
 	runs      int
 	refreshes int
-	overlap   bool // two Refresh calls of one stream ran at once
+	// refreshCalls are the IDs each Refresh was given; refreshRows, when
+	// set, are rows the next Refresh reports as changed.
+	refreshCalls []refreshCall
+	refreshRows  []scan.Row
+	overlap      bool // two Refresh calls of one stream ran at once
 	// While refreshHold is set, Refresh waits for it after reading the level
 	// (refreshHeld is closed when one does).
 	refreshHold, refreshHeld chan struct{}
@@ -148,6 +154,15 @@ func (f *fakeScorer) checkUnlocked(what string) {
 	h.mu.Unlock()
 }
 
+type refreshCall struct {
+	chars, corps, allies []int64
+	all                  bool
+}
+
+func (c refreshCall) String() string {
+	return fmt.Sprintf("chars %v corps %v allies %v all %v", c.chars, c.corps, c.allies, c.all)
+}
+
 func newFakeScorer() *fakeScorer {
 	return &fakeScorer{levels: map[int32]threat.VerdictLevel{}}
 }
@@ -158,6 +173,7 @@ func (f *fakeScorer) NewStream(names []string, sys int32, set threat.Settings, b
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bases = append(f.bases, base)
+	f.streams++
 	if f.script != nil {
 		f.script(fs)
 	}
@@ -194,6 +210,18 @@ func (f *fakeScorer) runCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.runs
+}
+
+func (f *fakeScorer) streamCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.streams
+}
+
+func (f *fakeScorer) calls() []refreshCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.refreshCalls)
 }
 
 func (f *fakeScorer) refreshCount() int {
@@ -291,7 +319,7 @@ func (fs *fakeStream) Run(ctx context.Context, emit func(scan.Update), onLookup 
 	return fs.runErr
 }
 
-func (fs *fakeStream) Refresh(context.Context, []int64, []int64, []int64, bool) (scan.Update, bool, error) {
+func (fs *fakeStream) Refresh(_ context.Context, chars, corps, allies []int64, all bool) (scan.Update, bool, error) {
 	f := fs.f
 	f.checkUnlocked("Refresh")
 	lvl := f.levelOf(fs.sys)
@@ -305,6 +333,9 @@ func (fs *fakeStream) Refresh(context.Context, []int64, []int64, []int64, bool) 
 	fs.mu.Unlock()
 	f.mu.Lock()
 	f.refreshes++
+	f.refreshCalls = append(f.refreshCalls, refreshCall{chars, corps, allies, all})
+	rows := f.refreshRows
+	f.refreshRows = nil
 	hold, held := f.refreshHold, f.refreshHeld
 	f.refreshHold = nil
 	f.mu.Unlock()
@@ -313,12 +344,12 @@ func (fs *fakeStream) Refresh(context.Context, []int64, []int64, []int64, bool) 
 		<-hold
 	}
 	fs.mu.Lock()
-	changed := lvl != fs.level
+	changed := lvl != fs.level || len(rows) > 0
 	fs.level = lvl
 	fs.inRefresh--
 	fs.mu.Unlock()
 	c := fs.Snapshot()
-	return scan.Update{Result: c.Result, Scored: c.Scored, Total: c.Total}, changed, nil
+	return scan.Update{Rows: rows, Result: c.Result, Scored: c.Scored, Total: c.Total}, changed, nil
 }
 
 func (fs *fakeStream) Snapshot() scan.Card {
@@ -484,13 +515,18 @@ func TestTwoSystemsTwoCards(t *testing.T) {
 	}
 }
 
+// A store scan the hub lacks (after a restart) starts a view, streamed to
+// the page like a new scan.
 func TestSubscribeScoresInitialScans(t *testing.T) {
 	h, _, _ := newTestHub(t)
 	s := h.Subscribe("S", viewer("ua"), []store.Scan{
 		scanOf("S", sysTama, t0, "Bob"),
 		scanOf("S", sysJita, t0.Add(-20*time.Minute), "Alice"), // already faded
 	})
-	if ev := next(t, s); ev.Type != EventCard || ev.SystemID != sysTama || ev.Card.Hash == "" {
+	if ev := nextAny(t, s); ev.Type != EventCardStart || ev.SystemID != sysTama || ev.Scan == nil {
+		t.Fatalf("event = %+v, want card_start", ev)
+	}
+	if ev := next(t, s); ev.Type != EventCardDone || ev.SystemID != sysTama || ev.Card.Hash == "" {
 		t.Fatalf("event = %+v", ev)
 	}
 	none(t, s)
@@ -1373,8 +1409,20 @@ func TestFailedScanKeepsWatchAndRescores(t *testing.T) {
 	h.KillCommitted(killBy(1, 0, 0)) // Bob, scored before the failure
 	fc.blockUntil(t, 2)
 	fc.Advance(2 * time.Second)
-	if ev := next(t, s); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictDanger {
-		t.Fatalf("re-score = %+v", ev)
+	// The card stays failed: changed rows, then scan_failed again, never a
+	// card_done for a partial card.
+	if ev := nextAny(t, s); ev.Type != EventCardRows || ev.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("re-score = %+v, want card_rows", ev)
+	}
+	if ev := nextAny(t, s); ev.Type != EventScanFailed || ev.Reason != scan.ReasonLookup {
+		t.Fatalf("re-score = %+v, want scan_failed", ev)
+	}
+	none(t, s)
+	h.mu.Lock()
+	final := s.shown[sysTama].final
+	h.mu.Unlock()
+	if final {
+		t.Fatal("a re-score of a failed card marked it final")
 	}
 }
 
@@ -1403,4 +1451,254 @@ func TestOnCardBuiltPrefersFinishedView(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("hook did not fire")
 	}
+}
+
+// typesUntil lists the types of the page's events up to and including the first
+// of type last.
+func typesUntil(t *testing.T, s *Subscription, last string) []string {
+	t.Helper()
+	var types []string
+	for {
+		ev := nextAny(t, s)
+		types = append(types, ev.Type)
+		if ev.Type == last {
+			return types
+		}
+	}
+}
+
+// A page that connects when its settings' view is done gets the snapshot,
+// with nothing scored again.
+func TestSubscribeDoneViewGetsSnapshotWithoutScoring(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	sc := scanOf("S", sysTama, t0, "Bob")
+	h.PublishScan(context.Background(), sc)
+	done := next(t, a)
+	streams, runs := src.streamCount(), src.runCount()
+
+	b := h.Subscribe("S", viewer("ub"), []store.Scan{sc}) // the store has it too
+	ev := nextAny(t, b)
+	if ev.Type != EventCard || ev.Card == nil || ev.Card.Hash != done.Card.Hash || len(ev.Card.Rows) != 1 || ev.Scan == nil {
+		t.Fatalf("event = %+v, want the card snapshot", ev)
+	}
+	none(t, b)
+	if src.streamCount() != streams || src.runCount() != runs || src.refreshCount() != 0 {
+		t.Fatalf("connecting scored: streams %d->%d runs %d->%d refreshes %d",
+			streams, src.streamCount(), runs, src.runCount(), src.refreshCount())
+	}
+}
+
+// A page that connects while its settings' view is still streaming gets
+// card_start and every row so far in one card_rows, then the rest as it comes.
+func TestSubscribeMidScanGetsSnapshot(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	gate, reached := gateFirst(src, "Bob", 1, false)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	}()
+	<-reached
+	for _, want := range []string{EventCardStart, EventScanProgress, EventCardRows} {
+		if ev := nextAny(t, a); ev.Type != want {
+			t.Fatalf("a's event = %+v, want %s", ev, want)
+		}
+	}
+
+	b := h.Subscribe("S", viewer("ub"), nil)
+	start := nextAny(t, b)
+	if start.Type != EventCardStart || start.Card == nil || !start.Card.Scanning || start.Total != 2 || start.Scan == nil {
+		t.Fatalf("start = %+v", start)
+	}
+	rows := nextAny(t, b)
+	if rows.Type != EventCardRows || len(rows.Rows) != 1 || rows.Rows[0].Key != "bob" || rows.Scored != 1 || rows.Total != 2 || rows.Result == nil {
+		t.Fatalf("rows so far = %+v", rows)
+	}
+	none(t, b)
+
+	close(gate)
+	<-done
+	if got := fmt.Sprint(typesUntil(t, b, EventCardDone)); got != "[card_rows card_done]" {
+		t.Fatalf("b's events after joining %s", got)
+	}
+	if got := fmt.Sprint(typesUntil(t, a, EventCardDone)); got != "[card_rows card_done]" {
+		t.Fatalf("a's events %s", got)
+	}
+	none(t, a)
+	none(t, b)
+	if src.streamCount() != 1 {
+		t.Fatalf("streams = %d, want 1", src.streamCount())
+	}
+}
+
+// A page whose settings no view has starts one, streamed to it and to every
+// page with those settings that connects meanwhile.
+func TestSubscribeNewSettingsStartsView(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	hs := threat.DefaultSettings()
+	hs.SpaceFilter = "highsec"
+	gate, reached := make(chan struct{}), make(chan struct{})
+	src.script = func(fs *fakeStream) {
+		if fs.set == hs {
+			fs.updates = []scan.Update{updateAt(threat.VerdictQuiet, 1, 2, "Bob"), updateAt(threat.VerdictDanger, 2, 2, "Zed")}
+			fs.gate, fs.reached, fs.gateAt = gate, reached, 1
+		}
+	}
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	next(t, a)
+
+	b := h.Subscribe("S", Viewer{UserID: "ub", Settings: hs}, nil)
+	<-reached
+	for _, want := range []string{EventCardStart, EventScanProgress, EventCardRows} {
+		if ev := nextAny(t, b); ev.Type != want {
+			t.Fatalf("b's event = %+v, want %s", ev, want)
+		}
+	}
+	c := h.Subscribe("S", Viewer{UserID: "uc", Settings: hs}, nil)
+	for _, want := range []string{EventCardStart, EventCardRows} {
+		if ev := nextAny(t, c); ev.Type != want {
+			t.Fatalf("c's event = %+v, want %s", ev, want)
+		}
+	}
+	close(gate)
+	for _, s := range []*Subscription{b, c} {
+		ev := next(t, s)
+		if ev.Type != EventCardDone || !strings.HasSuffix(ev.Card.Hash, "|highsec") || ev.Result.Verdict.Level != threat.VerdictDanger {
+			t.Fatalf("event = %+v, want the highsec card_done", ev)
+		}
+		none(t, s)
+	}
+	none(t, a)
+	if src.streamCount() != 2 {
+		t.Fatalf("streams = %d, want 2 (one per settings)", src.streamCount())
+	}
+}
+
+// A page that connects after its view failed gets the card so far, then
+// scan_failed; nothing is scored again.
+func TestSubscribeFailedViewGetsSnapshotThenFailed(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	src.script = func(fs *fakeStream) {
+		fs.updates = []scan.Update{updateAt(threat.VerdictQuiet, 1, 2, "Bob")}
+		fs.runErr = &scan.ScanError{Reason: scan.ReasonLookup}
+	}
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	if ev := next(t, a); ev.Type != EventScanFailed {
+		t.Fatalf("event = %+v", ev)
+	}
+	b := h.Subscribe("S", viewer("ub"), nil)
+	if ev := nextAny(t, b); ev.Type != EventCard || ev.Card == nil || len(ev.Card.Rows) != 1 {
+		t.Fatalf("event = %+v, want the card so far", ev)
+	}
+	if ev := nextAny(t, b); ev.Type != EventScanFailed || ev.Reason != scan.ReasonLookup {
+		t.Fatalf("event = %+v, want scan_failed", ev)
+	}
+	none(t, b)
+	none(t, a)
+	if src.streamCount() != 1 || src.runCount() != 1 {
+		t.Fatalf("streams %d runs %d, want 1 and 1", src.streamCount(), src.runCount())
+	}
+}
+
+// A re-score passes the IDs that matched (gathered over its window) and sends
+// only the rows that changed; with the verdict unchanged, no card_done.
+func TestRescoreSendsOnlyChangedRows(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	next(t, s)
+
+	src.mu.Lock()
+	src.refreshRows = []scan.Row{{Key: "alice", PilotScore: threat.PilotScore{CharacterID: 2, Name: "Alice", Resolved: true}}}
+	src.mu.Unlock()
+	h.KillCommitted(killBy(2, 777, 0)) // Alice; corp 777 is on no card
+	h.KillCommitted(killBy(1, 5000, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	ev := nextAny(t, s)
+	if ev.Type != EventCardRows || len(ev.Rows) != 1 || ev.Rows[0].Key != "alice" || ev.Result == nil {
+		t.Fatalf("event = %+v, want card_rows with alice alone", ev)
+	}
+	none(t, s)
+	if got := fmt.Sprint(src.calls()); got != "[chars [1 2] corps [5000] allies [] all false]" {
+		t.Fatalf("refresh calls %s", got)
+	}
+
+	// RescoreAll reloads everything; a changed verdict finishes the card again.
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.RescoreAll()
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := nextAny(t, s); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("event = %+v, want card_done danger", ev)
+	}
+	none(t, s)
+	if calls := src.calls(); len(calls) != 2 || !calls[1].all {
+		t.Fatalf("refresh calls %v, want a second with all", calls)
+	}
+}
+
+// A kill while the view is still streaming waits for the run, then refreshes
+// it once with the matched IDs.
+func TestRescoreWhileRunningWaits(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Carol", "Bob"))
+	next(t, s)
+
+	gate, reached := gateFirst(src, "Bob", 2, false)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Bob", "Alice"))
+	}()
+	<-reached
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.KillCommitted(killBy(1, 0, 0)) // Bob, on the last card
+	h.KillCommitted(killBy(3, 0, 0)) // Carol, in the same window
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	waitStale(t, h, "S", sysTama)
+	if n := src.refreshCount(); n != 0 {
+		t.Fatalf("refreshed %d times while the stream ran", n)
+	}
+	close(gate)
+	<-done
+	if ev := next(t, s); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("scan's card_done = %+v", ev)
+	}
+	if ev := next(t, s); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictCaution {
+		t.Fatalf("re-score = %+v", ev)
+	}
+	none(t, s)
+	if got := fmt.Sprint(src.calls()); got != "[chars [1 3] corps [] allies [] all false]" {
+		t.Fatalf("refresh calls %s, want one with the matched IDs", got)
+	}
+}
+
+// A re-score that changes nothing sends nothing, to any page.
+func TestRescoreNothingChangedSendsNothing(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	hs := threat.DefaultSettings()
+	hs.SpaceFilter = "highsec"
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", Viewer{UserID: "ub", Settings: hs}, nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	next(t, a)
+	next(t, b)
+
+	h.KillCommitted(killBy(1, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	waitRefreshes(t, src, 2)
+	h.RescoreAll()
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	waitRefreshes(t, src, 4)
+	none(t, a)
+	none(t, b)
 }
