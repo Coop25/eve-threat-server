@@ -1039,3 +1039,47 @@ func TestStreamEventBytes(t *testing.T) {
 	}
 	t.Logf("scan events = %d bytes", total)
 }
+
+// Only the board's owner can remove a scanned system; it leaves every page
+// of the board and stays gone for a page opened afterwards.
+func TestOwnerRemovesSystem(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	owner := e.signedIn(admin, userID)
+	member := e.signedIn(admin, otherID)
+	_, token := owner.share()
+	member.openLink(token)
+
+	ownerStream := owner.openStream()
+	memberStream := member.openStream()
+	member.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Jita"}`)
+	ownerStream.next().card(t)
+	memberStream.next().card(t)
+
+	path := "/api/sessions/current/systems/" + itoa32(sysJita)
+	member.mustStatus(403, "DELETE", path, "")
+	ownerStream.quiet()
+	memberStream.quiet()
+
+	owner.mustStatus(204, "DELETE", path, "")
+	for _, st := range []*stream{ownerStream, memberStream} {
+		ev := st.next()
+		if ev.typ != "card_expired" || !strings.Contains(ev.data, `"system_id":`+itoa32(sysJita)) {
+			t.Fatalf("event = %+v, want card_expired for Jita", ev)
+		}
+	}
+	member.openStream().quiet()
+	owner.mustStatus(204, "DELETE", path, "") // already gone
+	owner.mustStatus(400, "DELETE", "/api/sessions/current/systems/abc", "")
+
+	// On a personal board the user is its owner.
+	member.mustStatus(204, "POST", "/api/sessions/leave", "")
+	mine := member.openStream()
+	member.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Jita"}`)
+	mine.next().card(t)
+	member.mustStatus(204, "DELETE", path, "")
+	if ev := mine.next(); ev.typ != "card_expired" {
+		t.Fatalf("personal board event = %+v", ev)
+	}
+}
