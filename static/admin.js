@@ -171,6 +171,32 @@ function renderUsers(users, tokensByUser, meId, now) {
 }
 
 /**
+ * People who signed in without access, each with Add and Dismiss buttons.
+ * @param {any[]} reqs from /api/admin/access-requests, newest first
+ * @param {number} [now]
+ * @returns {string}
+ */
+function renderAccessRequests(reqs, now) {
+  return (reqs || [])
+    .map((r) => {
+      const id = escapeHtml(r.user_id);
+      const name = r.username || "";
+      const zk = zkillCharacterURL(r.user_id);
+      const nameHtml = escapeHtml(name || r.user_id);
+      const tries = r.attempts === 1 ? "1 try" : (r.attempts || 0) + " tries";
+      return (
+        '<li class="adm-req">' + avatar(r.user_id, name || "?", "", r.avatar_url) +
+        '<div class="adm-req-who"><div class="adm-uname">' + (zk ? zkLink(zk, nameHtml) : nameHtml) +
+        (zk ? ' <span class="adm-badge-you adm-badge-eve">EVE</span>' : ' <span class="adm-badge-you">Discord</span>') +
+        '</div><div class="adm-uid">' + (name ? id + " · " : "") + escapeHtml(tries + " · last " + formatAge(r.last_seen_at, now)) + "</div></div>" +
+        '<div class="adm-req-act"><button type="button" class="btn btn-primary btn-sm" data-grant="' + id + '" aria-label="Add ' + nameHtml + '">Add</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-dismiss="' + id + '" aria-label="Dismiss ' + nameHtml + '">Dismiss</button></div></li>'
+      );
+    })
+    .join("");
+}
+
+/**
  * @param {any[]} channels
  * @param {number} [now]
  * @returns {string}
@@ -540,6 +566,35 @@ async function loadUsers() {
   wireUserActions(rows);
 }
 
+async function loadAccessRequests() {
+  const data = await api("/api/admin/access-requests");
+  const reqs = (data && data.requests) || [];
+  byId("req-rows").innerHTML = renderAccessRequests(reqs);
+  byId("req-empty").hidden = reqs.length > 0;
+  byId("req-count").textContent = reqs.length ? reqs.length + " waiting" : "";
+}
+
+/** @param {string} id */
+async function grantAccess(id) {
+  try {
+    await api("/api/admin/users", { method: "POST", body: JSON.stringify({ user_id: id, can_lookup: true, can_manage_users: false }) });
+    notify("Added with lookup access. They need to sign in again.");
+  } catch (e) {
+    notify("Could not add the user: " + /** @type {Error} */ (e).message, true);
+  }
+  await Promise.all([loadAccessRequests(), loadUsers()]);
+}
+
+/** @param {string} id */
+async function dismissRequest(id) {
+  try {
+    await api("/api/admin/access-requests/" + encodeURIComponent(id), { method: "DELETE" });
+  } catch (e) {
+    notify("Could not dismiss the request: " + /** @type {Error} */ (e).message, true);
+  }
+  await loadAccessRequests();
+}
+
 async function loadChannels() {
   const data = await api("/api/admin/channels");
   const channels = (data && data.channels) || [];
@@ -568,7 +623,7 @@ async function submitAddUser() {
     });
     byId("add-id").value = "";
     notify("User added. They appear by name after their first sign-in.");
-    await loadUsers();
+    await Promise.all([loadUsers(), loadAccessRequests()]);
   } catch (e) {
     byId("add-error").textContent = "Could not add the user: " + /** @type {Error} */ (e).message;
   } finally {
@@ -648,6 +703,12 @@ async function startAdmin() {
     e.preventDefault();
     void submitAddUser();
   });
+  byId("req-rows").addEventListener("click", (/** @type {Event} */ e) => {
+    const btn = /** @type {HTMLElement} */ (e.target).closest("button");
+    if (!btn) return;
+    if (btn.dataset.grant) void grantAccess(btn.dataset.grant);
+    else if (btn.dataset.dismiss) void dismissRequest(btn.dataset.dismiss);
+  });
   byId("user-rows").addEventListener("change", (/** @type {Event} */ e) => {
     const box = /** @type {HTMLInputElement} */ (e.target);
     if (box.matches && box.matches("input[data-perm]")) void togglePermission(box);
@@ -668,7 +729,7 @@ async function startAdmin() {
     if (!document.hidden) tickCountdowns(Date.now());
   }, 1000);
   try {
-    await Promise.all([loadHealth(), loadUsers(), loadChannels()]);
+    await Promise.all([loadHealth(), loadUsers(), loadChannels(), loadAccessRequests()]);
   } catch (e) {
     notify("Could not load the admin data: " + /** @type {Error} */ (e).message, true);
   }

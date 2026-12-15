@@ -132,6 +132,9 @@ type UserStore interface {
 	TouchUser(ctx context.Context, d store.DiscordUser) (store.User, bool, error)
 	EnsureUser(ctx context.Context, userID string) error
 	PatchUserPermissions(ctx context.Context, userID string, canLookup, canManage *bool) (store.User, error)
+	RecordAccessRequest(ctx context.Context, d store.DiscordUser) error
+	ListAccessRequests(ctx context.Context) ([]store.AccessRequest, error)
+	DismissAccessRequest(ctx context.Context, userID string) error
 }
 
 func newAuthService(cfg AuthConfig, users UserStore) *authService {
@@ -376,6 +379,12 @@ func (a *authService) completeLogin(ctx context.Context, p loginProfile) (token 
 	var sv int64
 	if known {
 		sv = u.SessionVersion
+	} else if !a.isSuperAdmin(p.ID) {
+		// Listed for admins to add. Best effort: the sign-in itself works
+		// without it, and the person can still send their ID by hand.
+		if rerr := a.users.RecordAccessRequest(ctx, store.DiscordUser{ID: p.ID, Username: name, AvatarURL: avatar}); rerr != nil {
+			log.Printf("record access request for %s: %v", p.ID, rerr)
+		}
 	}
 	expires = time.Now().Add(a.cfg.SessionDuration)
 	token, err = a.issueToken(sessionClaims{
