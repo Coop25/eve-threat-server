@@ -485,3 +485,63 @@ func TestCachedIDs(t *testing.T) {
 		t.Fatalf("ids %v", ids)
 	}
 }
+
+// runStream runs a stream over the names to the end.
+func runStream(t *testing.T, svc *Service, names ...string) *Stream {
+	t.Helper()
+	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	if err := stream.Run(context.Background(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	return stream
+}
+
+func TestRefreshSendsOnlyAffectedRow(t *testing.T) {
+	svc := newStreamEnv(t)
+	ctx := context.Background()
+	stream := runStream(t, svc, "Bob Hunter", "Carl", "Dora")
+	if _, err := svc.st.UpsertKillmails(ctx, []killmail.Killmail{kill(2, testNow.Add(-time.Hour), sysJita, 3001)}); err != nil {
+		t.Fatal(err)
+	}
+	u, changed, err := stream.Refresh(ctx, []int64{3001}, nil, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || rowKeys(u.Rows) != "carl" || u.Scored != 3 || u.Total != 3 {
+		t.Fatalf("changed %v rows %q scored %d/%d", changed, rowKeys(u.Rows), u.Scored, u.Total)
+	}
+	if got := stream.Snapshot().Rows[1]; got.Key != "carl" || got.Score != u.Rows[0].Score {
+		t.Fatalf("snapshot row %+v, update row %+v", got, u.Rows[0])
+	}
+}
+
+func TestRefreshNothingChanged(t *testing.T) {
+	svc := newStreamEnv(t)
+	stream := runStream(t, svc, "Bob Hunter", "Carl", "Dora")
+	u, changed, err := stream.Refresh(context.Background(), []int64{1001, 3001}, []int64{hunterCorp}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || len(u.Rows) != 0 {
+		t.Fatalf("changed %v rows %q", changed, rowKeys(u.Rows))
+	}
+}
+
+func TestRefreshAllReloadsLabels(t *testing.T) {
+	svc := newStreamEnv(t)
+	ctx := context.Background()
+	stream := runStream(t, svc, "Bob Hunter", "Carl", "Dora")
+	if _, err := svc.st.Pool().Exec(ctx, `UPDATE killmails SET labels = '{ganked}' WHERE killmail_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := stream.Refresh(ctx, nil, nil, nil, false); err != nil || changed {
+		t.Fatalf("without all: changed %v err %v", changed, err)
+	}
+	u, changed, err := stream.Refresh(ctx, nil, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || rowKeys(u.Rows) != "bob hunter" {
+		t.Fatalf("changed %v rows %q", changed, rowKeys(u.Rows))
+	}
+}

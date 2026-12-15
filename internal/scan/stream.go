@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -154,18 +155,25 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 		}
 		st.inputs[key] = threat.PilotInput{Name: st.order[i]}
 	}
+	u, _, err := st.rescore()
+	return u, err
+}
+
+// rescore re-evaluates every capsuleer scored so far and returns the rows
+// that are new or changed since they were last sent, and whether the verdict
+// or groups differ from before. Call with mu held.
+func (st *Stream) rescore() (u Update, verdictChanged bool, err error) {
 	scoreStart := time.Now()
 	defer func() { st.took.scoring += time.Since(scoreStart) }()
 	pilots, isPending, nPending := st.pilots()
 	res, rows := st.env.score(pilots, isPending, nPending, st.kills.kills, st.ent)
-	var u Update
 	for i, r := range rows {
 		if isPending[i] {
 			continue
 		}
 		h, err := rowHash(r)
 		if err != nil {
-			return Update{}, err
+			return Update{}, false, err
 		}
 		st.rows[r.Key] = r
 		if st.sent[r.Key] != h {
@@ -173,9 +181,120 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 			u.Rows = append(u.Rows, r)
 		}
 	}
+	prev := st.result
 	st.result = st.floored(res, len(st.inputs))
+	verdictChanged = !reflect.DeepEqual(prev.Verdict, st.result.Verdict) || !reflect.DeepEqual(prev.Groups, st.result.Groups)
 	u.Result, u.Scored, u.Total = st.result, len(st.inputs), len(st.order)
-	return u, nil
+	return u, verdictChanged, nil
+}
+
+// Refresh reloads the kills of chars and the entity data of corps and allies
+// (everything loaded when all is true, plus the coverage holes and label
+// quality) and re-evaluates. Call only after Run finished. changed is false
+// when no row and neither the verdict nor the groups changed.
+func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all bool) (u Update, changed bool, err error) {
+	if all {
+		st.mu.Lock()
+		watch := newWatchList()
+		for _, p := range st.inputs {
+			if p.Resolved {
+				watch.add(p)
+			}
+		}
+		st.mu.Unlock()
+		chars, corps, allies = watch.Characters, watch.Corporations, watch.Alliances
+		st.env.labels = st.s.LabelQuality()
+		if st.holesLoaded {
+			if err := st.s.loadHoles(ctx, &st.env, &st.took); err != nil {
+				return Update{}, false, err
+			}
+		}
+	}
+	// Reload into fresh copies, so a failed query leaves the stream as it was.
+	var ids []int64
+	for _, id := range chars {
+		if st.kills.have[id] {
+			ids = append(ids, id)
+		}
+	}
+	start := time.Now()
+	aks, err := st.s.st.AttackerKillsSince(ctx, ids, st.env.since)
+	if err != nil {
+		return Update{}, false, err
+	}
+	st.took.killQuery += time.Since(start)
+	fresh := newEntityData()
+	var corpIDs, allyIDs []int64
+	for _, id := range corps {
+		if st.ent.loaded[id] {
+			corpIDs = append(corpIDs, id)
+		}
+	}
+	for _, id := range allies {
+		if st.ent.loaded[id] {
+			allyIDs = append(allyIDs, id)
+		}
+	}
+	if err := st.s.loadEntities(ctx, fresh, corpIDs, allyIDs, &st.env, &st.took); err != nil {
+		return Update{}, false, err
+	}
+
+	drop := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		drop[id] = true
+		delete(st.facts, id)
+	}
+	kept := st.kills.kills[:0:0]
+	for _, ak := range st.kills.kills {
+		if !drop[ak.CharacterID] {
+			kept = append(kept, ak)
+		}
+	}
+	st.kills.kills = append(kept, aks...)
+	for id, f := range killFacts(st.env.snap, st.env.near, aks) {
+		st.facts[id] = f
+	}
+	for _, id := range append(corpIDs, allyIDs...) {
+		delete(st.ent.recent, id)
+		delete(st.ent.gankers, id)
+		delete(st.ent.names, id)
+	}
+	for id, a := range fresh.recent {
+		st.ent.recent[id] = a
+	}
+	for id, g := range fresh.gankers {
+		st.ent.gankers[id] = g
+	}
+	for id, n := range fresh.names {
+		st.ent.names[id] = n
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for key, p := range st.inputs {
+		if p.Resolved && drop[p.CharacterID] {
+			p.Kills = st.facts[p.CharacterID]
+			st.inputs[key] = p
+		}
+	}
+	u, verdictChanged, err := st.rescore()
+	if err != nil {
+		return Update{}, false, err
+	}
+	return u, len(u.Rows) > 0 || verdictChanged, nil
+}
+
+// Watch lists the IDs of the capsuleers resolved so far.
+func (st *Stream) Watch() Watch {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	watch := newWatchList()
+	for _, n := range st.order {
+		if p, ok := st.inputs[strings.ToLower(n)]; ok && p.Resolved {
+			watch.add(p)
+		}
+	}
+	return watch.Watch
 }
 
 // Reasons a streamed scan failed, as the page shows them.
