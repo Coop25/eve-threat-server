@@ -44,6 +44,19 @@ function formatWhen(iso) {
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
+/** Failed corp refresh waves in a row before data health warns. */
+const AFF_FAILURES_WARN = 3;
+
+/** @param {number} n */
+function fmtCount(n) {
+  return (Number(n) || 0).toLocaleString("en-US");
+}
+
+/** formatDuration without a trailing zero part: "5m", "24h". @param {number} secs */
+function shortDuration(secs) {
+  return formatDuration(secs).replace(/ 0[sm]$/, "");
+}
+
 /** @param {number} x fraction 0..1 */
 function percent(x) {
   return (x * 100).toFixed(1) + "%";
@@ -257,6 +270,14 @@ function healthProblems(h) {
   if (bfBad) {
     problems.push({ level: "caution", title: "Backfill needs attention", html: "<b>Backfill needs attention:</b> " + bfExtra.join(", ") + " days." });
   }
+  const aff = h && h.affiliations;
+  if (aff && aff.failures >= AFF_FAILURES_WARN) {
+    problems.push({
+      level: "caution", title: "Corp refresh keeps failing",
+      html: "<b>Corp refresh has failed " + escapeHtml(aff.failures) + " waves in a row:</b> " + escapeHtml(aff.last_error || "unknown error") +
+        ". It waits longer after each failure, up to 2h.",
+    });
+  }
   return problems;
 }
 
@@ -384,7 +405,57 @@ function renderHealth(h, updatedAt) {
     '<div class="ht-val">' + escapeHtml(queued) + "<small>capsuleers waiting</small></div>", "Names, corps and alliances being looked up from ESI.",
   );
 
-  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + "</ul>";
+  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + affiliationTile(h && h.affiliations, Date.now()) + "</ul>";
+}
+
+/**
+ * The corp refresh tile: how many cached capsuleers are due for a fresh
+ * corporation and alliance, and what the waves are doing. a is null when the
+ * refresh is off.
+ * @param {any} a the health response's affiliations
+ * @param {number} now ms
+ * @returns {string}
+ */
+function affiliationTile(a, now) {
+  if (!a) {
+    return healthTile("unknown", "Corp refresh", "Off", '<div class="ht-val adm-soft">off</div>', "ETS_AFFILIATION_REFRESH=false");
+  }
+  const total = Number(a.total) || 0;
+  const stale = Number(a.stale) || 0;
+  const fresh = Math.max(0, total - stale);
+  const failing = Number(a.failures) > 0;
+  const chip = failing ? "Failing" : total === 0 ? "Empty" : stale === 0 ? "Up to date" : "Catching up";
+  const secsUntil = (/** @type {string} */ iso) => (new Date(iso).getTime() - now) / 1000;
+  let next = "not scheduled";
+  if (a.next_wave) {
+    const s = secsUntil(a.next_wave);
+    next = s > 0 ? "in " + formatDuration(s) : "due now";
+  }
+  const last = a.last_wave
+    ? formatWhen(a.last_wave) + " · " + (a.last_error ? "failed" : fmtCount(a.last_checked) + " checked")
+    : "none since startup";
+  // Each wave takes up to `batch`, on average every (min + max) / 2.
+  const batch = Number(a.batch) || 1;
+  const avgWait = ((Number(a.min_wait_seconds) || 0) + (Number(a.max_wait_seconds) || 0)) / 2;
+  const caughtUp = stale === 0 ? "now" : "about " + formatDuration(Math.ceil(stale / batch) * avgWait);
+  const staleAfter = shortDuration(Number(a.stale_after_seconds) || 0);
+  const minAge = shortDuration(Number(a.min_age_seconds) || 0);
+  return healthTile(
+    failing ? "caution" : total === 0 ? "unknown" : "quiet", "Corp refresh", chip,
+    '<div class="ht-val">' + escapeHtml(fmtCount(stale)) + "<small>of " + escapeHtml(fmtCount(total)) + " due</small></div>" +
+      '<div class="adm-bar" role="progressbar" aria-label="Capsuleers with fresh corp data" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
+      '" aria-valuenow="' + escapeHtml(fresh) + '"><i style="flex:' + fresh + '"></i></div>' +
+      '<dl class="ht-rows">' +
+      healthRow("Next wave", escapeHtml(next)) +
+      healthRow("Last wave", escapeHtml(last), a.last_error ? "bad" : "") +
+      healthRow("Caught up", escapeHtml(caughtUp), stale === 0 ? "ok" : "") +
+      healthRow("Oldest data", a.oldest ? escapeHtml(formatWhen(a.oldest)) : "none") +
+      healthRow("Since startup", escapeHtml(fmtCount(a.checked)) + " checked") +
+      (a.last_error ? healthRow("Last error", escapeHtml(a.last_error), "bad") : "") +
+      "</dl>",
+    "Up to " + escapeHtml(fmtCount(a.batch)) + " every " + escapeHtml(shortDuration(a.min_wait_seconds)) + "–" + escapeHtml(shortDuration(a.max_wait_seconds)) +
+      ", once any is over " + escapeHtml(staleAfter) + " old; oldest first, never data under " + escapeHtml(minAge) + " old.",
+  );
 }
 
 // ---------------------------------------------------------------------------

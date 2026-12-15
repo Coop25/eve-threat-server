@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +175,35 @@ func TestLoadAlertSettings(t *testing.T) {
 	t.Setenv("ETS_ALERT_STALL", "0s")
 	if _, err = Load(); err == nil || !strings.Contains(err.Error(), "ETS_ALERT_STALL") {
 		t.Fatalf("zero stall: %v", err)
+	}
+}
+
+func TestLoadAffiliationRefresh(t *testing.T) {
+	t.Setenv("ETS_DATABASE_URL", "postgres://x")
+	t.Setenv("ETS_SESSION_SECRET", secret32)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.AffiliationRefresh || c.AffiliationBatch != 1000 || c.AffiliationWaitMin != 5*time.Minute || c.AffiliationWaitMax != 20*time.Minute ||
+		c.AffiliationRefreshAfter != 6*time.Hour {
+		t.Fatalf("defaults: %v %d %v %v", c.AffiliationRefresh, c.AffiliationBatch, c.AffiliationWaitMin, c.AffiliationWaitMax)
+	}
+	for _, bad := range []map[string]string{
+		{"ETS_AFFILIATION_BATCH": "0"},
+		{"ETS_AFFILIATION_BATCH": "1001"},
+		{"ETS_AFFILIATION_WAIT_MIN": "30s"},
+		{"ETS_AFFILIATION_WAIT_MIN": "10m", "ETS_AFFILIATION_WAIT_MAX": "5m"},
+		{"ETS_AFFILIATION_REFRESH_AFTER": "30m"},
+		{"ETS_AFFILIATION_REFRESH_AFTER": "25h"},
+	} {
+		t.Run(fmt.Sprint(bad), func(t *testing.T) {
+			for k, v := range bad {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatalf("%v accepted", bad)
+			}
+		})
 	}
 }

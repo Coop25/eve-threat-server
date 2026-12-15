@@ -1,0 +1,227 @@
+package esi
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
+)
+
+const (
+	// MaxRefreshBatch is the most characters /characters/affiliation/ takes
+	// in one call; a wave never sends more.
+	MaxRefreshBatch = idsChunk
+	// refreshMaxBackoff caps the wait after repeated failed waves.
+	refreshMaxBackoff = 2 * time.Hour
+	// DefaultRefreshAfter is the age at which the refresher checks a
+	// character again: well inside the 24h after which a scan would have to,
+	// so scans of known capsuleers rarely need ESI.
+	DefaultRefreshAfter = 6 * time.Hour
+	// refreshMinAge is the youngest data a wave takes to fill itself up:
+	// ESI caches affiliations for about an hour, so asking sooner only gets
+	// the same answer.
+	refreshMinAge = time.Hour
+	// refreshErrorFloor is the ESI error budget below which a wave is
+	// skipped: scans need the budget more.
+	refreshErrorFloor = 50
+)
+
+// RefreshOptions shape the affiliation refresher's waves.
+type RefreshOptions struct {
+	// Batch is how many characters one wave checks (1 to MaxRefreshBatch).
+	Batch int
+	// MinWait and MaxWait bound the random wait before each wave, the
+	// first one included.
+	MinWait, MaxWait time.Duration
+	// RefreshAfter is the age at which a character is checked again; 0
+	// means DefaultRefreshAfter.
+	RefreshAfter time.Duration
+}
+
+// Refresher keeps cached characters' corporations and alliances fresh in
+// the background, in small waves at random intervals. A wave runs when some
+// character's affiliation is older than RefreshAfter and checks the Batch
+// oldest, filling up with characters not yet due (but never data under
+// refreshMinAge old: ESI's cache would give the same answer). RefreshAfter is
+// shorter than the 24h after which a scan refreshes a character itself, so
+// scans find fresh data.
+type Refresher struct {
+	c   *Client
+	st  *store.Store
+	opt RefreshOptions
+
+	// Now, Sleep and Rand are replaceable in tests. Rand returns a number
+	// in [0, n).
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
+	Rand  func(n int64) int64
+
+	mu     sync.Mutex
+	status RefreshStatus
+}
+
+// RefreshStatus is what the refresher has done, for the admin page.
+type RefreshStatus struct {
+	Batch            int
+	MinWait, MaxWait time.Duration
+	// StaleAfter is the age past which a capsuleer is due: a wave runs
+	// when one is. MinAge is the youngest data a wave takes to fill up.
+	StaleAfter, MinAge time.Duration
+	// NextWave is when the next wave is due; zero before Run starts.
+	NextWave time.Time
+	// LastWave is when the last wave ran (zero: none since startup), how
+	// many capsuleers it checked (0 when none were stale or it was skipped)
+	// and its error ("" when it worked).
+	LastWave    time.Time
+	LastChecked int
+	LastError   string
+	// Failures is how many waves in a row failed.
+	Failures int
+	// Checked is how many capsuleers the waves checked since startup.
+	Checked int
+}
+
+// Status returns the refresher's state.
+func (r *Refresher) Status() RefreshStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status
+}
+
+// NewRefresher builds a Refresher; Batch is clamped to 1..MaxRefreshBatch
+// and MaxWait raised to MinWait if below it.
+func NewRefresher(c *Client, st *store.Store, opt RefreshOptions) *Refresher {
+	opt.Batch = min(max(opt.Batch, 1), MaxRefreshBatch)
+	opt.MaxWait = max(opt.MaxWait, opt.MinWait)
+	if opt.RefreshAfter <= 0 {
+		opt.RefreshAfter = DefaultRefreshAfter
+	}
+	r := &Refresher{c: c, st: st, opt: opt, Now: time.Now, Sleep: sleepCtx, Rand: rand.Int64N}
+	r.status = RefreshStatus{Batch: opt.Batch, MinWait: opt.MinWait, MaxWait: opt.MaxWait, StaleAfter: opt.RefreshAfter, MinAge: refreshMinAge}
+	return r
+}
+
+// Run waits, runs a wave, and repeats until ctx ends. It never starts with
+// a wave, so a restart does not send a burst. A failed wave doubles the
+// next wait (up to refreshMaxBackoff) until a wave succeeds.
+func (r *Refresher) Run(ctx context.Context) error {
+	failures := 0
+	for {
+		d := r.wait(failures)
+		r.mu.Lock()
+		r.status.NextWave = r.Now().Add(d)
+		r.mu.Unlock()
+		if err := r.Sleep(ctx, d); err != nil {
+			return err
+		}
+		n, err := r.Wave(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.mu.Lock()
+		r.status.LastWave, r.status.LastChecked, r.status.LastError = r.Now(), n, ""
+		if err != nil {
+			failures++
+			r.status.LastError = err.Error()
+			slog.Warn("affiliation refresh: wave failed", "err", err, "failures", failures)
+		} else {
+			failures = 0
+			r.status.Checked += n
+			if n > 0 {
+				slog.Info("affiliation refresh: wave done", "characters", n)
+			}
+		}
+		r.status.Failures = failures
+		r.mu.Unlock()
+	}
+}
+
+// wait is a random wait in [MinWait, MaxWait], doubled for each failure in
+// a row, at most refreshMaxBackoff (or MaxWait when that is longer).
+func (r *Refresher) wait(failures int) time.Duration {
+	d := r.opt.MinWait
+	if span := r.opt.MaxWait - r.opt.MinWait; span > 0 {
+		d += time.Duration(r.Rand(int64(span) + 1))
+	}
+	for i := 0; i < failures && d < refreshMaxBackoff; i++ {
+		d *= 2
+	}
+	if failures > 0 {
+		d = min(d, max(refreshMaxBackoff, r.opt.MaxWait))
+	}
+	return d
+}
+
+// Wave runs when some character's last check is older than RefreshAfter: it
+// checks the affiliation of the Batch characters checked longest ago (those
+// due first, then the next oldest to fill the call, none checked within
+// refreshMinAge) in one ESI call, saves them, and looks up the names of
+// corporations and alliances not yet known (a failure there is only logged).
+// It returns how many characters it checked; 0 with no call when none are
+// due or ESI's error budget is low.
+func (r *Refresher) Wave(ctx context.Context) (int, error) {
+	if remain, ok := r.c.ErrorLimitRemain(); ok && remain < refreshErrorFloor {
+		slog.Info("affiliation refresh: skipping a wave, ESI error budget is low", "remain", remain)
+		return 0, nil
+	}
+	now := r.Now()
+	// Oldest first; the oldest says whether anything is due at all.
+	cs, err := r.st.OldestCharacters(ctx, now.Add(-refreshMinAge), r.opt.Batch)
+	if err != nil || len(cs) == 0 || !cs[0].CheckedAt.Before(now.Add(-r.opt.RefreshAfter)) {
+		return 0, err
+	}
+	ids := make([]int64, len(cs))
+	for i, c := range cs {
+		ids[i] = c.ID
+	}
+	affs, err := r.c.Affiliations(ctx, ids)
+	if err != nil {
+		return 0, fmt.Errorf("affiliations for %d characters: %w", len(ids), err)
+	}
+	got := make([]store.AffiliationUpdate, 0, len(affs))
+	var entities []int64
+	seen := map[int64]bool{}
+	for id, a := range affs {
+		got = append(got, store.AffiliationUpdate{ID: id, CorporationID: a.CorporationID, AllianceID: a.AllianceID})
+		for _, e := range []int64{a.CorporationID, a.AllianceID} {
+			if e != 0 && !seen[e] {
+				seen[e] = true
+				entities = append(entities, e)
+			}
+		}
+	}
+	if err := r.st.SaveAffiliations(ctx, ids, got, now); err != nil {
+		return 0, err
+	}
+	r.nameEntities(ctx, entities)
+	return len(ids), nil
+}
+
+// nameEntities looks up and saves the names of the IDs not yet known.
+func (r *Refresher) nameEntities(ctx context.Context, ids []int64) {
+	known, err := r.st.EntityNames(ctx, ids)
+	if err != nil {
+		slog.Warn("affiliation refresh: entity names", "err", err)
+		return
+	}
+	var want []int64
+	for _, id := range ids {
+		if _, ok := known[id]; !ok {
+			want = append(want, id)
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
+	names, err := r.c.Names(ctx, want)
+	if err == nil {
+		err = r.st.SaveEntityNames(ctx, names)
+	}
+	if err != nil {
+		slog.Warn("affiliation refresh: entity names", "err", err, "ids", len(want))
+	}
+}

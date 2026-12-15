@@ -52,6 +52,8 @@ type Deps struct {
 	Health   HealthSource
 	Enricher QueueLener
 	ZKill    BanReporter
+	// Affiliations is the background affiliation refresh; nil when it is off.
+	Affiliations AffiliationReporter
 	// LabelQuality is the label measurement cards use, so the admin
 	// "cards warn" flag matches them; nil falls back to the admin's own.
 	LabelQuality func() scan.LabelQuality

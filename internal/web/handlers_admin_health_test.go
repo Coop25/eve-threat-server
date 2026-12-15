@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/esi"
 	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
@@ -29,6 +30,7 @@ type fakeHealth struct {
 	labelCalls int
 	labelErr   error
 	labelHold  chan struct{} // when set, LabelMatchRate blocks until closed
+	affBefore  time.Time
 }
 
 func (f *fakeHealth) IngestStatus(context.Context) (store.IngestStatus, error) {
@@ -61,6 +63,17 @@ func (f *fakeHealth) LabelMatchRate(context.Context, time.Time) (float64, float6
 	}
 	return 0.97, 0.88, 120, 340, err
 }
+
+func (f *fakeHealth) AffiliationAges(_ context.Context, before time.Time) (int, int, time.Time, bool, error) {
+	f.mu.Lock()
+	f.affBefore = before
+	f.mu.Unlock()
+	return 50000, 1200, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), true, nil
+}
+
+type fakeRefresher esi.RefreshStatus
+
+func (r fakeRefresher) Status() esi.RefreshStatus { return esi.RefreshStatus(r) }
 
 func (f *fakeHealth) calls() int {
 	f.mu.Lock()
@@ -401,5 +414,35 @@ func TestAdminHealthCardsWarnFollowsCards(t *testing.T) {
 	q.Store(&scan.LabelQuality{GankedMatch: 0.5, GankedSample: 1000})
 	if got := h.get()["labels"].(map[string]any)["cards_warn"]; got != true {
 		t.Fatalf("cards_warn = %v, want true", got)
+	}
+}
+
+func TestAdminHealthAffiliations(t *testing.T) {
+	off := newHealthEnv(t, nil, nil)
+	if got := off.get(); got["affiliations"] != nil {
+		t.Fatalf("refresh off: affiliations = %v, want null", got["affiliations"])
+	}
+
+	next := time.Date(2026, 12, 11, 12, 7, 0, 0, time.UTC)
+	ref := fakeRefresher{Batch: 1000, MinWait: 5 * time.Minute, MaxWait: 20 * time.Minute, StaleAfter: 24 * time.Hour, MinAge: time.Hour,
+		NextWave: next, LastChecked: 0, Failures: 2, LastError: "esi: HTTP 502", Checked: 3000}
+	h := newHealthEnv(t, nil, nil, func(d *Deps) { d.Affiliations = ref })
+	a, ok := h.get()["affiliations"].(map[string]any)
+	if !ok {
+		t.Fatal("affiliations missing")
+	}
+	for k, want := range map[string]any{
+		"total": 50000.0, "stale": 1200.0, "oldest": "2026-12-09T00:00:00Z", "stale_after_seconds": 86400.0, "min_age_seconds": 3600.0,
+		"batch": 1000.0, "min_wait_seconds": 300.0, "max_wait_seconds": 1200.0, "next_wave": "2026-12-11T12:07:00Z",
+		"last_wave": nil, "last_checked": 0.0, "last_error": "esi: HTTP 502", "failures": 2.0, "checked": 3000.0,
+	} {
+		if a[k] != want {
+			t.Errorf("%s = %v, want %v", k, a[k], want)
+		}
+	}
+	h.health.mu.Lock()
+	defer h.health.mu.Unlock()
+	if want := h.now.Add(-24 * time.Hour); !h.health.affBefore.Equal(want) {
+		t.Fatalf("stale cutoff %v, want %v", h.health.affBefore, want)
 	}
 }
