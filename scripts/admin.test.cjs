@@ -367,7 +367,7 @@ test("affiliationTile shows how many capsuleers are due and when the next wave r
   const ctx = loadPage(["common.js", "admin.js"]);
   const now = Date.parse("2026-12-15T12:00:00Z");
   const html = ctx.affiliationTile(AFF, now);
-  for (const want of ["Catching up", "12,000", "of 50,000 due", "in 7m 0s", "2026-12-15 11:55 UTC · 1,000 checked",
+  for (const want of ["Catching up", "12,000", "of 50,000 due", 'data-at="2026-12-15T12:07:00Z"', ">in 7m 0s</time>", "2026-12-15 11:55 UTC · 1,000 checked",
     "2026-12-09 00:00 UTC", "38,000 checked", "Up to 1,000 every 5m–20m", "once any is over 6h old", "never data under 1h old", 'aria-valuenow="38000"']) {
     assert.ok(html.includes(want), want + " missing from " + html);
   }
@@ -392,4 +392,20 @@ test("a failing corp refresh shows on its tile, and warns after three waves in a
   assert.strictEqual(problems.length, 1);
   assert.ok(problems[0].html.includes("failed 3 waves in a row") && problems[0].html.includes("&lt;x&gt;"), problems[0].html);
   assert.ok(ctx.renderHealth({ ...HEALTHY, affiliations: AFF }).includes("Corp refresh"));
+});
+
+test("the next-wave countdown ticks down to due now", () => {
+  const els = [];
+  const fakeEl = (at, text) => ({ textContent: text, getAttribute: (k) => (k === "data-at" ? at : null) });
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const at = "2026-12-15T12:07:00Z";
+  const t0 = Date.parse("2026-12-15T12:00:00Z");
+  assert.strictEqual(ctx.nextWaveText(at, t0), "in 7m 0s");
+  assert.strictEqual(ctx.nextWaveText(at, t0 + 1000), "in 6m 59s");
+  assert.strictEqual(ctx.nextWaveText(at, Date.parse(at) - 500), "due now");
+  assert.strictEqual(ctx.nextWaveText(at, Date.parse(at) + 60000), "due now");
+  els.push(fakeEl(at, "in 7m 0s"));
+  ctx.document.querySelectorAll = (sel) => (sel === "time.aff-next[data-at]" ? els : []);
+  ctx.tickCountdowns(t0 + 5000);
+  assert.strictEqual(els[0].textContent, "in 6m 55s");
 });

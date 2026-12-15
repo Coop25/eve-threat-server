@@ -409,6 +409,28 @@ function renderHealth(h, updatedAt) {
 }
 
 /**
+ * "in 7m 12s" until the next corp refresh wave, or "due now" once it is.
+ * @param {string} iso
+ * @param {number} now ms
+ * @returns {string}
+ */
+function nextWaveText(iso, now) {
+  const s = (new Date(iso).getTime() - now) / 1000;
+  return s >= 1 ? "in " + formatDuration(s) : "due now";
+}
+
+/**
+ * Updates every next-wave countdown on the page to now.
+ * @param {number} now ms
+ */
+function tickCountdowns(now) {
+  for (const el of document.querySelectorAll("time.aff-next[data-at]")) {
+    const text = nextWaveText(el.getAttribute("data-at") || "", now);
+    if (el.textContent !== text) el.textContent = text;
+  }
+}
+
+/**
  * The corp refresh tile: how many cached capsuleers are due for a fresh
  * corporation and alliance, and what the waves are doing. a is null when the
  * refresh is off.
@@ -425,12 +447,11 @@ function affiliationTile(a, now) {
   const fresh = Math.max(0, total - stale);
   const failing = Number(a.failures) > 0;
   const chip = failing ? "Failing" : total === 0 ? "Empty" : stale === 0 ? "Up to date" : "Catching up";
-  const secsUntil = (/** @type {string} */ iso) => (new Date(iso).getTime() - now) / 1000;
-  let next = "not scheduled";
-  if (a.next_wave) {
-    const s = secsUntil(a.next_wave);
-    next = s > 0 ? "in " + formatDuration(s) : "due now";
-  }
+  // A live countdown: tickCountdowns updates it every second between loads.
+  const next = a.next_wave
+    ? '<time class="aff-next" data-at="' + escapeHtml(a.next_wave) + '" datetime="' + escapeHtml(a.next_wave) + '">' +
+      escapeHtml(nextWaveText(a.next_wave, now)) + "</time>"
+    : "not scheduled";
   const last = a.last_wave
     ? formatWhen(a.last_wave) + " · " + (a.last_error ? "failed" : fmtCount(a.last_checked) + " checked")
     : "none since startup";
@@ -446,7 +467,7 @@ function affiliationTile(a, now) {
       '<div class="adm-bar" role="progressbar" aria-label="Capsuleers with fresh corp data" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
       '" aria-valuenow="' + escapeHtml(fresh) + '"><i style="flex:' + fresh + '"></i></div>' +
       '<dl class="ht-rows">' +
-      healthRow("Next wave", escapeHtml(next)) +
+      healthRow("Next wave", next) +
       healthRow("Last wave", escapeHtml(last), a.last_error ? "bad" : "") +
       healthRow("Caught up", escapeHtml(caughtUp), stale === 0 ? "ok" : "") +
       healthRow("Oldest data", a.oldest ? escapeHtml(formatWhen(a.oldest)) : "none") +
@@ -630,6 +651,9 @@ async function startAdmin() {
   adminState.timer = setInterval(() => {
     if (!document.hidden) void loadHealth();
   }, HEALTH_REFRESH_MS);
+  setInterval(() => {
+    if (!document.hidden) tickCountdowns(Date.now());
+  }, 1000);
   try {
     await Promise.all([loadHealth(), loadUsers(), loadChannels()]);
   } catch (e) {
