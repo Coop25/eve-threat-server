@@ -61,14 +61,6 @@ func (r *Resolver) Cached(ctx context.Context, names []string) (found []store.Ch
 // the affected names unresolved (or served from stale cache); err is non-nil
 // only for database failures.
 func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.Character, unresolved []string, err error) {
-	return r.ResolveWithProgress(ctx, names, nil)
-}
-
-// ResolveWithProgress is Resolve that reports, after each /universe/ids/
-// batch, how many of the names that needed ESI were checked so far out of
-// how many needed it. Names the cache knows need no ESI lookup; when none
-// do, onProgress is never called. A nil onProgress is allowed.
-func (r *Resolver) ResolveWithProgress(ctx context.Context, names []string, onProgress func(done, total int)) (found []store.Character, unresolved []string, err error) {
 	lowers := make([]string, len(names))
 	for i, n := range names {
 		lowers[i] = strings.ToLower(n)
@@ -93,7 +85,7 @@ func (r *Resolver) ResolveWithProgress(ctx context.Context, names []string, onPr
 	}
 	newIDs := map[string]idName{}
 	if len(misses) > 0 {
-		ids, err := r.c.resolveCharacters(ctx, misses, onProgress)
+		ids, err := r.c.resolveCharacters(ctx, misses)
 		if err != nil {
 			slog.Warn("esi: resolve names failed", "err", err, "names", len(misses))
 		} else {

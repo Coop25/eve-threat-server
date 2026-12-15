@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Coop25/eve-threat-server/internal/store"
@@ -123,6 +124,36 @@ func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request) {
 	if prevErr == nil && prev.Shared {
 		s.deps.Hub.MembersChanged(prev.ID)
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleRemoveSystem takes a scanned system off the user's current board,
+// for every page of it. Only the board's owner may (a personal board's owner
+// is its user). The system's scans on the board are deleted, so it stays gone.
+func (s *Server) handleRemoveSystem(w http.ResponseWriter, r *http.Request) {
+	sess, _ := SessionFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("system_id"), 10, 32)
+	if err != nil || id < 0 {
+		writeError(w, http.StatusBadRequest, "bad system id")
+		return
+	}
+	cur, err := s.deps.Sessions.CurrentSession(r.Context(), sess.UserID)
+	if err != nil {
+		log.Printf("remove system: current session: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to remove the system")
+		return
+	}
+	if cur.OwnerUserID != sess.UserID {
+		writeError(w, http.StatusForbidden, "only the board's owner can remove a system")
+		return
+	}
+	upTo, err := s.deps.Sessions.RemoveSystemScans(r.Context(), cur.ID, int32(id))
+	if err != nil {
+		log.Printf("remove system: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to remove the system")
+		return
+	}
+	s.deps.Hub.RemoveSystem(cur.ID, int32(id), upTo)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -112,6 +112,7 @@ type SessionStore interface {
 	ChannelsOwnedBy(ctx context.Context, userID string) ([]store.Session, error)
 	AddScan(ctx context.Context, sc store.Scan) (store.Scan, error)
 	LatestScansBySystem(ctx context.Context, sessionID string, since time.Time) ([]store.Scan, error)
+	RemoveSystemScans(ctx context.Context, sessionID string, systemID int32) (int64, error)
 	GetSettings(ctx context.Context, userID string) (store.UserSettings, error)
 	SaveSettings(ctx context.Context, userID string, u store.UserSettings) error
 }
@@ -200,6 +201,7 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /api/sessions/current", lookup(s.handleCurrentSession))
 	s.mux.Handle("POST /api/sessions/share", lookup(s.handleShare))
 	s.mux.Handle("POST /api/sessions/leave", lookup(s.handleLeave))
+	s.mux.Handle("DELETE /api/sessions/current/systems/{system_id}", lookup(s.handleRemoveSystem))
 	// Owner (with lookup) or a user manager; checked in the handler.
 	s.mux.Handle("POST /api/sessions/{id}/end", s.requireSession(http.HandlerFunc(s.handleEndChannel)))
 	s.mux.Handle("GET /{$}", s.requirePage(http.HandlerFunc(s.handleIndex)))

@@ -22,6 +22,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/standings"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
+	"github.com/Coop25/eve-threat-server/internal/threat"
 	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"github.com/Coop25/eve-threat-server/internal/web"
 	"github.com/Coop25/eve-threat-server/internal/zkill"
@@ -84,7 +85,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	ec.Observe = m.esiObserve
 	cards := scan.NewService(esi.NewResolver(ec, st, nil), st, static.Load(), nil)
 	cards.SetOnCardScored(m.cardScored)
-	hub := live.NewHub(cards, rescoreDebounce, cfg.CardTTL, live.Clock{})
+	hub := live.NewHub(scorer{cards}, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
 	zc := zkill.NewClient(zkill.Options{
 		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
@@ -278,4 +279,12 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 			ClientIPHeader:    cfg.ClientIPHeader,
 		},
 	}, nil
+}
+
+// scorer is the hub's live.Scorer: a *scan.Service whose NewStream returns
+// the stream as a live.CardStream.
+type scorer struct{ *scan.Service }
+
+func (s scorer) NewStream(names []string, systemID int32, set threat.Settings, base *scan.Card) live.CardStream {
+	return s.Service.NewStream(names, systemID, set, base)
 }

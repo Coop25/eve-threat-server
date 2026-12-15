@@ -31,10 +31,6 @@ func (f fakeResolver) Cached(ctx context.Context, names []string) ([]store.Chara
 	return f.Resolve(ctx, names)
 }
 
-func (f fakeResolver) ResolveWithProgress(ctx context.Context, names []string, _ func(done, total int)) ([]store.Character, []string, error) {
-	return f.Resolve(ctx, names)
-}
-
 func (f fakeResolver) Resolve(_ context.Context, names []string) ([]store.Character, []string, error) {
 	var found []store.Character
 	var un []string
@@ -466,38 +462,28 @@ func TestCardJSONIsSnakeCase(t *testing.T) {
 		`"watch":{"characters":[1],"corporations":null,"alliances":null}`,
 		`"result":{"pilots":[`, `"verdict":{"level":"danger","headline":"","driving":[1],"reasons":null,"coverage_warning":"w"}`,
 		`"groups":[{"label":"g","member_ids":[1]}]`,
-		`"rows":[{"character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"pod_kills":0,"gank_hull_kills":0,"last_kill":`,
-		`"hunter":false,"ganker":false,"score":0,"level":"high","reasons":null,"pending":false,"corp_name":"C","alliance_name":"","zkill_url":"z","corp_zkill_url":"","alliance_zkill_url":""}`,
-		`"partial":false`,
+		`"rows":[{"key":"","character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"pod_kills":0,"gank_hull_kills":0,"last_kill":`,
+		`"hunter":false,"ganker":false,"score":0,"level":"high","reasons":null,"corp_name":"C","alliance_name":"","zkill_url":"z","corp_zkill_url":"","alliance_zkill_url":""}`,
 	} {
 		if !strings.Contains(string(b), key) {
 			t.Errorf("card JSON lacks %s:\n%s", key, b)
 		}
 	}
-	if strings.Contains(string(b), `"pending":[`) {
-		t.Errorf("a card with nothing pending lists pending names:\n%s", b)
-	}
-	c.Partial, c.Pending = true, []string{"Eve"}
-	c.Rows = append(c.Rows, Row{PilotScore: threat.PilotScore{Name: "Eve", Level: threat.LevelUnknown}, Pending: true})
-	b, err = json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{`"partial":true`, `"pending":["Eve"]`, `"name":"Eve","resolved":false`, `"pending":true`} {
-		if !strings.Contains(string(b), key) {
-			t.Errorf("partial card JSON lacks %s:\n%s", key, b)
+	for _, key := range []string{`"pending"`, `"partial"`} {
+		if strings.Contains(string(b), key) {
+			t.Errorf("card JSON has %s:\n%s", key, b)
 		}
 	}
 }
 
-// progressResolver resolves from a fixed table; its cache holds only the
-// names in cached, and ResolveWithProgress reports one batch for the rest.
-type progressResolver struct {
+// partCachedResolver resolves from a fixed table; its cache holds only the
+// names in cached.
+type partCachedResolver struct {
 	fakeResolver
 	cached map[string]bool
 }
 
-func (p progressResolver) Cached(_ context.Context, names []string) ([]store.Character, []string, error) {
+func (p partCachedResolver) Cached(_ context.Context, names []string) ([]store.Character, []string, error) {
 	var found []store.Character
 	var missing []string
 	for _, n := range names {
@@ -508,114 +494,6 @@ func (p progressResolver) Cached(_ context.Context, names []string) ([]store.Cha
 		}
 	}
 	return found, missing, nil
-}
-
-func (p progressResolver) ResolveWithProgress(ctx context.Context, names []string, onProgress func(done, total int)) ([]store.Character, []string, error) {
-	n := 0
-	for _, name := range names {
-		if !p.cached[strings.ToLower(name)] {
-			n++
-		}
-	}
-	if n > 0 && onProgress != nil {
-		onProgress(n, n)
-	}
-	return p.Resolve(ctx, names)
-}
-
-func TestQuickCardMarksUncachedNamesPending(t *testing.T) {
-	st, snap := newEnv(t)
-	ctx := context.Background()
-	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{
-		kill(1, testNow.Add(-2*time.Hour), sysFar, 1001),
-		kill(2, testNow.Add(-3*time.Hour), sysFar, 1001),
-		kill(3, testNow.Add(-4*time.Hour), sysFar, 1001),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	r := progressResolver{fakeResolver: fakeResolver{chars: map[string]store.Character{
-		"bob hunter": {ID: 1001, Name: "Bob Hunter", CorporationID: hunterCorp},
-		"new guy":    {ID: 1002, Name: "New Guy", CorporationID: 6000},
-	}}, cached: map[string]bool{"bob hunter": true}}
-	svc := NewService(r, st, snap, func() time.Time { return testNow })
-	names := []string{"New Guy", "Bob Hunter", "Nobody"}
-	card, err := svc.QuickCard(ctx, names, sysJita, threat.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !card.Partial || fmt.Sprint(card.Pending) != "[New Guy Nobody]" || len(card.Unresolved) != 0 {
-		t.Fatalf("partial %v pending %v unresolved %v", card.Partial, card.Pending, card.Unresolved)
-	}
-	if len(card.Rows) != 3 || len(card.Result.Pilots) != 3 {
-		t.Fatalf("rows %d pilots %d", len(card.Rows), len(card.Result.Pilots))
-	}
-	for i, n := range names {
-		if card.Rows[i].Name != n {
-			t.Fatalf("row %d is %q, want %q", i, card.Rows[i].Name, n)
-		}
-	}
-	if p := card.Rows[0]; !p.Pending || p.Resolved || p.Level != threat.LevelUnknown || p.ZkillURL != "" {
-		t.Fatalf("pending row %+v", p)
-	}
-	if b := card.Rows[1]; b.Pending || !b.Resolved || b.Kills != 3 {
-		t.Fatalf("cached row %+v", b)
-	}
-	// Pending rows are neither unresolved nor scored: the verdict is Bob's
-	// alone, with no "not resolved" reason.
-	v := card.Result.Verdict
-	if strings.Contains(v.Headline, "not resolved") || strings.Contains(fmt.Sprint(v.Reasons), "not resolved") {
-		t.Fatalf("verdict counts pending names as unresolved: %+v", v)
-	}
-	full, err := svc.Card(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Level != full.Result.Verdict.Level || v.Headline != full.Result.Verdict.Headline {
-		t.Fatalf("partial verdict %+v, Bob alone %+v", v, full.Result.Verdict)
-	}
-	if fmt.Sprint(card.Watch.Characters) != "[1001]" {
-		t.Fatalf("watch %+v", card.Watch)
-	}
-}
-
-func TestQuickCardNothingCached(t *testing.T) {
-	st, snap := newEnv(t)
-	r := progressResolver{fakeResolver: resolver(), cached: map[string]bool{}}
-	svc := NewService(r, st, snap, func() time.Time { return testNow })
-	card, err := svc.QuickCard(context.Background(), []string{"Bob Hunter", "Eve"}, sysJita, threat.DefaultSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(card.Pending) != 2 || len(card.Unresolved) != 0 || card.Result.Verdict.Level != threat.VerdictUnknown {
-		t.Fatalf("card %+v", card)
-	}
-	if h := card.Result.Verdict.Headline; h != "Looking up 2 capsuleers" {
-		t.Fatalf("headline %q", h)
-	}
-}
-
-func TestCardWithProgressReportsStages(t *testing.T) {
-	st, snap := newEnv(t)
-	r := progressResolver{fakeResolver: resolver(), cached: map[string]bool{}}
-	svc := NewService(r, st, snap, func() time.Time { return testNow })
-	var got []string
-	card, err := svc.CardWithProgress(context.Background(), []string{"Bob Hunter", "Eve"}, sysJita, threat.DefaultSettings(),
-		func(stage string, done, total int) { got = append(got, fmt.Sprintf("%s %d/%d", stage, done, total)) },
-		func(Card) { t.Fatal("no partial card for a small local") })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "[names 2/2 history 0/0]"; fmt.Sprint(got) != want {
-		t.Fatalf("progress %v, want %s", got, want)
-	}
-	if card.Partial || len(card.Pending) != 0 || fmt.Sprint(card.Unresolved) != "[Eve]" {
-		t.Fatalf("final card %+v", card)
-	}
-	for _, r := range card.Rows {
-		if r.Pending {
-			t.Fatalf("pending row on a final card: %+v", r)
-		}
-	}
 }
 
 func TestRowsCarryAffiliationIDs(t *testing.T) {
@@ -647,7 +525,7 @@ func TestCardAppliesLists(t *testing.T) {
 	}
 }
 
-func TestOnCardScoredCalledForFullCardOnly(t *testing.T) {
+func TestOnCardScoredCalledPerScoredCard(t *testing.T) {
 	st, snap := newEnv(t)
 	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
 	var got []time.Duration
@@ -658,72 +536,6 @@ func TestOnCardScoredCalledForFullCardOnly(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] <= 0 {
 		t.Fatalf("after Card: %v", got)
-	}
-	if _, err := svc.QuickCard(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings()); err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("QuickCard must not report: %v", got)
-	}
-}
-
-// chunkResolver knows every name; its cache holds the names in cached, and
-// Resolve adds what it resolves to the cache. It counts Resolve calls.
-type chunkResolver struct {
-	progressResolver
-	resolves *[][]string
-}
-
-func (c chunkResolver) Resolve(ctx context.Context, names []string) ([]store.Character, []string, error) {
-	*c.resolves = append(*c.resolves, names)
-	for _, n := range names {
-		c.cached[strings.ToLower(n)] = true
-	}
-	return c.fakeResolver.Resolve(ctx, names)
-}
-
-func TestCardWithProgressSendsPartialCardsForBigLocal(t *testing.T) {
-	st, snap := newEnv(t)
-	chars := map[string]store.Character{}
-	var names []string
-	total := 2*lookupChunk + 10
-	for i := 0; i < total; i++ {
-		n := fmt.Sprintf("Pilot %d", i)
-		names = append(names, n)
-		chars[strings.ToLower(n)] = store.Character{ID: int64(10000 + i), Name: n, CorporationID: hunterCorp}
-	}
-	var resolves [][]string
-	r := chunkResolver{progressResolver{fakeResolver{chars}, map[string]bool{"pilot 0": true}}, &resolves}
-	svc := NewService(r, st, snap, func() time.Time { return testNow })
-	var progress []string
-	var partials []Card
-	card, err := svc.CardWithProgress(context.Background(), names, sysJita, threat.DefaultSettings(),
-		func(stage string, done, total int) {
-			progress = append(progress, fmt.Sprintf("%s %d/%d", stage, done, total))
-		},
-		func(c Card) { partials = append(partials, c) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	missing := total - 1
-	want := fmt.Sprintf("[names %d/%d names %d/%d names %d/%d history 0/0]", lookupChunk, missing, 2*lookupChunk, missing, missing, missing)
-	if fmt.Sprint(progress) != want {
-		t.Fatalf("progress %v, want %s", progress, want)
-	}
-	if len(partials) != 2 {
-		t.Fatalf("%d partial cards, want 2", len(partials))
-	}
-	for i, p := range partials {
-		if !p.Partial || len(p.Pending) != missing-(i+1)*lookupChunk {
-			t.Fatalf("partial %d: partial=%v pending=%d", i, p.Partial, len(p.Pending))
-		}
-	}
-	// Three chunks, then one pass over every name found to refresh them.
-	if len(resolves) != 4 || len(resolves[3]) != total {
-		t.Fatalf("resolve calls %d (last %d names)", len(resolves), len(resolves[len(resolves)-1]))
-	}
-	if card.Partial || len(card.Pending) != 0 || len(card.Unresolved) != 0 || len(card.Rows) != total {
-		t.Fatalf("final card: partial=%v pending=%d unresolved=%d rows=%d", card.Partial, len(card.Pending), len(card.Unresolved), len(card.Rows))
 	}
 }
 
@@ -759,5 +571,33 @@ func TestRowsCountGankersInCorpAndAlliance(t *testing.T) {
 	// Bob is not counted in his own corp or alliance.
 	if got(0) != "1/2" || got(1) != "1/3" || got(2) != "0/0" {
 		t.Fatalf("corp/alliance gankers: bob %s carl %s dora %s", got(0), got(1), got(2))
+	}
+}
+
+func TestBuildRecordsEachQueryTime(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{kill(1, testNow.Add(-2*time.Hour), sysNeigh, 1001)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveEntityNames(ctx, map[int64]string{hunterCorp: "Hunters Inc"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	found, _, err := resolver().Cached(ctx, []string{"Bob Hunter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tm, err := svc.build(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings(), found, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]time.Duration{
+		"killQuery": tm.killQuery, "scoring": tm.scoring, "entityActivity": tm.entityActivity,
+		"gankers": tm.gankers, "holes": tm.holes, "names": tm.names,
+	} {
+		if d <= 0 {
+			t.Errorf("%s not measured: %v", name, d)
+		}
 	}
 }

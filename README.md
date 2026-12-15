@@ -111,9 +111,9 @@ On first start the app:
   ESI call checks the 1000 (`ETS_AFFILIATION_BATCH`) checked longest ago: the
   overdue ones first, then the next oldest to fill the call. Data under an
   hour old (from a scan, a killmail or a wave) is never asked for again, and
-  no wave runs at startup. Scans only refresh data over 24 hours old themselves, so
-  with the refresh keeping up they find fresh data and call ESI only for new
-  names. The defaults check about 4,800 capsuleers an hour: up to about
+  no wave runs at startup. Scans use the cached corporations and alliances as
+  they are and call ESI only for new names, so this refresh is what keeps
+  known capsuleers' affiliations current. The defaults check about 4,800 capsuleers an hour: up to about
   29,000 go round every 6 hours, 50,000 in about 10 hours.
   `ETS_AFFILIATION_REFRESH=false` turns it off.
 

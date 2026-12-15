@@ -9,9 +9,9 @@
 // member names), ?empty=1 (no cards, tokens, channels or gaps),
 // ?collapsed=1 / ?collapsed=0 (start with the live-systems column collapsed or
 // expanded; stored in localStorage like the page's own toggle), ?scanning=1
-// (two seconds in, a 1,248-name scan of Tama starts: progress, a partial card,
-// then the final card), ?scanning=new (the same for Jita, which has no card
-// yet: a stand-in tile until its partial card comes), ?breakdown=anti /
+// (two seconds in, a 1,248-name scan of Tama starts: card_start, names
+// progress, row batches, card_done), ?scanning=new (the same for Jita, which
+// has no card yet), ?breakdown=anti /
 // ?breakdown=hunter (opens the kill breakdown of Sera Valkyr, an anti-ganker
 // in Uedama, or of Korrin Thale, a hunter in Tama). Submitting the paste box
 // plays such a scan too.
@@ -276,64 +276,40 @@
 
   // ---------- a scan being scored (mirrors live.Hub.PublishScan) ----------
 
-  /** A row whose name the server has not looked up yet (partial cards). */
-  function pendingRow(name) {
-    return {
-      character_id: 0, name, resolved: false, pending: true, kills: 0, ganks: 0, hunting_kills: 0, pod_kills: 0, gank_hull_kills: 0,
-      last_kill: null, hunter: false, ganker: false, score: 0, level: "unknown", reasons: [],
-      corp_name: "", alliance_name: "", zkill_url: "", corp_zkill_url: "", alliance_zkill_url: "",
-    };
-  }
-
-  /**
-   * The partial card for a final card event: the first `known` rows were in
-   * the name cache, the rest are still being looked up.
-   */
-  function partialEvent(final, sys, known) {
-    const ev = JSON.parse(JSON.stringify(final));
-    const card = ev.card;
-    const cached = card.rows.slice(0, known);
-    const pending = card.rows.slice(known).map((r) => pendingRow(r.name));
-    const verdict = verdictFor(cached, sys.space, sys.coverage);
-    const n = pending.length;
-    const lookingUp = n + " " + plural(n, "capsuleer", "capsuleers");
-    if (!cached.length) verdict.headline = "Looking up " + lookingUp;
-    else if (verdict.level === "quiet") verdict.headline = "Looks quiet so far, looking up " + lookingUp;
-    card.rows = cached.concat(pending);
-    card.result = { pilots: card.rows.map((r) => Object.assign({}, r)), verdict, groups: [] };
-    card.unresolved = cached.filter((r) => !r.resolved).map((r) => r.name);
-    card.watch.characters = card.watch.characters.filter((id) => cached.some((r) => r.character_id === id));
-    card.partial = true;
-    card.pending = pending.map((r) => r.name);
-    card.hash = "partial-" + card.hash;
-    delete ev.raised; // a partial card is never raised
-    return ev;
-  }
+  /** Rows per card_rows batch (scan.BatchSize). */
+  const BATCH = 100;
 
   /**
    * Plays a new scan of sys with `extra` more capsuleers than its sample rows:
-   * scan_progress (names 0 of all), a partial card at partialAt ms (a third of
-   * the names cached), names progress per 500-name ESI batch every step ms,
-   * "history", then the final card.
+   * card_start (the card opens; a shown system keeps its rows), names
+   * progress per 250-name ESI chunk every step ms until firstAt, then one
+   * card_rows per 100 names every step ms, then card_done.
    */
-  function simulateScan(sys, extra, step, partialAt) {
+  function simulateScan(sys, extra, step, firstAt) {
     const createdAt = new Date().toISOString();
     const rows = sys.rows.concat(lows(extra));
     const final = cardEvent(sys, { rows, createdAt });
-    const known = Math.ceil(sys.rows.length / 3);
-    const lookups = rows.length - known;
+    const c = final.card;
+    for (const r of c.rows) r.key = String(r.name).toLowerCase();
+    const total = c.rows.length;
     const at = (ms, type, data) => setTimeout(() => emitAll(type, data), ms);
-    at(0, "scan_progress", { system_id: sys.id, stage: "names", done: 0, total: rows.length });
-    at(partialAt, "card", partialEvent(final, sys, known));
-    let t = partialAt;
-    for (let done = 0; done < lookups;) {
-      done = Math.min(lookups, done + 500);
+    const header = { system_id: sys.id, system_name: sys.name, security: sys.security, space: sys.space, compared: false, arrived: [], left: [], total, scanning: true };
+    at(0, "card_start", { system_id: sys.id, card: header, scan: final.scan });
+    at(0, "scan_progress", { system_id: sys.id, stage: "names", done: 0, total });
+    let t = 0;
+    for (let done = 0; t + step < firstAt;) {
+      done = Math.min(total, done + 250);
       t += step;
-      at(t, "scan_progress", { system_id: sys.id, stage: "names", done, total: lookups });
+      at(t, "scan_progress", { system_id: sys.id, stage: "names", done, total });
     }
-    t += step;
-    at(t, "scan_progress", { system_id: sys.id, stage: "history", done: 0, total: 0 });
-    at(t + step, "card", final);
+    t = firstAt;
+    for (let scored = 0; scored < total; t += step) {
+      const batch = c.rows.slice(scored, scored + BATCH);
+      scored += batch.length;
+      const verdict = verdictFor(c.rows.slice(0, scored), sys.space, sys.coverage);
+      at(t, "card_rows", { system_id: sys.id, rows: batch, verdict, groups: [], scored, total, raised: false });
+    }
+    at(t, "card_done", { system_id: sys.id, verdict: c.result.verdict, groups: c.result.groups, unresolved: c.unresolved, watch: c.watch, hash: c.hash, raised: false });
   }
 
   /** A system with no sample card, for ?scanning=new. */
@@ -658,6 +634,12 @@
       }
       return json(204);
     }
+    if (method === "DELETE" && (m = /^\/api\/sessions\/current\/systems\/(\d+)$/.exec(path))) {
+      if (!currentSession().is_owner) return json(403, { error: "only the board's owner can remove a system" });
+      const id = Number(m[1]);
+      setTimeout(() => emitAll("card_expired", { system_id: id }), 50);
+      return json(204);
+    }
     if (method === "GET" && path === "/api/systems") {
       const q = (query.get("q") || "").toLowerCase();
       const all = SYSTEMS.map((s) => ({ id: s.id, name: s.name, security: s.security }))
@@ -726,7 +708,7 @@
     if (want && !sys) return json(422, { error: "unknown system \"" + body.system + "\"" });
     const target = sys || SYSTEMS[0];
     const lines = text.split(/\r?\n/).filter((l) => l.trim()).length;
-    simulateScan(target, Math.max(0, lines - target.rows.length), 700, 400);
+    simulateScan(target, Math.max(0, lines - target.rows.length), 400, 800);
     return json(200, { session: sessionState.shared ? sessionState.channelId : sessionState.personalId });
   }
 
@@ -763,8 +745,8 @@
     }).sort((a, b) => Date.parse(a.scan.created_at) - Date.parse(b.scan.created_at));
     for (const ev of evs) emit(es, "card", ev);
     setTimeout(() => emit(es, "card", cardEvent(SYSTEMS[0], { raised: true })), 1500);
-    if (params.get("scanning") === "1") setTimeout(() => simulateScan(SYSTEMS[0], 1200, 1500, 300), 2000);
-    if (params.get("scanning") === "new") setTimeout(() => simulateScan(JITA, 3060, 1500, 6000), 2000);
+    if (params.get("scanning") === "1") setTimeout(() => simulateScan(SYSTEMS[0], 1200, 500, 1500), 2000);
+    if (params.get("scanning") === "new") setTimeout(() => simulateScan(JITA, 3060, 500, 3000), 2000);
   }
 
   function open(es) {

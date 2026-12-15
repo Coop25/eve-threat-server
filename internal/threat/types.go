@@ -183,7 +183,7 @@ type GroupSignal struct {
 
 // Result is the output of Evaluate.
 type Result struct {
-	Pilots  []PilotScore  `json:"pilots"`
+	Pilots  []PilotScore  `json:"pilots,omitempty"`
 	Verdict Verdict       `json:"verdict"`
 	Groups  []GroupSignal `json:"groups"`
 }

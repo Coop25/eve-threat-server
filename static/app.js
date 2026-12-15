@@ -2,13 +2,15 @@
 // Main scan screen: the sidebar, the live systems and the selected system's
 // detail for the caller's current session.
 //
-// The pure functions at the top (tabTitle, shouldAlert, desktopState,
+// The pure functions at the top (tabTitle, alertReason, desktopState,
 // renderSessionBlock) touch no DOM and are tested by scripts/app.test.cjs.
 // The HTML builders for tiles and the detail live in scan-render.js, the
 // order/selection/raised helpers in scan-state.js, and shared helpers
 // (escapeHtml, api, notify, ...) in common.js. The page wiring below only
-// runs on the main page; the stream handlers (onCardEvent, onExpiredEvent,
-// onStreamOpen) only touch `state` and call renderAll, so tests drive them.
+// runs on the main page; the stream handlers (onCardStartEvent,
+// onCardRowsEvent, onCardDoneEvent, onScanFailedEvent, onCardEvent,
+// onExpiredEvent, onStreamOpen) only touch `state` and call renderAll, so
+// tests drive them. The card merges live in scan-stream.js.
 
 /** How long after a stream opens its first burst of cards counts as already known (no alert). */
 const SETTLE_MS = 2500;
@@ -45,9 +47,11 @@ function tabTitle(cards) {
   const sys = worst.system_name || "Unknown system";
   switch (verdict.level) {
     case "danger": {
+      // A re-scan's floored verdict may name nobody: count the high rows, or
+      // just say danger.
       const high = ((worst.rows || []).filter((r) => r.level === "high")).length;
       const n = (verdict.driving || []).length || high;
-      return "⚠ " + n + " HIGH · " + sys;
+      return n ? "⚠ " + n + " HIGH · " + sys : "⚠ DANGER · " + sys;
     }
     case "caution":
       return "Caution · " + sys;
@@ -59,29 +63,15 @@ function tabTitle(cards) {
 }
 
 /**
- * Whether the alert sound should play for a card event: any alertReason (a
- * new danger card, a card raised to danger, or a dangerous arrival) with the
- * sound enabled. A partial card (names still being looked up) never alerts;
- * its final card does.
- * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
- * @param {{ alert_sound?: boolean } | null | undefined} settings
- * @returns {boolean}
- */
-function shouldAlert(event, settings) {
-  if (!settings || !settings.alert_sound) return false;
-  return alertReason(event) !== "";
-}
-
-/**
- * Why a card event alerts: "arrival" (a High capsuleer arrived since the
+ * Why a card snapshot alerts: "arrival" (a High capsuleer arrived since the
  * previous scan, whatever the verdict; the caller decides it is the first
- * sight of that scan), "danger" (a new danger card), "raised" (raised to
- * danger), or "" for no alert. A partial card never alerts.
+ * sight of them in that scan), "danger" (a new danger card), "raised" (raised
+ * to danger), or "" for no alert. Batches use batchAlert (scan-stream.js).
  * @param {{ card?: any, raised?: boolean, isNew?: boolean, arrival?: boolean }} event
  * @returns {"arrival" | "danger" | "raised" | ""}
  */
 function alertReason(event) {
-  if (!event || !event.card || event.card.partial) return "";
+  if (!event || !event.card) return "";
   if (event.arrival) return "arrival";
   if (verdictOf(event.card).level !== "danger") return "";
   if (event.isNew) return "danger";
@@ -91,15 +81,15 @@ function alertReason(event) {
 
 /**
  * Capsuleers at High threat who arrived since the previous scan of the
- * system, on a final card the server compared.
+ * system, on a card the server compared.
  * @param {any} card
  * @returns {any[]}
  */
 function dangerousArrivals(card) {
-  if (!card || card.partial) return [];
+  if (!card) return [];
   const arrived = arrivedSet(card);
   if (!arrived.size) return [];
-  return (card.rows || []).filter((/** @type {any} */ r) => !r.pending && r.level === "high" && arrived.has(String(r.name).toLowerCase()));
+  return (card.rows || []).filter((/** @type {any} */ r) => r.level === "high" && arrived.has(String(r.name).toLowerCase()));
 }
 
 // ---------------------------------------------------------------------------
@@ -338,14 +328,14 @@ const state = {
   raisedMemory: new Map(),
   /** When this page last sent a list edit (ms). */
   listEditAt: 0,
-  /** Scans being scored, by system_id: the last scan_progress {stage, done, total}, the capsuleer count (names) and when it came (at). @type {Map<number, any>} */
+  /** Scans being scored, by system_id: {stage: "names" (scan_progress) or "scoring" (the card's scored / total), done, total}, the capsuleer count (names), whether a batch came (rows) and when the last news came (at). @type {Map<number, any>} */
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened, dismissed or timed out (DANGER_ALERT_MS) yet, oldest first, with when they alerted (ms). @type {Map<number, number>} */
   alerts: new Map(),
   /** @type {any} */
   alertTimer: null,
-  /** Per system, the scan ID whose arrivals were already checked, so re-scores and resends never alert twice. Never cleared on a reopen. @type {Map<number, any>} */
-  arrivalSeen: new Map(),
+  /** Per system, the alert memory of its current scan (scanAlertMemory), so batches, re-scores and a reconnect's snapshot never alert twice. Never cleared on a reopen; dropped when the card expires. @type {Map<number, {scanId: any, seen: Set<string>, danger: boolean}>} */
+  scanAlerts: new Map(),
   /** Per system, the last of the user's own scans that took the selection, so its re-scores and resends never take it again. Never cleared on a reopen. @type {Map<number, any>} */
   followed: new Map(),
   /** The scan that finished last, shown for SCAN_DONE_MS. @type {{id: number, at: number} | null} */
@@ -486,13 +476,14 @@ function renderTiles(list) {
   const ul = byId("tiles");
   if (!ul) return;
   const meId = state.me ? state.me.user.id : "";
+  const removable = !!(state.session && state.session.is_owner);
   const now = Date.now();
   const active = /** @type {HTMLElement | null} */ (document.activeElement);
   const focused = active && ul.contains(active) ? active.dataset.system : undefined;
   const left = ul.scrollLeft;
   const scanning = scanningTiles();
   ul.innerHTML = list.length || scanning
-    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id), alerting: state.alerts.has(c.system_id) })).join("")
+    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id), alerting: state.alerts.has(c.system_id), removable })).join("")
     : renderSystemsEmpty();
   ul.scrollLeft = left;
   byId("tiles-n").textContent = String(list.length);
@@ -521,6 +512,11 @@ function onTilesWheel(e) {
 
 /** @param {MouseEvent} e */
 function onTileClick(e) {
+  const remove = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-remove]"));
+  if (remove) {
+    void removeSystem(Number(remove.dataset.remove));
+    return;
+  }
   const tile = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".tile"));
   if (!tile) return;
   const id = Number(tile.dataset.system);
@@ -1108,8 +1104,11 @@ function renderSession() {
 
 async function loadSession() {
   try {
+    const wasOwner = !!(state.session && state.session.is_owner);
     state.session = await api("/api/sessions/current");
     renderSession();
+    // The owner's remove buttons come and go with ownership.
+    if (!!state.session.is_owner !== wasOwner) renderAll();
   } catch (e) {
     notify("Could not load the session: " + /** @type {Error} */ (e).message, true);
   }
@@ -1192,78 +1191,251 @@ function pruneProgress(progress, now) {
 }
 
 /**
- * A scan of a system is being scored: remember how far it got. The first
- * report (names, 0 done) carries how many capsuleers the scan has.
+ * A stream event's data, or null when it is not a JSON object naming a system.
  * @param {string} data
+ * @returns {any}
  */
-function onProgressEvent(data) {
+function parseSystemEvent(data) {
   let ev;
   try {
     ev = JSON.parse(data);
   } catch {
-    return;
+    return null;
   }
-  if (!ev || typeof ev.system_id !== "number") return;
+  return ev && typeof ev.system_id === "number" ? ev : null;
+}
+
+/** Whether the start-up burst of the stream is over, so events may alert. */
+function settled() {
+  return Date.now() > state.settleUntil;
+}
+
+/**
+ * The alert memory of the scan now shown for a system: which arrivals were
+ * already checked (seen, lower-case names) and whether it was already danger.
+ * The same scan (e.g. resent after a reconnect) keeps its memory; a new scan
+ * of the system starts afresh.
+ * @param {number} systemId
+ * @param {any} scan
+ */
+function scanAlertMemory(systemId, scan) {
+  const scanId = scan && scan.id != null ? scan.id : null;
+  let mem = state.scanAlerts.get(systemId);
+  if (!mem || mem.scanId !== scanId) {
+    mem = { scanId, seen: new Set(), danger: false };
+    state.scanAlerts.set(systemId, mem);
+  }
+  return mem;
+}
+
+/**
+ * Puts the system's danger alert up as the newest when reason alerts and the
+ * sound or a notification will tell the person.
+ * @param {number} systemId
+ * @param {string} reason
+ * @returns {boolean} whether it alerts
+ */
+function markAlert(systemId, reason) {
+  if (!reason) return false;
+  if (!(state.settings && state.settings.alert_sound) && !notifyActive()) return false;
+  state.alerts.delete(systemId); // back in as the newest
+  state.alerts.set(systemId, Date.now());
+  return true;
+}
+
+/**
+ * The user's own scan (any of their tokens, or a paste) takes the selection
+ * once, on its first event, outside the start-up burst.
+ * @param {number} systemId
+ * @param {any} scan
+ * @returns {boolean} whether it took it
+ */
+function followOwnScan(systemId, scan) {
+  const scanId = scan && scan.id;
+  if (!isOwnScan(scan) || scanId == null || !settled() || state.followed.get(systemId) === scanId) return false;
+  state.followed.set(systemId, scanId);
+  state.wanted = systemId;
+  return true;
+}
+
+/**
+ * Stores a system's card and re-renders; then alerts (sound and
+ * notification) when alert is set.
+ * @param {any} card
+ * @param {{follow?: boolean, alert?: boolean, reason?: string}} [opts]
+ */
+function showCard(card, opts) {
+  const o = opts || {};
+  if (card.system_id && card.system_name) state.systemNames.set(card.system_id, card.system_name);
+  state.cards.set(card.system_id, card);
+  reselect();
+  renderAll();
+  if (o.follow) scrollToTile(card.system_id);
+  if (o.alert) {
+    if (state.settings && state.settings.alert_sound) beep();
+    maybeNotify(card, o.reason || "");
+  }
+}
+
+/**
+ * A system's scan finished (or its card is shown whole): its progress goes,
+ * and the corner says the scan is done.
+ * @param {number} systemId
+ */
+function endProgress(systemId) {
+  if (state.progress.delete(systemId)) state.scanDone = { id: systemId, at: Date.now() };
+}
+
+/**
+ * Names are being looked up for a scan of a system. Shown until the scan's
+ * first batch of rows; from then on the bar counts the scoring.
+ * @param {string} data
+ */
+function onProgressEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev) return;
   const prev = state.progress.get(ev.system_id);
   const done = Number(ev.done) || 0;
+  // After the first batch, or before any name was looked up (every name may
+  // be cached), the scoring bar stays.
+  if (prev && (prev.rows || (prev.stage === "scoring" && ev.stage === "names" && done === 0))) {
+    state.progress.set(ev.system_id, { ...prev, at: Date.now() }); // still busy
+    return;
+  }
   const total = Number(ev.total) || 0;
   const names = ev.stage === "names" && done === 0 ? total : prev ? prev.names : total;
-  state.progress.set(ev.system_id, { stage: String(ev.stage || ""), done, total, names, at: Date.now() });
+  state.progress.set(ev.system_id, { stage: String(ev.stage || ""), done, total, names, rows: false, at: Date.now() });
   renderAll();
 }
 
 /**
- * A card arrived. A partial card (names still being looked up) is shown but
- * never alerts and is left out of the raised memory; the final card clears
- * the system's progress. A system counts as new until its first final card.
+ * A scan's card opens (card_start): a new system starts empty, a shown one
+ * keeps its rows (but those who left) and its verdict until the batches come.
+ * The previous scan's unresolved names go: they come again with card_done.
+ * @param {string} data
+ */
+function onCardStartEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev || !ev.card) return;
+  const id = ev.system_id;
+  const prev = state.cards.get(id);
+  // A first scan that stopped leaves the system new: the next scan may find
+  // the danger it never scored.
+  const firstSight = (!prev && !state.scanAlerts.has(id)) || Boolean(prev && prev.firstSight && prev.failed);
+  scanAlertMemory(id, ev.scan);
+  const card = applyStart(prev, ev);
+  card.system_id = id;
+  card.scan = ev.scan || null;
+  card.unresolved = [];
+  card.firstSight = firstSight;
+  const total = Number(ev.card.total) || 0;
+  if (total > 0) state.progress.set(id, { stage: "scoring", done: 0, total, names: total, rows: false, at: Date.now() });
+  else state.progress.delete(id);
+  showCard(card, { follow: followOwnScan(id, ev.scan) });
+}
+
+/**
+ * A batch of new or changed rows (card_rows). It alerts at once when it makes
+ * a newly seen system dangerous, raises the card to danger, or brings a High
+ * capsuleer who arrived; never twice for the same thing in one scan. The
+ * danger alert is never cleared mid-scan.
+ * @param {string} data
+ */
+function onCardRowsEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev) return;
+  const id = ev.system_id;
+  const before = state.cards.get(id);
+  if (!before) return;
+  const card = applyRows(before, ev);
+  const mem = scanAlertMemory(id, before.scan);
+  /** @type {string} */
+  let reason = "";
+  if (settled()) reason = batchAlert(before, ev, mem.seen, Boolean(before.firstSight) && !mem.danger);
+  // Every High arrival in the batch counts as seen, whatever alerted.
+  const arrived = new Set((before.arrived || []).map((/** @type {any} */ n) => String(n).toLowerCase()));
+  for (const r of ev.rows || []) {
+    const k = String(r.key || r.name).toLowerCase();
+    if (r.level === "high" && arrived.has(k)) mem.seen.add(k);
+  }
+  if (verdictOf(card).level === "danger") mem.danger = true;
+  if (card.scanning) {
+    const total = Number(ev.total) || 0;
+    state.progress.set(id, { stage: "scoring", done: Number(ev.scored) || 0, total, names: total, rows: true, at: Date.now() });
+  } else {
+    // A re-score that changed rows alone: who rose is marked raised.
+    card.raisedFrom = trackRaised(state.raisedMemory, card);
+  }
+  showCard(card, { alert: markAlert(id, reason), reason });
+}
+
+/**
+ * The scan finished, or a re-score changed the verdict (card_done). A verdict
+ * below danger clears the system's danger alert; a raise to danger alerts.
+ * @param {string} data
+ */
+function onCardDoneEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev) return;
+  const id = ev.system_id;
+  const before = state.cards.get(id);
+  if (!before) return;
+  const card = applyDone(before, ev);
+  card.raisedFrom = trackRaised(state.raisedMemory, card);
+  endProgress(id);
+  const danger = verdictOf(card).level === "danger";
+  if (!danger) state.alerts.delete(id);
+  const mem = scanAlertMemory(id, card.scan);
+  const reason = danger && ev.raised && settled() ? "raised" : "";
+  if (danger) mem.danger = true;
+  showCard(card, { alert: markAlert(id, reason), reason });
+}
+
+/**
+ * The scan stopped (scan_failed): the rows so far stay, the bar gives way to
+ * why it stopped.
+ * @param {string} data
+ */
+function onScanFailedEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev) return;
+  state.progress.delete(ev.system_id);
+  const before = state.cards.get(ev.system_id);
+  if (before) state.cards.set(ev.system_id, applyFailed(before, ev));
+  renderAll();
+}
+
+/**
+ * A whole card (the snapshot a page gets when it connects, or a stored card).
+ * One still scanning shows its scoring progress; a finished one clears the
+ * progress, and below danger the system's danger alert. A system counts as
+ * new the first time this page sees it.
  * @param {string} data
  */
 function onCardEvent(data) {
-  let ev;
-  try {
-    ev = JSON.parse(data);
-  } catch {
-    return;
-  }
+  const ev = parseSystemEvent(data);
   if (!ev || !ev.card) return;
-  const prev = state.cards.get(ev.system_id);
-  const firstSight = !prev || Boolean(prev.partial && prev.firstSight);
-  const isNew = firstSight && Date.now() > state.settleUntil;
-  const card = Object.assign({}, ev.card, { system_id: ev.system_id, scan: ev.scan || null, firstSight });
-  if (card.partial) card.raisedFrom = new Map();
-  else {
-    card.raisedFrom = trackRaised(state.raisedMemory, card);
-    if (state.progress.delete(ev.system_id)) state.scanDone = { id: ev.system_id, at: Date.now() };
-    if (verdictOf(card).level !== "danger") state.alerts.delete(ev.system_id);
+  const id = ev.system_id;
+  const prev = state.cards.get(id);
+  const firstSight = !prev && !state.scanAlerts.has(id);
+  const mem = scanAlertMemory(id, ev.scan);
+  const card = Object.assign({}, ev.card, { system_id: id, scan: ev.scan || null, firstSight });
+  card.raisedFrom = trackRaised(state.raisedMemory, card);
+  const total = Number(card.total) || 0;
+  if (card.scanning && total > 0) {
+    state.progress.set(id, { stage: "scoring", done: Number(card.scored) || 0, total, names: total, rows: true, at: Date.now() });
+  } else {
+    endProgress(id);
+    if (verdictOf(card).level !== "danger") state.alerts.delete(id);
   }
-  let arrival = false;
-  const scanId = ev.scan && ev.scan.id;
-  if (!card.partial && scanId != null && state.arrivalSeen.get(ev.system_id) !== scanId) {
-    state.arrivalSeen.set(ev.system_id, scanId);
-    arrival = Date.now() > state.settleUntil && dangerousArrivals(card).length > 0;
-  }
-  const event = { card, raised: Boolean(ev.raised) && Date.now() > state.settleUntil, isNew, arrival };
-  const sound = shouldAlert(event, state.settings);
+  const arrivals = dangerousArrivals(card).map((r) => String(r.name).toLowerCase());
+  const fresh = arrivals.filter((k) => !mem.seen.has(k));
+  for (const k of arrivals) mem.seen.add(k);
+  const isNew = firstSight && settled() && !mem.danger;
+  if (verdictOf(card).level === "danger") mem.danger = true;
+  const event = { card, raised: Boolean(ev.raised) && settled(), isNew, arrival: settled() && fresh.length > 0 };
   const reason = alertReason(event);
-  const alert = sound || (reason !== "" && notifyActive());
-  if (alert) {
-    state.alerts.delete(ev.system_id); // back in as the newest
-    state.alerts.set(ev.system_id, Date.now());
-  }
-  // The user's own scan (any of their tokens, or a paste) takes the selection
-  // once, on its first card, outside the start-up burst.
-  const follow = isOwnScan(ev.scan) && scanId != null && Date.now() > state.settleUntil && state.followed.get(ev.system_id) !== scanId;
-  if (follow) {
-    state.followed.set(ev.system_id, scanId);
-    state.wanted = ev.system_id;
-  }
-  if (card.system_id && card.system_name) state.systemNames.set(card.system_id, card.system_name);
-  state.cards.set(ev.system_id, card);
-  reselect();
-  renderAll();
-  if (follow) scrollToTile(ev.system_id);
-  if (sound) beep();
-  if (alert) maybeNotify(card, reason);
+  showCard(card, { follow: followOwnScan(id, ev.scan), alert: markAlert(id, reason), reason });
 }
 
 /** @param {string} data */
@@ -1276,6 +1448,9 @@ function onExpiredEvent(data) {
   }
   state.cards.delete(id);
   state.alerts.delete(id);
+  state.scanAlerts.delete(id);
+  // Removed mid-scan: no scanning tile in its place.
+  state.progress.delete(id);
   if (state.wanted === id) state.wanted = null;
   reselect();
   renderAll();
@@ -1305,6 +1480,9 @@ function onStreamOpen() {
 function onSettled() {
   if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
   for (const id of [...state.alerts.keys()]) if (!state.cards.has(id)) state.alerts.delete(id);
+  // A system that did not come back (it expired meanwhile, or another
+  // session) is new again the next time it is scanned.
+  for (const id of [...state.scanAlerts.keys()]) if (!state.cards.has(id)) state.scanAlerts.delete(id);
   if (state.cards.size === 0) renderAll();
 }
 
@@ -1334,6 +1512,10 @@ function connect() {
     void loadSession();
   });
   es.addEventListener("card", (e) => onCardEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("card_start", (e) => onCardStartEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("card_rows", (e) => onCardRowsEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("card_done", (e) => onCardDoneEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("scan_failed", (e) => onScanFailedEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("session_changed", () => void loadSession());
@@ -1449,6 +1631,22 @@ async function leave() {
     await loadSession();
   } catch (e) {
     notify("Could not leave: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/**
+ * Asks, then takes the system off the board. The card leaves on the
+ * card_expired event every page of the board gets.
+ * @param {number} id
+ */
+async function removeSystem(id) {
+  const card = state.cards.get(id);
+  const name = card ? systemName(card) : "this system";
+  if (!window.confirm(removeConfirmText(name, !!(state.session && state.session.shared)))) return;
+  try {
+    await api("/api/sessions/current/systems/" + encodeURIComponent(String(id)), { method: "DELETE" });
+  } catch (e) {
+    notify("Could not remove " + name + ": " + /** @type {Error} */ (e).message, true);
   }
 }
 

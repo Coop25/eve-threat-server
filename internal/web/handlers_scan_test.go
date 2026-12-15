@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
@@ -22,49 +24,105 @@ const (
 	sysJita int32 = 30000142
 )
 
-// fakeCards scores every card quiet; the hash is the pilot list. A partial
-// card lists every name as pending. While gate is set, CardWithProgress waits
-// for it to close before it reports progress and scores.
+// fakeCards is the hub's scorer: every card quiet, scored in one batch,
+// its hash the pilot list. While gate is set, a stream's Run waits for it to
+// close before it scores.
 type fakeCards struct {
 	mu   sync.Mutex
 	gate chan struct{}
-	// lists is the Lists of the last Card call's settings.
+	// lists is the Lists of the last stream's settings.
 	lists *threat.Lists
 }
 
-func (f *fakeCards) Card(_ context.Context, names []string, sys int32, set threat.Settings) (scan.Card, error) {
+func (f *fakeCards) NewStream(names []string, sys int32, set threat.Settings, _ *scan.Card) live.CardStream {
 	f.mu.Lock()
 	f.lists = set.Lists
 	f.mu.Unlock()
-	c := scan.Card{SystemID: sys, Hash: strings.Join(names, ",")}
-	c.Result.Verdict.Level = threat.VerdictQuiet
-	return c, nil
+	return &fakeCardStream{f: f, names: names, sys: sys}
 }
 
-func (f *fakeCards) QuickCard(ctx context.Context, names []string, sys int32, set threat.Settings) (scan.Card, error) {
-	c, err := f.Card(ctx, names, sys, set)
-	c.Partial, c.Pending = true, names
-	c.Result.Verdict.Level = threat.VerdictUnknown
-	return c, err
+func (f *fakeCards) CachedIDs(context.Context, []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
 }
 
-func (f *fakeCards) CardWithProgress(ctx context.Context, names []string, sys int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
-	f.mu.Lock()
-	gate := f.gate
-	f.mu.Unlock()
+type fakeCardStream struct {
+	f      *fakeCards
+	names  []string
+	sys    int32
+	mu     sync.Mutex
+	scored bool
+}
+
+func (s *fakeCardStream) Header() scan.Card { return scan.Card{SystemID: s.sys} }
+
+func (s *fakeCardStream) Run(ctx context.Context, emit func(scan.Update), _ func(done, total int)) error {
+	s.f.mu.Lock()
+	gate := s.f.gate
+	s.f.mu.Unlock()
 	if gate != nil {
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return scan.Card{}, ctx.Err()
+			return &scan.ScanError{Reason: scan.ReasonTimeout, Err: ctx.Err()}
 		}
 	}
-	if onProgress != nil {
-		onProgress(scan.StageNames, len(names), len(names))
-		onProgress(scan.StageHistory, 0, 0)
+	s.mu.Lock()
+	s.scored = true
+	s.mu.Unlock()
+	c := s.Snapshot()
+	if emit != nil {
+		for i := 0; i < len(c.Rows); i += scan.BatchSize {
+			end := min(i+scan.BatchSize, len(c.Rows))
+			emit(scan.Update{Rows: c.Rows[i:end], Result: c.Result, Scored: end, Total: c.Total})
+		}
 	}
-	return f.Card(ctx, names, sys, set)
+	return nil
 }
+
+// fakeRow is a realistic row for name: corp and alliance, reasons and zKill
+// links, as the real scorer fills them.
+func fakeRow(i int, name string) scan.Row {
+	id := int64(90000000 + i)
+	r := scan.Row{
+		Key: strings.ToLower(name),
+		PilotScore: threat.PilotScore{
+			CharacterID: id, Name: name, Resolved: true, Kills: 3, Score: 12, Level: threat.LevelLow,
+			Reasons: []string{"3 kills in the last 30 days"},
+		},
+		CorpName:      "Sample Industries",
+		ZkillURL:      "https://zkillboard.com/character/" + strconv.FormatInt(id, 10) + "/",
+		CorpZkillURL:  "https://zkillboard.com/corporation/98000001/",
+		CorporationID: 98000001,
+	}
+	if i%2 == 0 { // about half of a local is in an alliance
+		r.AllianceName, r.AllianceID = "Sample Alliance", 99000001
+		r.AllianceZkillURL = "https://zkillboard.com/alliance/99000001/"
+	}
+	return r
+}
+
+func (s *fakeCardStream) Refresh(context.Context, []int64, []int64, []int64, bool) (scan.Update, bool, error) {
+	return scan.Update{}, false, nil
+}
+
+func (s *fakeCardStream) Snapshot() scan.Card {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := scan.Card{SystemID: s.sys, Hash: strings.Join(s.names, ","), Total: len(s.names), Scanning: !s.scored}
+	if s.scored {
+		c.Scored = len(s.names)
+	}
+	c.Result.Verdict.Level = threat.VerdictQuiet
+	if s.scored {
+		for i, n := range s.names {
+			c.Rows = append(c.Rows, fakeRow(i, n))
+		}
+		c.Result.Pilots = []threat.PilotScore{c.Rows[0].PilotScore}
+	}
+	return c
+}
+
+func (s *fakeCardStream) Watch() scan.Watch { return scan.Watch{} }
 
 // hold makes scoring wait until the returned release is called.
 func (f *fakeCards) hold() (release func()) {
@@ -78,6 +136,9 @@ func (f *fakeCards) hold() (release func()) {
 type sseEvent struct {
 	typ  string
 	data string
+	// start is the data of the card_start that opened this card_done's card
+	// (set by stream.next, which skips it).
+	start string
 }
 
 type cardData struct {
@@ -94,14 +155,33 @@ type cardData struct {
 	} `json:"scan"`
 }
 
+// card parses a whole card ("card") or a finished one ("card_done").
 func (ev sseEvent) card(t *testing.T) cardData {
 	t.Helper()
-	if ev.typ != "card" {
-		t.Fatalf("event = %+v, want card", ev)
+	if ev.typ != "card" && ev.typ != "card_done" {
+		t.Fatalf("event = %+v, want card or card_done", ev)
 	}
 	var d cardData
 	if err := json.Unmarshal([]byte(ev.data), &d); err != nil {
 		t.Fatalf("card data %q: %v", ev.data, err)
+	}
+	if ev.typ == "card_done" { // flat: no card or scan, just what the rows lack
+		var done struct {
+			Verdict    threat.Verdict `json:"verdict"`
+			Unresolved []string       `json:"unresolved"`
+			Hash       string         `json:"hash"`
+		}
+		if err := json.Unmarshal([]byte(ev.data), &done); err != nil {
+			t.Fatalf("card_done data %q: %v", ev.data, err)
+		}
+		d.Card.Result.Verdict, d.Card.Unresolved, d.Card.Hash = done.Verdict, done.Unresolved, done.Hash
+		if ev.start != "" {
+			var st cardData
+			if err := json.Unmarshal([]byte(ev.start), &st); err != nil {
+				t.Fatalf("card_start data %q: %v", ev.start, err)
+			}
+			d.Scan, d.Card.Total = st.Scan, st.Card.Total
+		}
 	}
 	return d
 }
@@ -109,6 +189,7 @@ func (ev sseEvent) card(t *testing.T) cardData {
 type stream struct {
 	t      *testing.T
 	events chan sseEvent
+	starts map[int32]string // system -> data of the last card_start next skipped
 }
 
 // openStream connects to /api/stream and parses events in the background.
@@ -155,14 +236,31 @@ func (c *client) openStream() *stream {
 	return s
 }
 
-// next returns the next event that is not scan progress or a partial card
-// (a new scan sends those before its final card; see nextAny).
+// next returns the next event that is not scan progress, a card start or a
+// batch of rows (a new scan sends those before its card_done; see nextAny).
 func (s *stream) next() sseEvent {
 	s.t.Helper()
 	for {
 		ev := s.nextAny()
-		if ev.typ == "scan_progress" || ev.typ == "card" && strings.Contains(ev.data, `"partial":true`) {
+		switch ev.typ {
+		case "card_start":
+			if s.starts == nil {
+				s.starts = map[int32]string{}
+			}
+			var h struct {
+				SystemID int32 `json:"system_id"`
+			}
+			_ = json.Unmarshal([]byte(ev.data), &h)
+			s.starts[h.SystemID] = ev.data
 			continue
+		case "scan_progress", "card_rows":
+			continue
+		case "card_done":
+			var h struct {
+				SystemID int32 `json:"system_id"`
+			}
+			_ = json.Unmarshal([]byte(ev.data), &h)
+			ev.start = s.starts[h.SystemID]
 		}
 		return ev
 	}
@@ -290,7 +388,11 @@ func TestStreamSendsInitialCards(t *testing.T) {
 	got := map[int32]cardData{}
 	for range 3 {
 		ev := st.next()
-		for _, key := range []string{`"system_id":`, `"card":{"system_id":`, `"verdict":{"level":"quiet"`, `"hash":`, `"scan":{"id":`} {
+		keys := []string{`"system_id":`, `"verdict":{"level":"quiet"`, `"hash":`}
+		if ev.typ == "card" { // a card_done is flat; its scan came with the card_start
+			keys = append(keys, `"card":{"system_id":`, `"scan":{"id":`)
+		}
+		for _, key := range keys {
 			if !strings.Contains(ev.data, key) {
 				t.Fatalf("event data lacks %s: %s", key, ev.data)
 			}
@@ -681,7 +783,8 @@ func (c *client) postAsync(path, body string) <-chan int {
 }
 
 // A big scan takes seconds to score: the request answers at once, and the
-// stream carries the progress, the partial card and then the final card.
+// stream carries the card's start and progress, then its rows and the
+// finished card.
 func TestPostScanAnswersBeforeScoringFinishes(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
@@ -700,27 +803,25 @@ func TestPostScanAnswersBeforeScoringFinishes(t *testing.T) {
 		t.Fatal("POST /api/scans waited for the card to be scored")
 	}
 
-	ev := st.nextAny()
-	if want := `{"system_id":30002813,"stage":"names","done":0,"total":2}`; ev.typ != "scan_progress" || ev.data != want {
-		t.Fatalf("first event = %+v, want scan_progress %s", ev, want)
+	start := st.nextAny()
+	for _, key := range []string{`"system_id":30002813`, `"card":{"system_id":30002813`, `"scan":{"id":`, `"total":2`} {
+		if start.typ != "card_start" || !strings.Contains(start.data, key) {
+			t.Fatalf("first event = %+v, want card_start with %s", start, key)
+		}
 	}
-	partial := st.nextAny().card(t)
-	if !partial.Card.Partial || strings.Join(partial.Card.Pending, ",") != "Bob,Alice" || partial.Raised || partial.Scan.ID == 0 {
-		t.Fatalf("partial card = %+v", partial)
+	if ev, want := st.nextAny(), `{"system_id":30002813,"stage":"names","done":0,"total":2}`; ev.typ != "scan_progress" || ev.data != want {
+		t.Fatalf("second event = %+v, want scan_progress %s", ev, want)
 	}
 	st.quiet() // scoring is held
 
 	release()
-	for _, want := range []string{
-		`{"system_id":30002813,"stage":"names","done":2,"total":2}`,
-		`{"system_id":30002813,"stage":"history","done":0,"total":0}`,
-	} {
-		if ev := st.nextAny(); ev.typ != "scan_progress" || ev.data != want {
-			t.Fatalf("event = %+v, want scan_progress %s", ev, want)
-		}
+	if ev := st.nextAny(); ev.typ != "card_rows" || !strings.Contains(ev.data, `"scored":2,"total":2`) {
+		t.Fatalf("event = %+v, want card_rows", ev)
 	}
-	final := st.nextAny().card(t)
-	if final.Card.Partial || final.Card.Hash != "Bob,Alice" || final.SystemID != sysTama {
+	finalEv := st.nextAny()
+	finalEv.start = start.data
+	final := finalEv.card(t)
+	if final.Card.Hash != "Bob,Alice" || final.SystemID != sysTama || final.Raised || final.Scan.ID == 0 {
 		t.Fatalf("final card = %+v", final)
 	}
 
@@ -793,9 +894,192 @@ func TestFirstScanAfterRestartIsCompared(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Zed\nAlice","system":"tama"}`)
-	ev := admin.openStream().next()
-	if !strings.Contains(ev.data, `"compared":true`) || !strings.Contains(ev.data, `"arrived":["Alice"]`) ||
+	ev := admin.openStream().nextAny() // card_start, which has the difference
+	if ev.typ != "card_start" || !strings.Contains(ev.data, `"compared":true`) || !strings.Contains(ev.data, `"arrived":["Alice"]`) ||
 		!strings.Contains(ev.data, `"left":[{"name":"Bob"`) {
 		t.Fatalf("card = %s", ev.data)
+	}
+}
+
+// A scan arrives as a card in progress: card_start, batches of rows (each
+// row keyed by its lower-cased name), then card_done without rows.
+func TestStreamSendsCardInProgress(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	st := admin.openStream()
+	var names []string
+	for i := range 250 {
+		names = append(names, "Capsuleer "+strconv.Itoa(i))
+	}
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":`+strconv.Quote(strings.Join(names, "\n"))+`,"system":"Tama"}`)
+
+	var start struct {
+		SystemID int32 `json:"system_id"`
+		Card     struct {
+			Total    int  `json:"total"`
+			Scanning bool `json:"scanning"`
+		} `json:"card"`
+		Scan struct {
+			ID              int64  `json:"id"`
+			SubmittedByName string `json:"submitted_by_name"`
+		} `json:"scan"`
+	}
+	ev := st.nextAny()
+	if ev.typ != "card_start" {
+		t.Fatalf("first event = %s, want card_start", ev.typ)
+	}
+	if err := json.Unmarshal([]byte(ev.data), &start); err != nil {
+		t.Fatal(err)
+	}
+	if start.SystemID != sysTama || start.Card.Total != 250 || !start.Card.Scanning || start.Scan.ID == 0 || start.Scan.SubmittedByName == "" {
+		t.Fatalf("card_start = %s", ev.data)
+	}
+
+	keys, batches := map[string]bool{}, 0
+	for {
+		ev = st.nextAny()
+		if ev.typ == "scan_progress" {
+			continue
+		}
+		if ev.typ == "card_done" {
+			break
+		}
+		if ev.typ != "card_rows" {
+			t.Fatalf("event %s between start and done", ev.typ)
+		}
+		var rows struct {
+			Rows []struct {
+				Key string `json:"key"`
+			} `json:"rows"`
+			Scored  int `json:"scored"`
+			Total   int `json:"total"`
+			Verdict struct {
+				Level string `json:"level"`
+			} `json:"verdict"`
+			Card json.RawMessage `json:"card"`
+		}
+		if err := json.Unmarshal([]byte(ev.data), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows.Card != nil || rows.Total != 250 || rows.Verdict.Level != "quiet" || len(rows.Rows) == 0 {
+			t.Fatalf("card_rows = %.300s", ev.data)
+		}
+		for _, r := range rows.Rows {
+			if r.Key == "" || r.Key != strings.ToLower(r.Key) {
+				t.Fatalf("row key %q", r.Key)
+			}
+			keys[r.Key] = true
+		}
+		batches++
+	}
+	if batches < 2 || len(keys) != 250 {
+		t.Fatalf("batches = %d, distinct rows = %d, want >= 2 and 250", batches, len(keys))
+	}
+	for _, bad := range []string{`"rows"`, `"card"`, `"pilots"`} {
+		if strings.Contains(ev.data, bad) {
+			t.Fatalf("card_done carries %s: %.300s", bad, ev.data)
+		}
+	}
+	for _, want := range []string{`"verdict":`, `"groups":`, `"unresolved":`, `"watch":`, `"hash":`, `"raised":`} {
+		if !strings.Contains(ev.data, want) {
+			t.Fatalf("card_done lacks %s: %s", want, ev.data)
+		}
+	}
+}
+
+// A connecting page gets the whole card without the per-capsuleer scores of
+// result.pilots (the rows carry them).
+func TestSnapshotHasNoPilots(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	first := admin.openStream()
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":"Bob\nAlice","system":"tama"}`)
+	for first.nextAny().typ != "card_done" { // finished: a connecting page gets a snapshot
+	}
+	st := admin.openStream()
+	for {
+		ev := st.nextAny()
+		if ev.typ != "card" {
+			continue
+		}
+		if strings.Contains(ev.data, `"pilots"`) {
+			t.Fatalf("snapshot has pilots: %.400s", ev.data)
+		}
+		var d cardData
+		if err := json.Unmarshal([]byte(ev.data), &d); err != nil || len(d.Card.Rows) != 2 || d.Card.Result.Verdict.Level != threat.VerdictQuiet {
+			t.Fatalf("snapshot = %.400s (%v)", ev.data, err)
+		}
+		return
+	}
+}
+
+// Jita-sized scan: the rows go out once, in batches, not as whole cards.
+func TestStreamEventBytes(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	st := admin.openStream()
+	var names []string
+	for i := range 1738 {
+		names = append(names, "Capsuleer "+strconv.Itoa(1000+i))
+	}
+	admin.mustStatus(200, "POST", "/api/scans", `{"text":`+strconv.Quote(strings.Join(names, "\n"))+`,"system":"Jita"}`)
+	total := 0
+	for {
+		ev := st.nextAny()
+		total += len(ev.typ) + len(ev.data)
+		if ev.typ == "card_done" {
+			break
+		}
+	}
+	if total >= 1_000_000 {
+		t.Fatalf("scan events = %d bytes, want < 1,000,000", total)
+	}
+	t.Logf("scan events = %d bytes", total)
+}
+
+// Only the board's owner can remove a scanned system; it leaves every page
+// of the board and stays gone for a page opened afterwards.
+func TestOwnerRemovesSystem(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	owner := e.signedIn(admin, userID)
+	member := e.signedIn(admin, otherID)
+	_, token := owner.share()
+	member.openLink(token)
+
+	ownerStream := owner.openStream()
+	memberStream := member.openStream()
+	member.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Jita"}`)
+	ownerStream.next().card(t)
+	memberStream.next().card(t)
+
+	path := "/api/sessions/current/systems/" + itoa32(sysJita)
+	member.mustStatus(403, "DELETE", path, "")
+	ownerStream.quiet()
+	memberStream.quiet()
+
+	owner.mustStatus(204, "DELETE", path, "")
+	for _, st := range []*stream{ownerStream, memberStream} {
+		ev := st.next()
+		if ev.typ != "card_expired" || !strings.Contains(ev.data, `"system_id":`+itoa32(sysJita)) {
+			t.Fatalf("event = %+v, want card_expired for Jita", ev)
+		}
+	}
+	member.openStream().quiet()
+	owner.mustStatus(204, "DELETE", path, "") // already gone
+	owner.mustStatus(400, "DELETE", "/api/sessions/current/systems/abc", "")
+
+	// On a personal board the user is its owner.
+	member.mustStatus(204, "POST", "/api/sessions/leave", "")
+	mine := member.openStream()
+	member.mustStatus(200, "POST", "/api/scans", `{"text":"Bob","system":"Jita"}`)
+	mine.next().card(t)
+	member.mustStatus(204, "DELETE", path, "")
+	if ev := mine.next(); ev.typ != "card_expired" {
+		t.Fatalf("personal board event = %+v", ev)
 	}
 }

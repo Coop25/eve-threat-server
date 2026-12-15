@@ -18,8 +18,8 @@ const (
 	// refreshMaxBackoff caps the wait after repeated failed waves.
 	refreshMaxBackoff = 2 * time.Hour
 	// DefaultRefreshAfter is the age at which the refresher checks a
-	// character again: well inside the 24h after which a scan would have to,
-	// so scans of known capsuleers rarely need ESI.
+	// character again. Scans take cached affiliations as they are, so this
+	// is how fresh a known capsuleer's corporation and alliance are.
 	DefaultRefreshAfter = 6 * time.Hour
 	// refreshMinAge is the youngest data a wave takes to fill itself up:
 	// ESI caches affiliations for about an hour, so asking sooner only gets
@@ -46,9 +46,9 @@ type RefreshOptions struct {
 // the background, in small waves at random intervals. A wave runs when some
 // character's affiliation is older than RefreshAfter and checks the Batch
 // oldest, filling up with characters not yet due (but never data under
-// refreshMinAge old: ESI's cache would give the same answer). RefreshAfter is
-// shorter than the 24h after which a scan refreshes a character itself, so
-// scans find fresh data.
+// refreshMinAge old: ESI's cache would give the same answer). Scans never
+// refresh a cached character's affiliation themselves: this is the only path
+// that does.
 type Refresher struct {
 	c   *Client
 	st  *store.Store
