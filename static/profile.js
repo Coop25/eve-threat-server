@@ -167,7 +167,9 @@ async function startProfile() {
     byId("acct-name").textContent = name;
     if (me.user.provider === "eve") {
       byId("acct-via").textContent = "Signed in with EVE Online";
-      byId("acct-via-icon").hidden = true;
+      // SVG elements have no .hidden property: set the attribute itself.
+      byId("acct-via-icon").setAttribute("hidden", "");
+      byId("acct-via-eve").removeAttribute("hidden");
       byId("acct-provider").textContent = "EVE Online";
     }
     const initial = escapeHtml(name.slice(0, 1).toUpperCase());

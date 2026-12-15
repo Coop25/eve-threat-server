@@ -859,7 +859,7 @@ b.kb-conf-high { color: var(--text); }
    PROFILE PAGE (from the profile mockup)
    ========================================================================= */
 
-main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); }
+main.page.pf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); }
 .page-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 14px; }
 .page-h h1 { margin: 0; font: 700 32px/1 var(--display); letter-spacing: .06em; text-transform: uppercase; }
 .page-h p { margin: 0; color: var(--muted); font-size: 14px; }
@@ -959,7 +959,7 @@ main.page.pf { display: block; max-width: 1760px; margin: 0; padding: 18px max(1
 
 form.inline { display: inline; margin: 0; }
 
-main.page.adm { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); }
+main.page.adm { display: grid; gap: 14px; margin: 0; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); }
 .adm-health { display: grid; gap: 8px; min-width: 0; }
 .adm-health-body { display: grid; gap: 8px; }
 .adm-loading { margin: 0; color: var(--muted); }
@@ -1097,6 +1097,11 @@ main.page.adm { display: grid; gap: 14px; max-width: 1760px; margin: 0; padding:
 .adm-members li { display: flex; align-items: center; gap: 5px; padding: 1px 7px 1px 1px; border: 1px solid var(--line-2); background: var(--panel-2); font-size: 13px; }
 .adm-own { font-size: 10px; color: var(--accent); letter-spacing: .08em; text-transform: uppercase; }
 .adm-empty { margin: 0; padding: 14px 10px; color: var(--muted); font-size: 14px; }
+.adm-req-list { list-style: none; margin: 0; padding: 0; }
+.adm-req { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-top: 1px solid var(--line); }
+.adm-req:first-child { border-top: 0; }
+.adm-req-who { flex: 1; min-width: 0; }
+.adm-req-act { display: flex; gap: 6px; flex: none; }
 
 @media (max-width: 1500px) {
   .adm-main { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -1258,6 +1263,13 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .signin-btn::after { content: "\2192"; margin-left: auto; color: var(--faint); transition: transform .12s, color .12s; }
 .signin-btn:hover::after { color: var(--accent); transform: translateX(3px); }
 .signin-note { margin: 6px 0 0; font-size: 13px; color: var(--faint); }
+.signin-lead { margin: 0; color: var(--muted); }
+.signin-id { display: flex; gap: 6px; }
+.signin-id .btn { height: auto; }
+.signin-id code { flex: 1; min-width: 0; padding: 10px 12px; font: 500 16px/1.2 var(--mono); background: var(--input-bg); border: 1px solid var(--line-2); overflow-wrap: anywhere; user-select: all; }
+.signin-copied { min-height: 1em; font-size: 13px; color: var(--quiet); }
+.signin-copied:empty { display: none; }
+.signin-out { margin: 2px 0 0; font-size: 13px; color: var(--faint); }
 @media (prefers-reduced-motion: reduce) {
   .signin-blip { animation: none; }
   .signin-btn, .signin-btn::after { transition: none; }

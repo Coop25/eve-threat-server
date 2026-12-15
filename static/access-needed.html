@@ -2,29 +2,45 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Access needed - eve-threat-server</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Access needed - Local Threat</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <style>
-    body { font-family: system-ui, sans-serif; background: #12151a; color: #e6e8eb; margin: 0; }
-    main { max-width: 32rem; margin: 15vh auto; padding: 0 1rem; }
-    code { display: block; font-size: 1.4rem; padding: .75rem 1rem; background: #1d222a; border-radius: .4rem; user-select: all; }
-    button { margin: .75rem .5rem .75rem 0; padding: .5rem 1rem; font: inherit; cursor: pointer; }
-  </style>
+  <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
-  <main>
-    <h1>Access needed</h1>
-    <p>You are signed in, but an admin has not added you yet. Send this {{ID_KIND}} to an admin:</p>
-    <code id="uid">{{USER_ID}}</code>
-    <button id="copy" type="button">Copy ID</button>
-    <span id="copied" role="status"></span>
-    <p>Once you have been added, <a href="/auth/login">sign in again</a>.</p>
+<body class="signin-page">
+  <main class="signin" aria-labelledby="signin-h">
+    <div class="signin-radar" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="72" height="72">
+        <path d="M32 32 L32 7 A25 25 0 0 1 54.6 21.4 Z" fill="currentColor" fill-opacity=".22"/>
+        <circle cx="32" cy="32" r="25" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <circle cx="32" cy="32" r="13" fill="none" stroke="currentColor" stroke-width="2" stroke-opacity=".55"/>
+        <path d="M32 7 V57 M7 32 H57" stroke="currentColor" stroke-width="1.5" stroke-opacity=".3"/>
+        <path d="M32 32 L54.6 21.4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+        <circle class="signin-blip" cx="43" cy="18" r="4.5"/>
+      </svg>
+    </div>
+    <h1 id="signin-h" class="signin-title">Access needed</h1>
+    <p class="signin-tag">You're signed in, but an admin hasn't added you yet.</p>
+
+    <div class="signin-card">
+      <p class="signin-lead">Your request is on the admins' list. You can also send them this {{ID_KIND}}:</p>
+      <div class="signin-id">
+        <code id="uid">{{USER_ID}}</code>
+        <button class="btn btn-primary" id="copy" type="button">Copy</button>
+      </div>
+      <span class="signin-copied" id="copied" role="status"></span>
+      <a class="signin-btn" href="/auth/login">
+        <svg width="20" height="20" viewBox="0 0 18 18" aria-hidden="true"><path d="M15 9a6 6 0 1 1-1.8-4.3M15 2.5V6h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Added? Sign in again</span>
+      </a>
+      <form method="post" action="/auth/logout" class="signin-out"><button type="submit" class="linkbtn">Sign out</button> to use another account.</form>
+    </div>
   </main>
   <script>
     document.getElementById("copy").addEventListener("click", function () {
       var id = document.getElementById("uid").textContent.trim();
-      var done = function () { document.getElementById("copied").textContent = "Copied"; };
+      var done = function () { document.getElementById("copied").textContent = "Copied to the clipboard."; };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(id).then(done, function () {});
       } else {

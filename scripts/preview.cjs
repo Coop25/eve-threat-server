@@ -50,6 +50,13 @@ const server = http.createServer((req, res) => {
   if (pages[p] && req.method === "GET") {
     return sendFile(res, path.join(staticDir, pages[p]), "text/html; charset=utf-8", withFixtures);
   }
+  // The access-needed page with its placeholders filled as the server would
+  // (?eve=1 for an EVE character).
+  if (p === "/access-needed" && req.method === "GET") {
+    const eve = url.searchParams.get("eve") === "1";
+    return sendFile(res, path.join(staticDir, "access-needed.html"), "text/html; charset=utf-8", (html) =>
+      html.replaceAll("{{ID_KIND}}", eve ? "EVE character ID" : "Discord user ID").replaceAll("{{USER_ID}}", eve ? "eve:2117654321" : "412345678901234567"));
+  }
   if (p === "/preview-fixtures.js") return sendFile(res, fixtures, types[".js"]);
   if (p.startsWith("/static/")) {
     const name = p.slice("/static/".length);
@@ -66,5 +73,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log("Preview: http://localhost:" + port + "/  (also /profile, /admin; ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1, ?breakdown=anti|hunter)");
+  console.log("Preview: http://localhost:" + port + "/  (also /profile, /admin, /login, /access-needed; ?eve=1, ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1, ?breakdown=anti|hunter)");
 });
