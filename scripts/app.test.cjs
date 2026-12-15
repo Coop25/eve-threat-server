@@ -51,19 +51,6 @@ test("tabTitle picks worst verdict across cards", () => {
   assert.strictEqual(app.tabTitle([]), "eve-threat-server");
 });
 
-test("shouldAlert only on new or raised danger with sound on", () => {
-  const on = { alert_sound: true };
-  const off = { alert_sound: false };
-  const danger = withVerdict("danger");
-  const caution = withVerdict("caution");
-  assert.strictEqual(app.shouldAlert({ card: danger, isNew: true }, on), true);
-  assert.strictEqual(app.shouldAlert({ card: danger, raised: true }, on), true);
-  assert.strictEqual(app.shouldAlert({ card: danger, isNew: true }, off), false);
-  assert.strictEqual(app.shouldAlert({ card: danger }, on), false); // an unchanged re-send
-  assert.strictEqual(app.shouldAlert({ card: caution, isNew: true, raised: true }, on), false);
-  assert.strictEqual(app.shouldAlert({ card: danger, isNew: true }, null), false);
-});
-
 test("formatAge", () => {
   const now = Date.parse("2026-12-11T12:00:00Z");
   assert.strictEqual(app.formatAge("2026-12-11T11:59:48Z", now), "12s ago");
@@ -644,8 +631,8 @@ test("the user's own scan takes the selection once, on its first card", () => {
   const quiet = (over = {}) => withVerdict("quiet", { system_id: 2, system_name: "B", scan: mine, ...over });
   ctx.onCardEvent(cardEv(danger));
   assert.strictEqual(state.selected, 1);
-  ctx.onCardEvent(cardEv(quiet({ partial: true })));
-  assert.strictEqual(state.selected, 2, "the first card of my scan, even partial, takes the selection from a worse system");
+  ctx.onCardStartEvent(JSON.stringify({ system_id: 2, card: { system_id: 2, system_name: "B", total: 1, scanning: true }, scan: mine }));
+  assert.strictEqual(state.selected, 2, "my scan takes the selection from a worse system on its card_start");
   assert.deepStrictEqual(scrolled, [2]);
   assert.strictEqual(ctx.selectSystem(1), true);
   ctx.onCardEvent(cardEv(quiet()));
@@ -806,17 +793,37 @@ test("member chips show the Discord avatar over the initials", () => {
   assert.doesNotMatch(plain, /<img/);
 });
 
-// ---------- scan progress and partial cards ----------
+// ---------- scan progress and streamed cards ----------
 
-function pendingRow(name, over = {}) {
-  return row({ character_id: 0, name, resolved: false, pending: true, level: "unknown", hunter: false, kills: 0, last_kill: null,
-    corp_name: "", alliance_name: "", zkill_url: "", corp_zkill_url: "", alliance_zkill_url: "", ...over });
+const SYS = 30002813;
+function startEv(over = {}, scan = { id: 11, submitted_by: "u1", created_at: "2026-12-15T10:00:00Z" }) {
+  return JSON.stringify({
+    system_id: SYS,
+    card: { system_id: SYS, system_name: "Tama", security: 0.3, space: "lowsec", compared: false, arrived: [], left: [], total: 3, scanning: true, ...over },
+    scan,
+  });
+}
+function rowsEv(rows, level, scored, over = {}) {
+  return JSON.stringify({ system_id: SYS, rows, verdict: { level, headline: "h", driving: [], reasons: [] }, groups: [], scored, total: 3, raised: false, ...over });
+}
+function doneEv(level, over = {}) {
+  return JSON.stringify({ system_id: SYS, verdict: { level, headline: "h", driving: [], reasons: [] }, groups: [], unresolved: [], watch: {}, hash: "x", raised: false, ...over });
+}
+const keyed = (over = {}) => row({ key: String(over.name || "Bob Hunter").toLowerCase(), ...over });
+
+// soundApp is streamApp with the sound on and beeps counted.
+function soundApp() {
+  const { ctx, state } = streamApp();
+  let beeps = 0;
+  ctx.beep = () => { beeps++; };
+  state.settings = { alert_sound: true };
+  return { ctx, state, beeps: () => beeps };
 }
 
 test("progressText says what the scan is doing, with thousands separators", () => {
   assert.strictEqual(app.progressText({ stage: "names", done: 1500, total: 3120 }), "Looking up names 1,500 / 3,120");
   assert.strictEqual(app.progressText({ stage: "names", done: 0, total: 7 }), "Looking up names 0 / 7");
-  assert.strictEqual(app.progressText({ stage: "history", done: 0, total: 0 }), "Checking kill history");
+  assert.strictEqual(app.progressText({ stage: "scoring", done: 620, total: 1738 }), "Scoring 620 / 1,738");
 });
 
 test("renderTile shows a progress bar while its system is being scanned", () => {
@@ -825,8 +832,8 @@ test("renderTile shows a progress bar while its system is being scanned", () => 
   assert.ok(html.includes('class="prog"') && html.includes("width:50%"), html);
   assert.ok(html.includes("Looking up names 1,500 / 3,000"), html);
   assert.ok(!/<div/.test(html), "a tile is a button: spans only");
-  const history = app.renderTile(c, { selected: false, progress: { stage: "history", done: 0, total: 0 } });
-  assert.ok(history.includes("prog prog-busy") && history.includes("Checking kill history"), history);
+  const scoring = app.renderTile(c, { selected: false, progress: { stage: "scoring", done: 620, total: 1738 } });
+  assert.ok(scoring.includes('class="prog"') && scoring.includes("width:36%") && scoring.includes("Scoring 620 / 1,738"), scoring);
   assert.ok(!app.renderTile(c, { selected: false }).includes('class="prog'), "no bar without progress");
 });
 
@@ -840,85 +847,141 @@ test("renderScanningTile stands in for a system with no card yet", () => {
   assert.ok(unnamed.includes("Scanning…") && unnamed.includes("Scanning 1 capsuleer…"), unnamed);
 });
 
-test("renderRow shows a pending capsuleer as looking up, with no threat badge", () => {
-  const html = app.renderRow(pendingRow("New <Guy>"), undefined, SETTINGS);
-  assert.ok(html.includes("looking up…") && html.includes("row-pending"), html);
-  assert.ok(!html.includes("lvl-unknown") && !html.includes(">UNKNOWN<"), "pending is not unknown");
-  assert.ok(html.includes("New &lt;Guy&gt;") && !html.includes("<Guy>"), html);
+test("renderDetail of a scanning card: progress on top, what is left to score under the rows", () => {
+  const c = withVerdict("danger", { scanning: true, scored: 620, total: 1738, rows: [row()] });
+  const html = app.renderDetail(c, detailOpts({ progress: { stage: "scoring", done: 620, total: 1738 } }));
+  assert.ok(html.indexOf("d-prog") < html.indexOf("d-head") && html.includes("Scoring 620 / 1,738"), "progress line at the top");
+  assert.ok(html.includes("… 620 scored, 1,118 to go"), html);
+  assert.ok(html.indexOf("Bob Hunter") < html.indexOf("to go"), "the line is under the rows");
+  const empty = app.renderDetail(withVerdict("unknown", { scanning: true, scored: 0, total: 3, rows: [] }), detailOpts());
+  assert.ok(!empty.includes("Nobody in local"), "a scan with nothing scored yet is not an empty local");
+  assert.ok(empty.includes("… 0 scored, 3 to go"), empty);
+  const done = app.renderDetail(withVerdict("quiet"), detailOpts());
+  assert.ok(!done.includes("d-prog") && !done.includes("to go"), "no progress or to-go line on a finished card");
 });
 
-test("renderDetail of a partial card: pending rows last, counted apart, progress on top", () => {
-  const c = withVerdict("danger", {
-    partial: true,
-    pending: ["Ann", "Zed"],
-    rows: [pendingRow("Zed"), row({ level: "low", hunter: false, character_id: 5, name: "Lowly" }), pendingRow("Ann"), row()],
-  });
-  const html = app.renderDetail(c, detailOpts({ progress: { stage: "names", done: 500, total: 1200 } }));
-  const order = ["Bob Hunter", "Lowly", "Zed", "Ann"].map((n) => html.indexOf(">" + n + "<"));
-  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), "resolved rows first, then pending: " + order);
-  assert.ok(html.includes('s-pending"><span class="n">2</span><span class="l">Looking up'), html);
-  assert.ok(html.includes('s-unknown"><span class="n">0</span>'), "pending rows are not unknown");
-  assert.ok(html.indexOf("d-prog") < html.indexOf("d-head") && html.includes("Looking up names 500 / 1,200"), "progress line at the top");
-  assert.ok(!app.renderDetail(withVerdict("quiet"), detailOpts()).includes("d-prog"), "no progress line without progress");
-  assert.ok(!app.renderDetail(withVerdict("quiet"), detailOpts()).includes("s-pending"), "no looking-up count on a final card");
+test("a start then a danger batch beeps once and alerts; later batches and the done do not", () => {
+  const { ctx, state, beeps } = soundApp();
+  ctx.onCardStartEvent(startEv());
+  assert.ok(state.cards.has(SYS), "the card opens on card_start");
+  assert.strictEqual(state.cards.get(SYS).scanning, true);
+  assert.strictEqual(beeps(), 0);
+  ctx.onCardRowsEvent(rowsEv([keyed()], "danger", 1));
+  assert.strictEqual(beeps(), 1, "the batch that makes it danger alerts at once");
+  assert.ok(state.alerts.has(SYS), "corner alert");
+  ctx.onCardRowsEvent(rowsEv([keyed({ name: "Cy", character_id: 2 })], "danger", 2));
+  assert.strictEqual(beeps(), 1, "a following danger batch does not beep");
+  ctx.onCardRowsEvent(rowsEv([keyed({ name: "Cy", character_id: 2 })], "danger", 2));
+  ctx.onCardDoneEvent(doneEv("danger"));
+  assert.strictEqual(beeps(), 1, "the done does not repeat the alert");
+  assert.strictEqual(state.cards.get(SYS).rows.length, 2, "rows merged by key");
+  assert.strictEqual(state.cards.get(SYS).scanning, false);
 });
 
-test("a partial card never alerts and never feeds the raised memory", () => {
+test("a danger batch in the start-up burst does not alert", () => {
+  const { ctx, state, beeps } = soundApp();
+  ctx.onStreamOpen();
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardRowsEvent(rowsEv([keyed()], "danger", 1));
+  assert.strictEqual(beeps(), 0);
+  assert.strictEqual(state.alerts.size, 0);
+});
+
+test("a re-scan of a danger system keeps it danger and alerting until a calmer card_done", () => {
+  const { ctx, state, beeps } = soundApp();
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardRowsEvent(rowsEv([keyed()], "danger", 3));
+  ctx.onCardDoneEvent(doneEv("danger"));
+  assert.strictEqual(beeps(), 1);
+  ctx.onCardStartEvent(startEv({ compared: true }, { id: 12, submitted_by: "u1", created_at: "2026-12-15T10:05:00Z" }));
+  const c = state.cards.get(SYS);
+  assert.strictEqual(c.result.verdict.level, "danger", "the tile stays danger while the new scan runs");
+  assert.strictEqual(c.scanning, true);
+  assert.strictEqual(c.rows.length, 1, "rows of capsuleers still there stay");
+  assert.ok(state.alerts.has(SYS), "the alert is not cleared by the start");
+  ctx.onCardRowsEvent(rowsEv([keyed({ level: "low", hunter: false })], "caution", 1));
+  assert.ok(state.alerts.has(SYS), "nor mid-scan");
+  ctx.onCardDoneEvent(doneEv("quiet"));
+  assert.ok(!state.alerts.has(SYS), "a finished calmer verdict clears it");
+  assert.strictEqual(beeps(), 1, "the re-scan was not new: no beep");
+});
+
+test("a re-scan's start hides the previous scan's unresolved names", () => {
   const { ctx, state } = streamApp();
-  let beeps = 0;
-  ctx.beep = () => { beeps++; };
-  state.settings = { alert_sound: true };
-  const scan1 = { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" };
-  const scan2 = { submitted_by: "u1", created_at: "2026-12-11T10:04:00Z" };
-  ctx.onCardEvent(cardEv(withVerdict("caution", { rows: [row({ level: "caution" })], scan: scan1 })));
-  const memory = JSON.stringify([...state.raisedMemory.get(30002813).levels]);
-
-  ctx.onCardEvent(cardEv(withVerdict("danger", { partial: true, rows: [row({ level: "high" })], scan: scan2 }), { raised: true }));
-  assert.strictEqual(beeps, 0, "a partial danger card is silent");
-  assert.strictEqual(JSON.stringify([...state.raisedMemory.get(30002813).levels]), memory, "raised memory untouched");
-  assert.strictEqual(state.cards.get(30002813).raisedFrom.size, 0);
-  assert.strictEqual(app.shouldAlert({ card: withVerdict("danger", { partial: true }), isNew: true, raised: true }, { alert_sound: true }), false);
-
-  ctx.onCardEvent(cardEv(withVerdict("danger", { rows: [row({ level: "high" })], scan: scan2 }), { raised: true }));
-  assert.strictEqual(beeps, 1, "the final card alerts");
-  assert.strictEqual(JSON.stringify([...state.cards.get(30002813).raisedFrom]), JSON.stringify([[1, "caution"]]));
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardDoneEvent(doneEv("quiet", { unresolved: ["Typo Name"] }));
+  assert.deepStrictEqual([...state.cards.get(SYS).unresolved], ["Typo Name"]);
+  ctx.onCardStartEvent(startEv({}, { id: 12, created_at: "2026-12-15T10:05:00Z" }));
+  assert.strictEqual(state.cards.get(SYS).unresolved.length, 0);
+  assert.ok(!app.renderDetail(state.cards.get(SYS), detailOpts()).includes("Typo Name"));
 });
 
-test("a new system's final card still counts as new after its partial card", () => {
+test("scan_failed shows the stopped text in place of the bar and keeps the rows", () => {
   const { ctx, state } = streamApp();
-  let beeps = 0;
-  ctx.beep = () => { beeps++; };
-  state.settings = { alert_sound: true };
-  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, partial: true, rows: [row()] })));
-  assert.strictEqual(beeps, 0);
-  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, rows: [row()] })));
-  assert.strictEqual(beeps, 1, "new danger system alerts once its final card arrives");
-  ctx.onCardEvent(cardEv(withVerdict("danger", { system_id: 7, rows: [row()] })));
-  assert.strictEqual(beeps, 1, "a re-send is not new");
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardRowsEvent(rowsEv([keyed()], "danger", 1));
+  assert.ok(state.progress.has(SYS));
+  ctx.onScanFailedEvent(JSON.stringify({ system_id: SYS, reason: "name lookup at CCP failed" }));
+  const c = state.cards.get(SYS);
+  assert.strictEqual(c.rows.length, 1, "rows scored so far stay");
+  assert.strictEqual(c.result.verdict.level, "danger", "the tile keeps its worst-so-far level");
+  assert.ok(!state.progress.has(SYS), "no endless spinner");
+  const tile = app.renderTile(c, { selected: false });
+  assert.ok(tile.includes("Scan stopped: name lookup at CCP failed") && !tile.includes('class="prog'), tile);
+  const detail = app.renderDetail(c, detailOpts());
+  assert.ok(detail.includes("Scan stopped: name lookup at CCP failed") && !detail.includes("to go"), detail);
+  assert.ok(app.renderDetail(withVerdict("quiet", { failed: "<x>" }), detailOpts()).includes("Scan stopped: &lt;x&gt;"), "the reason is escaped");
+  ctx.onCardStartEvent(startEv({}, { id: 12, created_at: "2026-12-15T10:05:00Z" }));
+  assert.ok(!state.cards.get(SYS).failed, "a new scan clears the failure");
 });
 
-test("scan progress is kept per system and cleared by the final card or after 60 s", () => {
+test("progress: names lookup until the first batch, then scoring; done clears it", () => {
   const { ctx, state } = streamApp();
-  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "names", done: 0, total: 3120 }));
-  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "names", done: 500, total: 1200 }));
-  let p = state.progress.get(7);
+  ctx.onCardStartEvent(startEv({ total: 1738 }));
+  assert.strictEqual(state.progress.get(SYS).stage, "scoring");
+  ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 0, total: 1738 }));
+  ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 250, total: 1738 }));
+  let p = state.progress.get(SYS);
   assert.strictEqual(p.stage, "names");
-  assert.strictEqual(p.done, 500);
-  assert.strictEqual(p.names, 3120, "the capsuleer count comes from the first report");
+  assert.strictEqual(p.done, 250);
   ctx.onProgressEvent("not json");
-  ctx.onCardEvent(cardEv(withVerdict("quiet", { system_id: 7, partial: true })));
-  assert.ok(state.progress.has(7), "a partial card keeps the progress");
-  ctx.onProgressEvent(JSON.stringify({ system_id: 7, stage: "history", done: 0, total: 0 }));
-  ctx.onCardEvent(cardEv(withVerdict("quiet", { system_id: 7 })));
-  assert.ok(!state.progress.has(7), "the final card clears it");
+  ctx.onCardRowsEvent(JSON.stringify({ system_id: SYS, rows: [keyed()], verdict: { level: "danger" }, groups: [], scored: 100, total: 1738 }));
+  p = state.progress.get(SYS);
+  assert.deepStrictEqual([p.stage, p.done, p.total], ["scoring", 100, 1738]);
+  ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 500, total: 1738 }));
+  assert.strictEqual(state.progress.get(SYS).stage, "scoring", "names lookup after the first batch does not take the bar back");
+  ctx.onCardDoneEvent(doneEv("danger"));
+  assert.ok(!state.progress.has(SYS), "card_done clears it");
+  assert.strictEqual(state.scanDone.id, SYS, "the corner says the scan is done");
 
-  const map = new Map([[1, { stage: "names", done: 1, total: 2, names: 2, at: 1000 }], [2, { stage: "history", done: 0, total: 0, names: 2, at: 50000 }]]);
+  const map = new Map([[1, { stage: "names", done: 1, total: 2, names: 2, at: 1000 }], [2, { stage: "scoring", done: 0, total: 2, names: 2, at: 50000 }]]);
   assert.strictEqual(app.pruneProgress(map, 61000), true);
   assert.deepStrictEqual([...map.keys()], [2], "60 s without news drops it");
   assert.strictEqual(app.pruneProgress(map, 61000), false);
   ctx.onProgressEvent(JSON.stringify({ system_id: 9, stage: "names", done: 0, total: 3 }));
   ctx.onStreamOpen();
   assert.strictEqual(state.progress.size, 0, "a reopened stream starts without progress");
+});
+
+test("a reconnect snapshot of a card still scanning shows its progress; a finished one clears it", () => {
+  const { ctx, state } = streamApp();
+  ctx.onStreamOpen();
+  ctx.onCardEvent(cardEv(withVerdict("danger", { scanning: true, scored: 620, total: 1738, rows: [keyed()], scan: { id: 11 } })));
+  const p = state.progress.get(SYS);
+  assert.deepStrictEqual([p.stage, p.done, p.total], ["scoring", 620, 1738]);
+  const html = app.renderDetail(state.cards.get(SYS), detailOpts({ progress: p }));
+  assert.ok(html.includes("Scoring 620 / 1,738") && html.includes("… 620 scored, 1,118 to go"), html);
+  ctx.onCardEvent(cardEv(withVerdict("danger", { rows: [keyed()], scan: { id: 11 } })));
+  assert.ok(!state.progress.has(SYS), "a finished snapshot clears the progress");
+});
+
+test("tabTitle and the danger corner cope with a floored danger verdict that names nobody", () => {
+  const floored = withVerdict("danger", { rows: [row({ level: "low", hunter: false })] });
+  assert.strictEqual(app.tabTitle([floored]), "⚠ DANGER · Tama");
+  const oneHigh = withVerdict("danger", { rows: [row()] });
+  assert.strictEqual(app.tabTitle([oneHigh]), "⚠ 1 HIGH · Tama", "falls back to the high rows");
+  const corner = app.renderDangerAlerts([floored]);
+  assert.ok(corner.includes("<b>Tama</b>") && !corner.includes("da-names"), corner);
 });
 
 test("the progress bar's stripes stop for reduced motion", () => {
@@ -955,8 +1018,6 @@ test("a system that sets off the sound is alerted until opened, calmed or expire
   state.settings = { alert_sound: true };
   const send = (level, extra) => ctx.onCardEvent(JSON.stringify({ system_id: 30002813, card: withVerdict(level, extra), raised: false }));
   const expire = () => ctx.onExpiredEvent(JSON.stringify({ system_id: 30002813 }));
-  send("danger", { partial: true });
-  assert.strictEqual(state.alerts.size, 0, "a partial card does not alert");
   send("danger");
   assert.ok(state.alerts.has(30002813));
   ctx.selectSystem(30002813);

@@ -494,10 +494,13 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .m-caution { background: var(--caution-edge); }
 .m-unknown { background: var(--unknown-edge); }
 .m-low { background: #2a4a3d; }
-.m-pending { background: var(--line-2); }
 
-/* scan progress: a slim bar with its words, on the tile and atop the detail */
+/* scan progress: a slim bar with its words, on the tile and atop the detail;
+   a scan that stopped says why in its place */
 .tile > .t-prog { display: block; margin-top: 7px; }
+.stop-l { display: block; font-size: 12px; color: var(--danger); }
+.d-prog.d-stopped { border-color: var(--danger-line); background: var(--danger-tint); }
+.d-stopped .stop-l { font-size: 14px; }
 .prog { display: block; height: 3px; background: var(--line); overflow: hidden; }
 .prog i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .prog-busy i {
@@ -532,7 +535,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
   .tiles-collapsed .t-sys { max-width: 100%; font-size: 13px; letter-spacing: .02em; }
   .tiles-collapsed .t-top .badge { margin: 0; padding: 2px 4px; font-size: 10px; letter-spacing: .04em; }
   .tiles-collapsed .t-space, .tiles-collapsed .t-head, .tiles-collapsed .t-drv, .tiles-collapsed .mix, .tiles-collapsed .t-meta, .tiles-collapsed .tile .sec { display: none; }
-  .tiles-collapsed .prog-l { display: none; }
+  .tiles-collapsed .prog-l, .tiles-collapsed .stop-l { display: none; }
 }
 @media (min-width: 1181px) and (max-width: 1500px) {
   .app.tiles-collapsed { grid-template-columns: 300px 78px minmax(0, 1fr); }
@@ -595,8 +598,6 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .s-caution .n { color: var(--caution); }
 .s-unknown .n { color: var(--unknown); }
 .s-low .n { color: #8fb8a3; }
-.s-pending .n { color: var(--muted); }
-.strip.strip-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .mixbar { grid-column: 1 / -1; display: flex; height: 4px; gap: 1px; }
 
 .note { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 0; padding: 6px 12px; font-size: 13.5px; border: 1px solid var(--line); }
@@ -645,9 +646,8 @@ a.p-name:hover { color: var(--accent); }
 tr.row-high td:first-child { box-shadow: inset 3px 0 0 var(--danger-edge); }
 tr.row-caution td:first-child { box-shadow: inset 3px 0 0 var(--caution-edge); }
 tr.row-unknown td:first-child { box-shadow: inset 3px 0 0 var(--unknown-edge); }
-/* a name still being looked up: dim, no threat badge */
-tr.row-pending .p-name { color: var(--muted); font-weight: 400; }
-.lvl-pending { display: inline-block; min-width: 64px; padding: 2px 6px; text-align: center; font: italic 500 12px/1 var(--ui); color: var(--placeholder); border: 1px dashed var(--line-2); }
+/* while a scan runs: how many names are still to score, under the rows */
+.tbl-wrap tr.to-go td { padding: 8px 12px; color: var(--muted); font-style: italic; font-variant-numeric: tabular-nums; }
 /* freshly worsened row: red tint that settles after a few seconds, never yellow-on-black */
 tr.raised td { background: rgba(255, 106, 95, .13); animation: settle 6s ease-out forwards; }
 tr.raised td:first-child { box-shadow: inset 5px 0 0 var(--danger); }
@@ -835,8 +835,8 @@ b.kb-conf-high { color: var(--text); }
   .b-headline { font-size: 20px; }
 }
 @media (max-width: 520px) {
-  .strip, .strip.strip-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat:nth-child(3), .stat:nth-child(5) { border-left: 0; }
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; }
   .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
 }
 

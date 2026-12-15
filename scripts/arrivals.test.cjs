@@ -105,16 +105,14 @@ test("alertReason: danger, raised, arrival, or nothing", () => {
   assert.strictEqual(app.alertReason({ card: d, raised: true }), "raised");
   assert.strictEqual(app.alertReason({ card: d, arrival: true }), "arrival");
   assert.strictEqual(app.alertReason({ card: d }), "");
-  assert.strictEqual(app.alertReason({ card: card({ partial: true }), isNew: true, arrival: true }), "");
   const caution = card({ result: { verdict: { level: "caution" } } });
   assert.strictEqual(app.alertReason({ card: caution, isNew: true }), "");
   assert.strictEqual(app.alertReason({ card: caution, arrival: true }), "arrival", "an arrival alerts whatever the verdict");
 });
 
-test("dangerousArrivals lists arrived High rows of a compared final card", () => {
+test("dangerousArrivals lists arrived High rows of a compared card", () => {
   const c = card({ compared: true, arrived: ["bob", "Amy"], rows: [high("Bob", 1), row({ name: "Amy", level: "caution" }), high("Old", 3)] });
   assert.deepStrictEqual(app.dangerousArrivals(c).map((r) => r.name), ["Bob"]);
-  assert.strictEqual(app.dangerousArrivals({ ...c, partial: true }).length, 0);
   assert.strictEqual(app.dangerousArrivals({ ...c, compared: false }).length, 0);
 });
 
@@ -124,8 +122,6 @@ test("a High arrival in a system already at danger alerts once per scan", () => 
   ctx.onCardEvent(ev(first));
   assert.strictEqual(beeps(), 1, "new danger system");
   const second = card({ compared: true, arrived: ["Bob"], rows: [high("Old", 3), high("Bob", 1)], scan: { id: 2, created_at: "2026-12-11T10:01:00Z" } });
-  ctx.onCardEvent(ev({ ...second, partial: true }));
-  assert.strictEqual(beeps(), 1, "partial card waits");
   ctx.onCardEvent(ev(second));
   assert.strictEqual(beeps(), 2, "dangerous arrival alerts though the system was already danger");
   assert.ok(state.alerts.has(30002813), "corner alert");
@@ -136,6 +132,40 @@ test("a High arrival in a system already at danger alerts once per scan", () => 
   state.settleUntil = 0; // settled
   ctx.onCardEvent(ev(second)); // a later re-score of the same scan
   assert.strictEqual(beeps(), 2, "a resend after reconnect does not alert again");
+});
+
+test("a High arrival in a batch alerts once per scan, also across a reconnect snapshot", () => {
+  const { ctx, state, beeps } = streamApp();
+  ctx.onCardEvent(ev(card({ rows: [high("Old", 3)], scan: { id: 1 } })));
+  assert.strictEqual(beeps(), 1, "new danger system");
+  const start = { system_id: 30002813, card: { system_id: 30002813, system_name: "Tama", compared: true, arrived: ["Bob", "Cy"], left: [], total: 3, scanning: true }, scan: { id: 2 } };
+  const batch = (rows, scored) => JSON.stringify({ system_id: 30002813, rows: rows.map((r) => ({ key: r.name.toLowerCase(), ...r })), verdict: { level: "danger", driving: [] }, groups: [], scored, total: 3, raised: false });
+  ctx.onCardStartEvent(JSON.stringify(start));
+  ctx.onCardRowsEvent(batch([high("Bob", 1)], 1));
+  assert.strictEqual(beeps(), 2, "a dangerous arrival alerts though the system was already danger");
+  ctx.onCardRowsEvent(batch([high("Bob", 1)], 1));
+  assert.strictEqual(beeps(), 2, "the same capsuleer re-sent does not alert again");
+  ctx.onStreamOpen();
+  ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob", "Cy"], rows: [high("Old", 3), high("Bob", 1)], scan: { id: 2 } })));
+  state.settleUntil = 0;
+  ctx.onCardEvent(ev(card({ compared: true, arrived: ["Bob", "Cy"], rows: [high("Old", 3), high("Bob", 1)], scan: { id: 2 } })));
+  assert.strictEqual(beeps(), 2, "a snapshot of the same scan after a reconnect does not alert again");
+  ctx.onCardStartEvent(JSON.stringify(start));
+  ctx.onCardRowsEvent(batch([high("Bob", 1)], 1));
+  assert.strictEqual(beeps(), 2, "nor its card_start and rows again");
+  ctx.onCardRowsEvent(batch([high("Cy", 4)], 2));
+  assert.strictEqual(beeps(), 3, "another dangerous arrival of the same scan does");
+});
+
+test("a first-scan batch that is both new danger and an arrival alerts once; the arrival never again", () => {
+  const { ctx, beeps } = streamApp();
+  const start = { system_id: 5, card: { system_id: 5, system_name: "P", compared: true, arrived: ["Bob"], left: [], total: 2, scanning: true }, scan: { id: 9 } };
+  const batch = (rows, scored) => JSON.stringify({ system_id: 5, rows: rows.map((r) => ({ key: r.name.toLowerCase(), ...r })), verdict: { level: "danger", driving: [] }, groups: [], scored, total: 2, raised: false });
+  ctx.onCardStartEvent(JSON.stringify(start));
+  ctx.onCardRowsEvent(batch([high("Bob", 1)], 1));
+  assert.strictEqual(beeps(), 1);
+  ctx.onCardRowsEvent(batch([high("Bob", 1), row({ name: "Amy", character_id: 2 })], 2));
+  assert.strictEqual(beeps(), 1, "Bob re-sent in a later batch (e.g. a fleet regrouping) is not an arrival again");
 });
 
 test("a Caution arrival does not alert; the settle window mutes arrivals", () => {
@@ -257,13 +287,6 @@ test("a revoked notification permission stops corner alerts with sound off", () 
   assert.strictEqual(notifyApp({ permission: "denied" }).ctx.notifyActive(), false);
   assert.strictEqual(notifyApp({ api: false }).ctx.notifyActive(), false);
   assert.strictEqual(notifyApp().ctx.notifyActive(), true);
-});
-
-test("a pending row on a partial card is tagged NEW too", () => {
-  const html = app.renderRow({ character_id: 0, name: "Bob Hunter", pending: true }, undefined, {}, { arrived: new Set(["bob hunter"]) });
-  assert.match(html, /class="row-pending"/);
-  assert.match(html, /Bob Hunter<\/span><span class="tag tag-new"/);
-  assert.doesNotMatch(app.renderRow({ name: "Amy", pending: true }, undefined, {}, { arrived: new Set(["bob hunter"]) }), /tag-new/);
 });
 
 test("the sound switch says dangerous arrivals sound too", () => {
