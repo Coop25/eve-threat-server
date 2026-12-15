@@ -1140,3 +1140,66 @@ test("the row menu button shows on touch screens", () => {
   const blocks = css.match(/@media \(hover: none\) \{[\s\S]*?\n\}/g) || [];
   assert.ok(blocks.some((b) => /\.row-menu \{[^}]*opacity: 1/.test(b)), "no hover-none rule shows .row-menu");
 });
+
+test("a stopped scan never calls the capsuleers it scored all low threat", () => {
+  const lows = Array.from({ length: 300 }, (_, i) => row({ character_id: i + 1, name: "L" + i, level: "low", hunter: false }));
+  const c = withVerdict("quiet", { failed: "took longer than 2 minutes", scanning: false, scored: 300, total: 1738, rows: lows });
+  const tile = app.renderTile(c, { selected: false });
+  assert.ok(!tile.includes("all low threat"), tile);
+  assert.ok(tile.includes("300 capsuleers scored"), tile);
+  assert.ok(tile.includes("1,738 capsuleers</span></span>"), "the tile counts everyone in local");
+  const html = app.renderDetail(c, detailOpts({ showLow: false }));
+  assert.ok(!html.includes("low threat.</td>"), "no all-clear line for a stopped scan");
+  assert.ok(html.includes("<b>1,738</b> capsuleers") && html.includes("1,738 in local, worst first"), "header counts the scan's names");
+  assert.ok(html.includes("… 300 scored, 1,438 not scored"), html);
+  assert.ok(!html.includes("to go"), "it is not still going");
+});
+
+test("a re-scan's tile counts the capsuleers scored so far, not the rows carried over", () => {
+  const carried = Array.from({ length: 5 }, (_, i) => row({ character_id: i + 1, name: "L" + i, level: "low", hunter: false }));
+  const c = withVerdict("quiet", { scanning: true, scored: 2, total: 6, rows: carried });
+  assert.ok(app.renderTile(c, { selected: false }).includes("2 capsuleers so far"));
+});
+
+test("a stopped scan's tile shows a mark that stays in the collapsed column", () => {
+  const c = withVerdict("quiet", { failed: "x", rows: [] });
+  const tile = app.renderTile(c, { selected: false });
+  assert.ok(tile.includes('class="stop-dot"'), tile);
+  assert.ok(!app.renderTile(withVerdict("quiet"), { selected: false }).includes("stop-dot"), "only when stopped");
+  const css = fs.readFileSync(path.resolve(__dirname, "../static/styles.css"), "utf8");
+  assert.ok(/\.tiles-collapsed \.stop-dot\s*\{[^}]*display:\s*block/.test(css), "shown in the collapsed column");
+});
+
+test("a re-score that changes only rows marks the capsuleer who rose as raised", () => {
+  const { ctx, state } = streamApp();
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardRowsEvent(rowsEv([keyed(), keyed({ name: "Cy", character_id: 5, level: "low", hunter: false })], "danger", 2));
+  ctx.onCardDoneEvent(doneEv("danger"));
+  assert.strictEqual(state.cards.get(SYS).raisedFrom.size, 0);
+  ctx.onCardRowsEvent(rowsEv([keyed({ name: "Cy", character_id: 5, level: "caution", hunter: false })], "danger", 2));
+  assert.strictEqual(state.cards.get(SYS).raisedFrom.get(5), "low", "▲ Raised from low");
+});
+
+test("a scan after a stopped first scan of a system still alerts on danger", () => {
+  const { ctx, state, beeps } = soundApp();
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardRowsEvent(rowsEv([keyed({ level: "low", hunter: false })], "quiet", 1));
+  ctx.onScanFailedEvent(JSON.stringify({ system_id: SYS, reason: "name lookup at CCP failed" }));
+  ctx.onCardStartEvent(startEv({}, { id: 12, submitted_by: "u1", created_at: "2026-12-15T10:05:00Z" }));
+  ctx.onCardRowsEvent(rowsEv([keyed({ name: "Zed Hunter", character_id: 9 })], "danger", 1));
+  assert.strictEqual(beeps(), 1, "the hunter the stopped scan never scored alerts");
+  assert.ok(state.alerts.has(SYS));
+  ctx.onCardDoneEvent(doneEv("danger"));
+  ctx.onCardStartEvent(startEv({}, { id: 13, submitted_by: "u1", created_at: "2026-12-15T10:10:00Z" }));
+  ctx.onCardRowsEvent(rowsEv([keyed({ name: "Zed Hunter", character_id: 9 })], "danger", 1));
+  assert.strictEqual(beeps(), 1, "a finished scan on screen: the next one is not new");
+});
+
+test("the first names report does not take the bar back from scoring", () => {
+  const { ctx, state } = streamApp();
+  ctx.onCardStartEvent(startEv({ total: 1738 }));
+  ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 0, total: 1738 }));
+  assert.strictEqual(state.progress.get(SYS).stage, "scoring", "every name may be cached: scoring 0 / N stays");
+  ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 250, total: 1738 }));
+  assert.strictEqual(state.progress.get(SYS).stage, "names", "a real lookup report shows");
+});

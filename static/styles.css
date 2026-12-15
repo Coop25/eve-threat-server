@@ -499,6 +499,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
    a scan that stopped says why in its place */
 .tile > .t-prog { display: block; margin-top: 7px; }
 .stop-l { display: block; font-size: 12px; color: var(--danger); }
+.stop-dot { display: none; }
 .d-prog.d-stopped { border-color: var(--danger-line); background: var(--danger-tint); }
 .d-stopped .stop-l { font-size: 14px; }
 .prog { display: block; height: 3px; background: var(--line); overflow: hidden; }
@@ -536,6 +537,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
   .tiles-collapsed .t-top .badge { margin: 0; padding: 2px 4px; font-size: 10px; letter-spacing: .04em; }
   .tiles-collapsed .t-space, .tiles-collapsed .t-head, .tiles-collapsed .t-drv, .tiles-collapsed .mix, .tiles-collapsed .t-meta, .tiles-collapsed .tile .sec { display: none; }
   .tiles-collapsed .prog-l, .tiles-collapsed .stop-l { display: none; }
+  .tiles-collapsed .stop-dot { display: block; width: 8px; height: 8px; margin: 2px auto 0; border-radius: 50%; background: var(--danger); }
 }
 @media (min-width: 1181px) and (max-width: 1500px) {
   .app.tiles-collapsed { grid-template-columns: 300px 78px minmax(0, 1fr); }

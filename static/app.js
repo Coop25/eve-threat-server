@@ -1286,11 +1286,13 @@ function onProgressEvent(data) {
   const ev = parseSystemEvent(data);
   if (!ev) return;
   const prev = state.progress.get(ev.system_id);
-  if (prev && prev.rows) {
+  const done = Number(ev.done) || 0;
+  // After the first batch, or before any name was looked up (every name may
+  // be cached), the scoring bar stays.
+  if (prev && (prev.rows || (prev.stage === "scoring" && ev.stage === "names" && done === 0))) {
     state.progress.set(ev.system_id, { ...prev, at: Date.now() }); // still busy
     return;
   }
-  const done = Number(ev.done) || 0;
   const total = Number(ev.total) || 0;
   const names = ev.stage === "names" && done === 0 ? total : prev ? prev.names : total;
   state.progress.set(ev.system_id, { stage: String(ev.stage || ""), done, total, names, rows: false, at: Date.now() });
@@ -1308,7 +1310,9 @@ function onCardStartEvent(data) {
   if (!ev || !ev.card) return;
   const id = ev.system_id;
   const prev = state.cards.get(id);
-  const firstSight = !prev && !state.scanAlerts.has(id);
+  // A first scan that stopped leaves the system new: the next scan may find
+  // the danger it never scored.
+  const firstSight = (!prev && !state.scanAlerts.has(id)) || Boolean(prev && prev.firstSight && prev.failed);
   scanAlertMemory(id, ev.scan);
   const card = applyStart(prev, ev);
   card.system_id = id;
@@ -1349,6 +1353,9 @@ function onCardRowsEvent(data) {
   if (card.scanning) {
     const total = Number(ev.total) || 0;
     state.progress.set(id, { stage: "scoring", done: Number(ev.scored) || 0, total, names: total, rows: true, at: Date.now() });
+  } else {
+    // A re-score that changed rows alone: who rose is marked raised.
+    card.raisedFrom = trackRaised(state.raisedMemory, card);
   }
   showCard(card, { alert: markAlert(id, reason), reason });
 }

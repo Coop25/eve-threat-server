@@ -160,13 +160,13 @@ function systemName(card) {
 
 /**
  * How many capsuleers are in local: the scan's distinct names while it is
- * still being scored (not all have rows yet), else the rows.
+ * still being scored or after it stopped (not all have rows), else the rows.
  * @param {any} card
  * @returns {number}
  */
 function inLocal(card) {
   const rows = (card.rows || []).length;
-  return card.scanning ? Math.max(rows, Number(card.total) || 0) : rows;
+  return card.scanning || card.failed ? Math.max(rows, Number(card.total) || 0) : rows;
 }
 
 /**
@@ -197,12 +197,15 @@ function progressText(p) {
 }
 
 /**
- * Why a scan stopped, in place of its progress bar.
+ * Why a scan stopped, in place of its progress bar; with dot, a mark that
+ * stays when a collapsed tile column hides the words.
  * @param {any} reason
  * @param {string} cls wrapper class
+ * @param {boolean} [dot]
  */
-function stoppedLine(reason, cls) {
-  return '<span class="' + cls + '"><span class="stop-l">Scan stopped: ' + escapeHtml(reason) + "</span></span>";
+function stoppedLine(reason, cls, dot) {
+  return '<span class="' + cls + '">' + (dot ? '<span class="stop-dot" title="Scan stopped" aria-hidden="true"></span>' : "") +
+    '<span class="stop-l">Scan stopped: ' + escapeHtml(reason) + "</span></span>";
 }
 
 /**
@@ -264,7 +267,9 @@ function renderTile(card, opts) {
   const drivers = drivingRows(card);
   let drv;
   if (drivers.length) drv = "<span>Driving </span>" + drivers.map((r) => escapeHtml(r.name)).join(", ");
-  else if (card.scanning) drv = "<span>" + plural(rows.length, "capsuleer") + " so far</span>";
+  else if (card.scanning) drv = "<span>" + plural(Number(card.scored) || 0, "capsuleer") + " so far</span>";
+  // A stopped scan left names unscored: never "all low threat".
+  else if (card.failed) drv = "<span>" + plural(Number(card.scored) || 0, "capsuleer") + " scored</span>";
   else if (counts.unknown) drv = "<span>" + plural(rows.length, "capsuleer") + ", " + counts.unknown + " unknown</span>";
   else drv = "<span>" + plural(rows.length, "capsuleer") + ", all low threat</span>";
   const by = scannedBy(card.scan, opts.meId);
@@ -284,7 +289,7 @@ function renderTile(card, opts) {
     '<span class="t-head">' + escapeHtml(v.headline) + "</span>" +
     '<span class="t-drv">' + drv + "</span>" +
     mixBar(counts, "mix", "span") +
-    (opts.progress ? progressBar(opts.progress, "t-prog") : card.failed ? stoppedLine(card.failed, "t-prog") : "") +
+    (opts.progress ? progressBar(opts.progress, "t-prog") : card.failed ? stoppedLine(card.failed, "t-prog", true) : "") +
     '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(inLocal(card), "capsuleer") + "</span></span>" +
     "</button></li>";
 }
@@ -632,20 +637,21 @@ function renderDetail(card, opts) {
   h += '<div class="tbl-bar"><h3>Capsuleers<span>' + thousands(local) + " in local, worst first</span></h3>" +
     '<label class="switch"><input type="checkbox" id="low-tg"' + (opts.showLow ? " checked" : "") + '><span class="tr" aria-hidden="true"></span>Show low threat (' + counts.low + ")</label></div>";
   h += '<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap"><table><thead><tr><th>Capsuleer</th><th>Corp / Alliance</th><th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-  // While a scan runs, the to-go line stands in: nobody is called all clear
-  // before every name is scored.
-  if (!card.scanning && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
-  else if (!card.scanning && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
+  // While a scan runs, or after it stopped, the to-go (not scored) line
+  // stands in: nobody is called all clear before every name is scored.
+  const partial = card.scanning || card.failed;
+  if (!partial && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
+  else if (!partial && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
   const extra = { systemName: sysName, now, arrived };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
   if (!opts.showLow && counts.low) {
     h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +
       (counts.low === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
   }
-  if (card.scanning) {
+  if (partial) {
     const scored = Number(card.scored) || 0;
     const toGo = Math.max(0, (Number(card.total) || 0) - scored);
-    h += '<tr class="to-go"><td colspan="6">… ' + thousands(scored) + " scored, " + thousands(toGo) + " to go</td></tr>";
+    h += '<tr class="to-go"><td colspan="6">… ' + thousands(scored) + " scored, " + thousands(toGo) + (card.scanning ? " to go" : " not scored") + "</td></tr>";
   }
   h += '</tbody></table></div><button type="button" class="below" id="below" hidden tabindex="-1"></button></div>';
   h += renderLeft(card);
