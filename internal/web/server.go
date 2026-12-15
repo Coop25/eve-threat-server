@@ -189,6 +189,8 @@ func (s *Server) routeAuth() {
 	s.mux.Handle("POST /api/admin/users", admin(s.handleAddUser))
 	s.mux.Handle("PATCH /api/admin/users/{id}", admin(s.handleUpdateUser))
 	s.mux.Handle("DELETE /api/admin/users/{id}", admin(s.handleRemoveUser))
+	s.mux.Handle("GET /api/admin/access-requests", admin(s.handleListAccessRequests))
+	s.mux.Handle("DELETE /api/admin/access-requests/{id}", admin(s.handleDismissAccessRequest))
 }
 
 func (s *Server) routeLive() {

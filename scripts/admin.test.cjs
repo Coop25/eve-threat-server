@@ -430,3 +430,18 @@ test("renderUsers links an EVE user's ID to zKillboard before they have signed i
   const html = ctx.renderUsers([{ user_id: "eve:2117654321", username: "", can_lookup: true }], {}, "x");
   assert.ok(html.includes('<a href="https://zkillboard.com/character/2117654321/" target="_blank" rel="noopener">eve:2117654321</a>'), html);
 });
+
+test("renderAccessRequests lists Discord and EVE sign-ins with Add and Dismiss", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  const html = ctx.renderAccessRequests([
+    { user_id: "eve:2117654321", username: "Some <Capsuleer>", provider: "eve", attempts: 3, last_seen_at: "2026-12-15T10:00:00Z" },
+    { user_id: "200000000000000002", username: "", provider: "discord", attempts: 1, last_seen_at: "2026-12-15T11:59:30Z" },
+  ], now);
+  assert.ok(html.includes('href="https://zkillboard.com/character/2117654321/"') && html.includes('target="_blank"'), html);
+  assert.ok(html.includes("Some &lt;Capsuleer&gt;") && !html.includes("<Capsuleer>"), html);
+  assert.ok(html.includes(">EVE<") && html.includes(">Discord<"), html);
+  assert.ok(html.includes("3 tries") && html.includes("2h ago") && html.includes("1 try") && html.includes("30s ago"), html);
+  assert.ok(html.includes('data-grant="eve:2117654321"') && html.includes('data-dismiss="200000000000000002"'), html);
+  assert.strictEqual(ctx.renderAccessRequests([], now), "");
+});

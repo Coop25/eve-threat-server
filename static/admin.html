@@ -46,6 +46,12 @@
       </section>
 
       <div class="adm-side">
+        <section class="block adm-reqs" aria-labelledby="req-h">
+          <div class="block-h"><h2 id="req-h">Waiting for access</h2><span id="req-count"></span></div>
+          <ul class="adm-req-list" id="req-rows"></ul>
+          <p class="adm-empty" id="req-empty" hidden>No one is waiting. People who sign in without access show up here.</p>
+        </section>
+
         <form class="block adm-add" id="add-user" aria-labelledby="add-h" novalidate autocomplete="off">
           <div class="block-h"><h2 id="add-h">Add a user</h2><span>by Discord or EVE ID</span></div>
           <div class="block-b">

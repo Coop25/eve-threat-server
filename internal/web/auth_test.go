@@ -272,41 +272,40 @@ func (e *env) newClient() *client {
 	return c
 }
 
-// login runs the OAuth dance as Discord user id and returns the callback response.
+// login runs the OAuth dance as Discord user id from /auth/login (which goes
+// straight to Discord when only Discord is configured) and returns the
+// callback response.
 func (c *client) login(id string) *http.Response {
-	c.e.t.Helper()
-	resp, err := c.Get(c.e.app.URL + "/auth/login")
-	if err != nil {
-		c.e.t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	loc, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || loc.Query().Get("state") == "" {
-		c.e.t.Fatalf("login redirect = %q", resp.Header.Get("Location"))
-	}
-	cb, err := c.Get(c.e.app.URL + "/auth/callback?code=" + id + "&state=" + loc.Query().Get("state"))
-	if err != nil {
-		c.e.t.Fatal(err)
-	}
-	_ = cb.Body.Close()
-	return cb
+	return c.oauthDance("/auth/login", "/auth/callback", id)
+}
+
+// loginDiscord is login started from /auth/discord, for envs that also
+// configure EVE (where /auth/login is the chooser page).
+func (c *client) loginDiscord(id string) *http.Response {
+	return c.oauthDance("/auth/discord", "/auth/callback", id)
 }
 
 // loginEVE runs the EVE OAuth dance as character charID (the fake token
 // endpoint treats the code as the character ID) and returns the callback
 // response.
 func (c *client) loginEVE(charID string) *http.Response {
+	return c.oauthDance("/auth/eve", "/auth/eve/callback", charID)
+}
+
+// oauthDance starts a login at start, then calls callback with code and the
+// state the start redirect carried.
+func (c *client) oauthDance(start, callback, code string) *http.Response {
 	c.e.t.Helper()
-	resp, err := c.Get(c.e.app.URL + "/auth/eve")
+	resp, err := c.Get(c.e.app.URL + start)
 	if err != nil {
 		c.e.t.Fatal(err)
 	}
 	_ = resp.Body.Close()
 	loc, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil || loc.Query().Get("state") == "" {
-		c.e.t.Fatalf("eve login redirect = %q", resp.Header.Get("Location"))
+		c.e.t.Fatalf("%s redirect = %q", start, resp.Header.Get("Location"))
 	}
-	cb, err := c.Get(c.e.app.URL + "/auth/eve/callback?code=" + charID + "&state=" + loc.Query().Get("state"))
+	cb, err := c.Get(c.e.app.URL + callback + "?code=" + code + "&state=" + loc.Query().Get("state"))
 	if err != nil {
 		c.e.t.Fatal(err)
 	}

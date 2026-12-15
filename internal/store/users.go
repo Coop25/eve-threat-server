@@ -99,7 +99,8 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 // AddUser creates the user (or resets an existing one's permissions) and
-// clears any re-add requirement. A new row starts one past the version
+// clears any re-add requirement and access request. A new row takes its name
+// and picture from the access request, when there is one. A new row starts one past the version
 // captured when the user was removed, so older tokens never validate. An
 // existing row's version is bumped so the change applies on the next request.
 func (s *Store) AddUser(ctx context.Context, userID string, canLookup, canManage bool) (User, error) {
@@ -114,8 +115,11 @@ func (s *Store) AddUser(ctx context.Context, userID string, canLookup, canManage
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	u, err := scanUser(tx.QueryRow(ctx, `
-		INSERT INTO app_users (user_id, can_lookup, can_manage_users, session_version)
-		VALUES ($1, $2, $3, COALESCE((SELECT session_version FROM app_user_readd_required WHERE user_id = $1), 0) + 1)
+		INSERT INTO app_users (user_id, username, avatar_url, can_lookup, can_manage_users, session_version)
+		VALUES ($1,
+			COALESCE((SELECT username FROM access_requests WHERE user_id = $1), ''),
+			COALESCE((SELECT avatar_url FROM access_requests WHERE user_id = $1), ''),
+			$2, $3, COALESCE((SELECT session_version FROM app_user_readd_required WHERE user_id = $1), 0) + 1)
 		ON CONFLICT (user_id) DO UPDATE
 		SET can_lookup = EXCLUDED.can_lookup,
 			can_manage_users = EXCLUDED.can_manage_users,
@@ -127,6 +131,9 @@ func (s *Store) AddUser(ctx context.Context, userID string, canLookup, canManage
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM app_user_readd_required WHERE user_id = $1`, id); err != nil {
 		return User{}, fmt.Errorf("clear re-add requirement: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM access_requests WHERE user_id = $1`, id); err != nil {
+		return User{}, fmt.Errorf("clear access request: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, fmt.Errorf("commit add user: %w", err)

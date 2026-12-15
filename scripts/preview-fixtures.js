@@ -362,6 +362,11 @@
   }
   const tokensOf = (id) => tokensByUser.get(id) || [];
 
+  // People who signed in without access (the admin page's "Waiting for access").
+  let accessRequests = [
+    { user_id: "eve:2117654321", username: "Vexa Morrow", avatar_url: "", provider: "eve", attempts: 3, first_seen_at: new Date(Date.now() - 86400000).toISOString(), last_seen_at: new Date(Date.now() - 7200000).toISOString() },
+    { user_id: "412345678901234567", username: "korrin", avatar_url: "", provider: "discord", attempts: 1, first_seen_at: new Date(Date.now() - 300000).toISOString(), last_seen_at: new Date(Date.now() - 300000).toISOString() },
+  ];
   const adminUsers = [
     { user_id: ME.user_id, username: ME.username, avatar_url: "", can_lookup: true, can_manage_users: true, is_super_admin: true, last_active_at: ago("12s") },
     { user_id: USERS[1].user_id, username: "Halvard", avatar_url: "", can_lookup: true, can_manage_users: true, is_super_admin: false, last_active_at: ago("40s") },
@@ -608,7 +613,7 @@
   function route(method, path, query, body) {
     let m;
     if (method === "GET" && path === "/api/me") {
-      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url, provider: "discord" }, permissions: { can_lookup: true, can_manage_users: true, is_super_admin: true } });
+      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url, provider: params.get("eve") === "1" ? "eve" : "discord" }, permissions: { can_lookup: true, can_manage_users: true, is_super_admin: true } });
     }
     if (path === "/api/me/settings") {
       if (method === "PUT") settings = Object.assign({}, settings, body);
@@ -672,12 +677,21 @@
     }
     if (method === "GET" && path === "/api/admin/health") return json(200, health());
     if (method === "GET" && path === "/api/admin/channels") return json(200, { channels: adminChannels() });
+    if (method === "GET" && path === "/api/admin/access-requests") return json(200, { requests: EMPTY ? [] : accessRequests });
+    if (method === "DELETE" && (m = /^\/api\/admin\/access-requests\/([^/]+)$/.exec(path))) {
+      const id = decodeURIComponent(m[1]);
+      accessRequests = accessRequests.filter((r) => r.user_id !== id);
+      return json(204);
+    }
     if (path === "/api/admin/users") {
       if (method === "GET") return json(200, { users: adminUsers });
       if (method === "POST") {
         if (!/^(?:\d{17,20}|(?:eve:)?[1-9]\d{7,9})$/.test(String(body.user_id || ""))) return json(400, { error: "user_id must be a Discord user ID (17 to 20 digits) or an EVE character ID" });
         if (adminUsers.some((u) => u.user_id === body.user_id)) return json(409, { error: "user already exists" });
         const u = { user_id: body.user_id, username: "", avatar_url: "", can_lookup: Boolean(body.can_lookup), can_manage_users: Boolean(body.can_manage_users), is_super_admin: false };
+        const req = accessRequests.find((r) => r.user_id === u.user_id || r.user_id === "eve:" + u.user_id);
+        if (req) Object.assign(u, { user_id: req.user_id, username: req.username, avatar_url: req.avatar_url });
+        accessRequests = accessRequests.filter((r) => r.user_id !== u.user_id);
         adminUsers.push(u);
         return json(201, u);
       }
