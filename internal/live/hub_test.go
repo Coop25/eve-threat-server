@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -169,7 +170,7 @@ func newFakeScorer() *fakeScorer {
 
 func (f *fakeScorer) NewStream(names []string, sys int32, set threat.Settings, base *scan.Card) CardStream {
 	f.checkUnlocked("NewStream")
-	fs := &fakeStream{f: f, names: names, sys: sys, set: set}
+	fs := &fakeStream{f: f, names: names, sys: sys, set: set, base: base}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bases = append(f.bases, base)
@@ -242,6 +243,11 @@ type fakeStream struct {
 	names []string
 	sys   int32
 	set   threat.Settings
+	// base floors the verdict while names are still unscored, as a real
+	// stream's does.
+	base *scan.Card
+	// onSnapshot, when set, runs at the start of every Snapshot.
+	onSnapshot func()
 
 	// Set by fakeScorer.script before the stream is used.
 	updates   []scan.Update // Run emits these (nil: one update scored by level)
@@ -354,9 +360,15 @@ func (fs *fakeStream) Refresh(_ context.Context, chars, corps, allies []int64, a
 
 func (fs *fakeStream) Snapshot() scan.Card {
 	fs.f.checkUnlocked("Snapshot")
+	if fs.onSnapshot != nil {
+		fs.onSnapshot()
+	}
 	fs.mu.Lock()
 	lvl, scored := fs.level, fs.scored
 	fs.mu.Unlock()
+	if b := fs.base; b != nil && scored < len(fs.names) && threat.Rank(b.Result.Verdict.Level) > threat.Rank(lvl) {
+		lvl = b.Result.Verdict.Level
+	}
 	c := scan.Card{SystemID: fs.sys, Scored: scored, Total: len(fs.names), Scanning: scored < len(fs.names)}
 	c.Result.Verdict.Level = lvl
 	if scored > 0 {
@@ -1701,4 +1713,165 @@ func TestRescoreNothingChangedSendsNothing(t *testing.T) {
 	waitRefreshes(t, src, 4)
 	none(t, a)
 	none(t, b)
+}
+
+// aliceRow is a changed row a re-score reports for Alice.
+func aliceRow(t *testing.T, src *fakeScorer) {
+	t.Helper()
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	src.refreshRows = []scan.Row{{Key: "alice", PilotScore: threat.PilotScore{CharacterID: 2, Name: "Alice", Resolved: true}}}
+}
+
+// A kill while no page is open is not scored for nobody, but a page that
+// connects later gets the snapshot, then the rows the kill changed.
+func TestReconnectAfterKillWithNoPageRefreshes(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	next(t, a)
+	a.Close()
+
+	aliceRow(t, src)
+	h.KillCommitted(killBy(2, 0, 0))
+	fc.Advance(5 * time.Second)
+	if n := src.refreshCount(); n != 0 {
+		t.Fatalf("re-scored %d times with no page open", n)
+	}
+
+	b := h.Subscribe("S", viewer("ub"), nil)
+	if ev := nextAny(t, b); ev.Type != EventCard || ev.Card == nil {
+		t.Fatalf("event = %+v, want the snapshot", ev)
+	}
+	ev := nextAny(t, b)
+	if ev.Type != EventCardRows || len(ev.Rows) != 1 || ev.Rows[0].Key != "alice" {
+		t.Fatalf("event = %+v, want card_rows with alice", ev)
+	}
+	none(t, b)
+	if got := fmt.Sprint(src.calls()); got != "[chars [2] corps [] allies [] all false]" {
+		t.Fatalf("refresh calls %s", got)
+	}
+}
+
+// A re-score while only pages of other settings are open re-scores theirs at
+// once; the view nobody has open is re-scored when a page of it connects.
+func TestRescoreOfViewWithoutPageWaitsForAPage(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	hs := threat.DefaultSettings()
+	hs.SpaceFilter = "highsec"
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", Viewer{UserID: "ub", Settings: hs}, nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	next(t, a)
+	next(t, b)
+	a.Close()
+
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.KillCommitted(killBy(2, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := next(t, b); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictCaution {
+		t.Fatalf("b's re-score = %+v", ev)
+	}
+	none(t, b)
+	if n := src.refreshCount(); n != 1 {
+		t.Fatalf("refreshes = %d, want b's alone", n)
+	}
+
+	c := h.Subscribe("S", viewer("uc"), nil)
+	if ev := nextAny(t, c); ev.Type != EventCard || ev.Card.Result.Verdict.Level != threat.VerdictQuiet {
+		t.Fatalf("event = %+v, want the quiet snapshot", ev)
+	}
+	if ev := nextAny(t, c); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictCaution {
+		t.Fatalf("event = %+v, want the caution re-score", ev)
+	}
+	none(t, c)
+}
+
+// A re-scan that starts while the previous scan is still running (or failed)
+// starts from that scan's card so far, which is floored by its own base: the
+// verdict never drops below the last finished one while the new scan runs.
+func TestRescanWhileOldScanRunsTakesItsBase(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	if ev := next(t, s); ev.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("first card = %+v", ev)
+	}
+
+	_, reached := gateFirst(src, "Alice", 0, false)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Alice", "Zed"))
+	}()
+	<-reached
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(2*time.Minute), "Carol"))
+	<-done
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if len(src.bases) != 3 {
+		t.Fatalf("bases = %v, want 3", src.bases)
+	}
+	if b := src.bases[2]; b == nil || b.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("third scan's base = %+v, want the running scan's danger card", b)
+	}
+}
+
+// A page that connects while batches keep landing during its snapshot stops
+// retaking it after a few tries and joins: it gets the batches from then on
+// and the rows so far.
+func TestSubscribeMidScanJoinsDespiteBusyStream(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	gate, reached := gateFirst(src, "Bob", 1, false)
+	var busy, snaps atomic.Int32
+	k := cardKey{"S", sysTama}
+	set := threat.DefaultSettings()
+	script := src.script
+	src.script = func(fs *fakeStream) {
+		script(fs)
+		fs.onSnapshot = func() {
+			snaps.Add(1)
+			if busy.Add(-1) < 0 {
+				busy.Store(0)
+				return
+			}
+			h.mu.Lock()
+			e := h.cards[k]
+			gen, v := e.gen, e.views[set]
+			h.mu.Unlock()
+			h.sendRows(k, gen, set, v, updateAt(threat.VerdictQuiet, 1, 2, "Bob"))
+		}
+	}
+	h.Subscribe("S", viewer("ua"), nil) // the scan's page
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Zed"))
+	}()
+	<-reached
+	busy.Store(10)
+	snaps.Store(0)
+	b := h.Subscribe("S", viewer("ub"), nil)
+	if ev := nextAny(t, b); ev.Type != EventCardStart {
+		t.Fatalf("event = %+v, want card_start", ev)
+	}
+	var bob bool
+	for !bob {
+		ev := nextAny(t, b)
+		if ev.Type != EventCardRows {
+			t.Fatalf("event = %+v, want card_rows", ev)
+		}
+		bob = len(ev.Rows) == 1 && ev.Rows[0].Key == "bob"
+	}
+	if n := snaps.Load(); n > 5 {
+		t.Fatalf("took the snapshot %d times, want a few", n)
+	}
+	busy.Store(0)
+	close(gate)
+	<-done
+	if ev := next(t, b); ev.Type != EventCardDone {
+		t.Fatalf("event = %+v, want card_done", ev)
+	}
 }

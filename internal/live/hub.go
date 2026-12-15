@@ -32,6 +32,10 @@ const (
 	// progressInterval is the least time between a scan's progress events
 	// (the name lookup); its last report, done == total, always goes out.
 	progressInterval = 250 * time.Millisecond
+	// snapshotTries is how often a page that connects mid-scan takes the
+	// view's snapshot again because a batch landed meanwhile, before it joins
+	// first and takes it after (see joinMidScanLocked).
+	snapshotTries = 3
 )
 
 // Event types.
@@ -206,7 +210,9 @@ type view struct {
 	done    bool       // Run finished
 	failed  bool       // Run failed (reason says why)
 	reason  string
-	stale   bool            // a re-score was asked for while running
+	// stale: a re-score was asked for while running (it runs after), or
+	// while no page had the view (it runs when a page opens it).
+	stale   bool
 	queued  rescore         // what that re-score reloads
 	waiters []*Subscription // pages to send card_start to once the stream exists
 	// result is the verdict and groups pages last got, to tell whether a
@@ -215,6 +221,9 @@ type view struct {
 	// version counts the batches and re-scores sent, so a snapshot taken
 	// without the lock is known to be current.
 	version uint64
+	// base is the stream whose card the view's stream starts from, for a
+	// newer scan made before the view's stream was.
+	base CardStream
 }
 
 // rescore is what a re-score reloads: the matched characters, corporations
@@ -509,7 +518,7 @@ func (h *Hub) subscribeCard(s *Subscription, k cardKey, gen uint64) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	set := s.viewer.Settings
-	for {
+	for try := 0; ; try++ {
 		if s.closed {
 			return false
 		}
@@ -526,8 +535,15 @@ func (h *Hub) subscribeCard(s *Subscription, k cardKey, gen uint64) bool {
 			v.waiters = append(v.waiters, s) // its stream is being made
 			return true
 		}
+		if try >= snapshotTries && !v.done && !v.failed {
+			if h.joinMidScanLocked(s, k, e, v) {
+				return !s.closed
+			}
+			continue // the scan ended meanwhile: send its card whole
+		}
 		// The snapshot is taken without the lock; it is sent only if the
-		// view sent nothing and did not end meanwhile (else it is taken again).
+		// view sent nothing and did not end meanwhile (else it is taken again,
+		// a few times: see joinMidScanLocked).
 		st, ver, done, failed := v.stream, v.version, v.done, v.failed
 		h.mu.Unlock()
 		card := st.Snapshot()
@@ -540,11 +556,16 @@ func (h *Hub) subscribeCard(s *Subscription, k cardKey, gen uint64) bool {
 			continue
 		}
 		switch {
-		case done:
-			h.sendSnapshotLocked(s, k, e, true, card)
-		case failed:
-			h.sendSnapshotLocked(s, k, e, false, card)
-			h.sendFailedLocked(s, k, gen, v.reason)
+		case done, failed:
+			h.sendSnapshotLocked(s, k, e, done, card)
+			if failed {
+				h.sendFailedLocked(s, k, gen, v.reason)
+			}
+			if v.stale && !v.running {
+				// Re-scores asked for while no page had the view: the
+				// page gets what they change after the snapshot.
+				h.refreshQueuedLocked(k, gen, set, v)
+			}
 		default:
 			// Mid-scan: the page joins the view's pages.
 			h.sendStartLocked(s, k, e, header)
@@ -552,6 +573,37 @@ func (h *Hub) subscribeCard(s *Subscription, k cardKey, gen uint64) bool {
 		}
 		return true
 	}
+}
+
+// joinMidScanLocked joins s to v's pages while v is still streaming and
+// batches keep landing while its snapshot is taken: card_start first, so the
+// page misses no batch, then the snapshot's rows (taken after joining, so it
+// has every row of the batches before; rows merge by key). It returns false
+// when v's scan finished before the snapshot was sent: the page got the end
+// without the rows so far. Called and returns with h.mu held; it releases it.
+func (h *Hub) joinMidScanLocked(s *Subscription, k cardKey, e *entry, v *view) bool {
+	st, gen := v.stream, e.gen
+	h.mu.Unlock()
+	header := st.Header()
+	h.mu.Lock()
+	if s.closed || !h.live(k, gen) || e.views[s.viewer.Settings] != v {
+		return true
+	}
+	if v.done || v.failed {
+		return false
+	}
+	h.sendStartLocked(s, k, e, header)
+	h.mu.Unlock()
+	card := st.Snapshot()
+	h.mu.Lock()
+	if s.closed || !h.live(k, gen) || e.views[s.viewer.Settings] != v {
+		return true
+	}
+	if sh := s.shown[k.system]; sh.gen != gen || sh.done {
+		return false
+	}
+	h.sendRowsLocked(s, k, scan.Update{Rows: card.Rows, Result: card.Result, Scored: card.Scored, Total: card.Total})
+	return true
 }
 
 // startViewLocked starts a view of the card for set, which no view has, with
@@ -578,7 +630,7 @@ func (h *Hub) openView(k cardKey, e *entry, v *view, st CardStream) {
 	header := st.Header()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	v.stream = st
+	v.stream, v.base = st, nil
 	if !h.live(k, e.gen) {
 		return
 	}
@@ -811,11 +863,18 @@ func (h *Hub) BeginScan(sc store.Scan) (publish func(ctx context.Context)) {
 	bases := make([]CardStream, len(sets))
 	for i, set := range sets {
 		if old != nil {
-			if ov := old.views[set]; ov != nil && ov.done {
-				bases[i] = ov.stream
+			// The old scan's card for set, finished or not (still running,
+			// stopped just now or failed): its card so far is floored by its
+			// own base, so the floor carries over. With no stream yet, the
+			// old view's own base.
+			if ov := old.views[set]; ov != nil {
+				bases[i] = ov.base
+				if ov.stream != nil {
+					bases[i] = ov.stream
+				}
 			}
 		}
-		views[i] = &view{running: true}
+		views[i] = &view{running: true, base: bases[i]}
 		for _, s := range targets {
 			if s.viewer.Settings == set {
 				views[i].waiters = append(views[i].waiters, s)
@@ -1121,8 +1180,10 @@ func (h *Hub) match(chars, corps, allies []int64) {
 	h.rescoreWhere(func(e *entry) (rescore, bool) { return e.matched(chars, corps, allies) })
 }
 
-// rescoreWhere adds what want returns to the re-score of each viewed card it
-// accepts, scheduling a debounced one when none is pending.
+// rescoreWhere adds what want returns to the re-score of each card it
+// accepts, scheduling a debounced one when none is pending. A card whose
+// session has no page open is not scored for nobody: its views are marked
+// stale, and re-scored when a page opens one (see subscribeCard).
 func (h *Hub) rescoreWhere(want func(*entry) (rescore, bool)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1130,11 +1191,15 @@ func (h *Hub) rescoreWhere(want func(*entry) (rescore, bool)) {
 		return
 	}
 	for k, e := range h.cards {
-		if len(h.subs[k.session]) == 0 {
-			continue
-		}
 		req, ok := want(e)
 		if !ok {
+			continue
+		}
+		if len(h.subs[k.session]) == 0 {
+			for _, v := range e.views {
+				v.stale = true
+				v.queued.add(req)
+			}
 			continue
 		}
 		e.queued.add(req)
@@ -1163,27 +1228,29 @@ func (h *Hub) rescoreAt(k cardKey, gen uint64, due time.Time) {
 	// Kills from here on schedule the next window.
 	req := e.queued
 	e.pending, e.queued = false, rescore{}
+	open := map[threat.Settings]bool{}
+	for s := range h.subs[k.session] {
+		open[s.viewer.Settings] = true
+	}
 	type job struct {
 		set threat.Settings
 		v   *view
+		req rescore
 	}
 	var jobs []job
-	seen := map[*view]bool{}
-	for _, s := range h.subsLocked(k.session) {
-		set := s.viewer.Settings
-		v := e.views[set]
-		if v == nil || seen[v] {
-			continue
-		}
-		seen[v] = true
+	for set, v := range e.views {
 		switch {
-		case v.running:
-			// Re-scored once its run or re-score ends.
+		case v.running, !open[set]:
+			// Re-scored once its run or re-score ends, or once a page of
+			// its settings opens it.
 			v.stale = true
 			v.queued.add(req)
 		case v.done || v.failed:
-			v.running = true
-			jobs = append(jobs, job{set, v})
+			// With what was queued while no page had it.
+			r := v.queued
+			r.add(req)
+			v.stale, v.queued, v.running = false, rescore{}, true
+			jobs = append(jobs, job{set, v, r})
 		}
 	}
 	ectx := e.ctx
@@ -1194,7 +1261,7 @@ func (h *Hub) rescoreAt(k cardKey, gen uint64, due time.Time) {
 	ctx, cancel := context.WithTimeout(ectx, scoreTimeout)
 	defer cancel()
 	for _, j := range jobs {
-		h.refreshView(ctx, k, gen, j.set, j.v, req)
+		h.refreshView(ctx, k, gen, j.set, j.v, j.req)
 	}
 }
 
