@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestObserveAndErrorLimit(t *testing.T) {
@@ -26,6 +27,16 @@ func TestObserveAndErrorLimit(t *testing.T) {
 	}
 	if n, ok := c.ErrorLimitRemain(); !ok || n != 87 {
 		t.Fatalf("remain %d %v", n, ok)
+	}
+	if n, ok := c.ErrorBudget(); !ok || n != 87 {
+		t.Fatalf("budget %d %v, want 87 within the window", n, ok)
+	}
+	c.Now = func() time.Time { return time.Now().Add(defaultErrorReset) }
+	if _, ok := c.ErrorBudget(); ok {
+		t.Fatal("budget must lapse once the error window resets (no reset header: 60s)")
+	}
+	if n, ok := c.ErrorLimitRemain(); !ok || n != 87 {
+		t.Fatalf("ErrorLimitRemain must keep the last value for metrics: %d %v", n, ok)
 	}
 	f.srv.Close()
 	_, _ = c.ResolveNames(context.Background(), []string{"Amy"})

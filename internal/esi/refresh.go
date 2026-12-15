@@ -164,7 +164,9 @@ func (r *Refresher) wait(failures int) time.Duration {
 // It returns how many characters it checked; 0 with no call when none are
 // due or ESI's error budget is low.
 func (r *Refresher) Wave(ctx context.Context) (int, error) {
-	if remain, ok := r.c.ErrorLimitRemain(); ok && remain < refreshErrorFloor {
+	// Only a reading from the current error window counts: an old low
+	// reading would stop the waves for good on a server nobody scans from.
+	if remain, ok := r.c.ErrorBudget(); ok && remain < refreshErrorFloor {
 		slog.Info("affiliation refresh: skipping a wave, ESI error budget is low", "remain", remain)
 		return 0, nil
 	}

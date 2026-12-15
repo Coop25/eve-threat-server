@@ -157,6 +157,42 @@ func TestRefresherSkipsWaveWhenErrorBudgetIsLow(t *testing.T) {
 	}
 }
 
+func TestRefresherRunsAgainOnceTheErrorWindowResets(t *testing.T) {
+	st := store.NewTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := st.SaveCharacters(ctx, []store.Character{{ID: 1, Name: "Old", CorporationID: 1, AffiliationCheckedAt: now.Add(-48 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	low := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if low {
+			w.Header().Set("X-ESI-Error-Limit-Remain", "20")
+			w.Header().Set("X-ESI-Error-Limit-Reset", "45")
+		}
+		_, _ = w.Write([]byte(`[{"character_id":1,"corporation_id":5,"alliance_id":0}]`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, testUA, nil)
+	clock := now
+	c.Now = func() time.Time { return clock }
+	// A scan's call leaves a low budget; then nothing calls ESI.
+	if _, err := c.Affiliations(ctx, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	low = false
+	r := NewRefresher(c, st, RefreshOptions{Batch: 10})
+	r.Now = func() time.Time { return clock }
+	clock = now.Add(44 * time.Second)
+	if n, err := r.Wave(ctx); n != 0 || err != nil {
+		t.Fatalf("inside the error window: wave = %d %v, want skipped", n, err)
+	}
+	clock = now.Add(45 * time.Second)
+	if n, err := r.Wave(ctx); n != 1 || err != nil {
+		t.Fatalf("after the window reset: wave = %d %v, want it to run", n, err)
+	}
+}
+
 func TestRefresherRunRecordsStatus(t *testing.T) {
 	st := store.NewTestStore(t)
 	ctx := context.Background()

@@ -58,6 +58,8 @@ type Client struct {
 	pauseUntil time.Time
 	remain     int
 	remainOK   bool
+	// remainUntil is when ESI's error window that remain belongs to resets.
+	remainUntil time.Time
 }
 
 // NewClient builds a client. A nil httpClient gets a default with a timeout.
@@ -143,20 +145,22 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 // remaining budget is below the floor.
 func (c *Client) noteErrorLimit(h http.Header) {
 	remain, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Remain"))
-	if err == nil {
-		c.mu.Lock()
-		c.remain, c.remainOK = remain, true
-		c.mu.Unlock()
-	}
-	if err != nil || remain >= errorLimitFloor {
+	if err != nil {
 		return
 	}
-	// A missing or unusable reset header still pauses, conservatively.
+	// A missing or unusable reset header counts as a full window,
+	// conservatively.
 	wait := defaultErrorReset
 	if reset, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Reset")); err == nil && reset > 0 {
 		wait = time.Duration(reset) * time.Second
 	}
 	until := c.Now().Add(wait)
+	c.mu.Lock()
+	c.remain, c.remainOK, c.remainUntil = remain, true, until
+	c.mu.Unlock()
+	if remain >= errorLimitFloor {
+		return
+	}
 	c.mu.Lock()
 	if until.After(c.pauseUntil) {
 		c.pauseUntil = until
@@ -170,6 +174,18 @@ func (c *Client) ErrorLimitRemain() (remain int, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.remain, c.remainOK
+}
+
+// ErrorBudget is ErrorLimitRemain while it still holds: ok is false once
+// ESI's error window it came from has reset (the budget is full again), and
+// before any response carried one.
+func (c *Client) ErrorBudget() (remain int, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.remainOK || !c.Now().Before(c.remainUntil) {
+		return 0, false
+	}
+	return c.remain, true
 }
 
 func (c *Client) observe(outcome string) {
