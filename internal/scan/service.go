@@ -165,7 +165,7 @@ func logScored(ctx context.Context, level slog.Level, names, cached, esiResolved
 	slog.Log(ctx, level, "scan: card scored", "names", names, "cached", cached, "esi_resolved", esiResolved,
 		"resolve", resolve.Round(time.Millisecond), "kill_query", t.killQuery.Round(time.Millisecond),
 		"entity_activity", t.entityActivity.Round(time.Millisecond), "gankers", t.gankers.Round(time.Millisecond),
-		"coverage", t.holes.Round(time.Millisecond), "entity_names", t.names.Round(time.Millisecond),
+		"coverage", t.holes.Round(time.Millisecond), "entity_names", t.names.Round(time.Millisecond), "entity_loads", t.entityLoads,
 		"scoring", t.scoring.Round(time.Millisecond))
 }
 
@@ -215,6 +215,8 @@ func (s *Service) attackerKills(ctx context.Context, kc *killCache, ids []int64,
 type buildTimings struct {
 	killQuery, scoring                    time.Duration
 	entityActivity, gankers, holes, names time.Duration
+	// entityLoads counts the corporation and alliance loads that queried.
+	entityLoads int
 }
 
 // header is a card with only its system filled in.
@@ -310,6 +312,7 @@ func (s *Service) loadEntities(ctx context.Context, ent *entityData, corpIDs, al
 	if len(corps) == 0 && len(alliances) == 0 {
 		return nil
 	}
+	t.entityLoads++
 	start := time.Now()
 	recent, err := s.entityRecent(ctx, corps, alliances, e.now)
 	if err != nil {
