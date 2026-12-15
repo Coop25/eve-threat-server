@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -215,5 +216,45 @@ func TestMeReportsProvider(t *testing.T) {
 	dc.login(userID)
 	if out := dc.mustStatus(200, "GET", "/api/me", ""); !strings.Contains(out, `"provider":"discord"`) {
 		t.Fatalf("discord me = %s, want provider discord", out)
+	}
+}
+
+// EVE accepts plain-http callbacks only for localhost, so on the LAN listener
+// EVE login is offered only when the page was opened as localhost.
+func TestEVEHiddenOnLANUnlessLocalhost(t *testing.T) {
+	e := newEnvWithEVE(t)
+	lan := httptest.NewServer(MarkLocal(NewServer(e.deps)))
+	t.Cleanup(lan.Close)
+	c := e.newClient()
+	get := func(host, path string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", lan.URL+path, nil)
+		req.Host = host
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+	port := strings.TrimPrefix(lan.URL, "http://127.0.0.1:")
+
+	// Opened by LAN address: Discord only, straight to it; the EVE start is off.
+	if r := get("127.0.0.1:"+port, "/auth/login"); r.StatusCode != 302 ||
+		!strings.HasPrefix(r.Header.Get("Location"), e.deps.Auth.AuthorizeURL) {
+		t.Fatalf("LAN-address login = %d -> %q, want straight to Discord", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := get("127.0.0.1:"+port, "/auth/eve"); r.StatusCode != 503 {
+		t.Fatalf("LAN-address /auth/eve = %d, want 503", r.StatusCode)
+	}
+
+	// Opened as localhost: both offered, EVE redirect built from that host.
+	if r := get("localhost:"+port, "/auth/login"); r.StatusCode != 200 {
+		t.Fatalf("localhost login = %d, want the chooser", r.StatusCode)
+	}
+	r := get("localhost:"+port, "/auth/eve")
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	if want := "http://localhost:" + port + "/auth/eve/callback"; r.StatusCode != 302 || loc.Query().Get("redirect_uri") != want {
+		t.Fatalf("localhost /auth/eve = %d -> %q, want redirect_uri %q", r.StatusCode, r.Header.Get("Location"), want)
 	}
 }

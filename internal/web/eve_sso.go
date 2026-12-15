@@ -25,10 +25,17 @@ func (a *authService) eveEnabled(r *http.Request) bool {
 }
 
 // eveRedirectURL is the EVE redirect_uri for this request: the configured
-// one, or on the LAN listener one built from the request's own Host.
+// one, or on the LAN listener one built from the request's own Host. EVE
+// accepts plain-http callbacks only for localhost, so on the LAN listener
+// opened by any other name it is "" and EVE login is not offered.
 func (a *authService) eveRedirectURL(r *http.Request) string {
 	if isLocal(r) {
-		return (&url.URL{Scheme: "http", Host: strings.TrimSpace(r.Host), Path: "/auth/eve/callback"}).String()
+		host := strings.TrimSpace(r.Host)
+		u := &url.URL{Scheme: "http", Host: host, Path: "/auth/eve/callback"}
+		if !strings.EqualFold(u.Hostname(), "localhost") {
+			return ""
+		}
+		return u.String()
 	}
 	return a.cfg.EVERedirectURL
 }
