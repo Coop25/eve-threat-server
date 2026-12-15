@@ -57,16 +57,16 @@
         <section class="block" aria-labelledby="ep-h">
           <div class="block-h"><h2 id="ep-h">Desktop app endpoint</h2><span>Read only</span></div>
           <div class="block-b">
-            <p class="hint">Paste this address and one of your tokens into the desktop app to send local here.</p>
+            <p class="hint">The <a href="https://github.com/Coop25/eve-threat-tray/releases" target="_blank" rel="noopener">Local Threat desktop app</a> sends local here when you copy it in EVE. Other programs need this address and one of your tokens.</p>
             <div class="copy-row">
               <label class="sr" for="endpoint">Desktop endpoint URL</label>
               <input id="endpoint" type="text" readonly>
               <button class="btn" type="button" id="copy-endpoint">Copy</button>
             </div>
             <ol class="steps" aria-label="Connecting the desktop app">
-              <li><span>Copy the <b>endpoint</b> above.</span></li>
               <li><span>Create a <b>token</b> for each PC that runs the app.</span></li>
-              <li><span>Paste both into the desktop app. Its scans show up on <a href="/">Scan</a> as yours.</span></li>
+              <li><span>Press <b>Copy for desktop app</b> next to the new token.</span></li>
+              <li><span>In the app, press <b>Connect from clipboard</b>, or type in this address and the token. Its scans show up on <a href="/">Scan</a> as yours.</span></li>
             </ol>
             <p class="hint pf-api-doc">Building your own client? <a href="https://github.com/Coop25/eve-threat-server/blob/master/docs/desktop-api.md" target="_blank" rel="noopener">Read the scan API docs</a>.</p>
           </div>
@@ -99,9 +99,10 @@
               </div>
               <div class="copy-row">
                 <code id="new-token" aria-label="New token"></code>
-                <button class="btn btn-primary" type="button" id="copy-token">Copy</button>
+                <button class="btn" type="button" id="copy-token">Copy</button>
                 <button class="btn" type="button" id="dismiss-token">Done</button>
               </div>
+              <button class="btn btn-primary btn-block" type="button" id="copy-desktop">Copy for desktop app</button>
             </div>
 
             <div class="pf-tbl-bar">

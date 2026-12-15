@@ -72,6 +72,16 @@ function renderPermissions(perms) {
 }
 
 /**
+ * What the Local Threat desktop app reads from the clipboard to connect.
+ * @param {string} endpoint
+ * @param {string} token
+ * @returns {string}
+ */
+function desktopConnectionString(endpoint, token) {
+  return "local-threat:v1:" + endpoint + "#" + token;
+}
+
+/**
  * @param {string} token
  * @param {string} name the name the token was created with
  */
@@ -155,6 +165,10 @@ async function startProfile() {
   });
   byId("copy-token").addEventListener("click", async () => {
     notify((await copyText(profileIssuedToken)) ? "Token copied." : "Select the token and press Ctrl+C to copy it.");
+  });
+  byId("copy-desktop").addEventListener("click", async () => {
+    const text = desktopConnectionString(byId("endpoint").value, profileIssuedToken);
+    notify((await copyText(text)) ? "Copied. In the desktop app, press Connect from clipboard." : "Could not copy. Try again.");
   });
   byId("copy-endpoint").addEventListener("click", async () => {
     notify((await copyText(byId("endpoint").value)) ? "Endpoint copied." : "Press Ctrl+C to copy the selected address.");

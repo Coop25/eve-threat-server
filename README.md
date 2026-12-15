@@ -144,15 +144,23 @@ Removing a user signs them out everywhere, revokes their desktop tokens, ends
 channels they own and closes their open pages; they must be added again to
 return.
 
-### 5. Desktop endpoint (eve-maj-preview)
+### 5. Desktop app (Local Threat)
 
-Each user sets up their own desktop app:
+[Local Threat for Windows](https://github.com/Coop25/eve-threat-tray) sends
+Local when you copy it in EVE, with the right capsuleer and system:
 
-1. Open **Profile**. Copy the **Desktop app endpoint**
-   (`<ETS_PUBLIC_BASE_URL>/api/v1/scans`).
-2. Under **Desktop tokens**, create a token, give it a name (e.g. the machine), and copy it; it is shown
-   only once.
-3. Paste both into eve-maj-preview's threat server settings.
+1. Download it from its [releases](https://github.com/Coop25/eve-threat-tray/releases) and run it.
+2. Open **Profile** here, create a token (one per PC) and press **Copy for
+   desktop app**. The token is shown only once.
+3. In the app, press **Connect from clipboard**, or type in this server's
+   address and the token.
+
+The app only connects to an `https://` address (or `localhost`), so
+`ETS_PUBLIC_BASE_URL` must be the public https one.
+
+Programs that ask for an address and a token separately, such as
+eve-maj-preview, take the **Desktop app endpoint**
+(`<ETS_PUBLIC_BASE_URL>/api/v1/scans`) and the token from the same page.
 
 Writing your own client? The full contract, with every response code, the
 limits and curl, PowerShell and Python examples, is in
