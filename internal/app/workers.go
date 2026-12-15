@@ -132,6 +132,16 @@ func (h *staticHolder) SystemSecurity(id int32) (float64, bool) { return h.Load(
 func (h *staticHolder) ShipGroup(typeID int32) (int32, bool)    { return h.Load().ShipGroup(typeID) }
 func (h *staticHolder) ShipCategory(typeID int32) (int32, bool) { return h.Load().ShipCategory(typeID) }
 
+// staticWait is how long refreshStatic sleeps before the next attempt: the
+// short retry while there is no static data or the map still lacks system
+// coordinates, otherwise the daily reload.
+func staticWait(hasData, coordsMissing bool) time.Duration {
+	if !hasData || coordsMissing {
+		return staticRetry
+	}
+	return staticEvery
+}
+
 // refreshStatic loads EVE Ref static data now and then daily, swapping the
 // new snapshot into the holder and setSnap after each successful load. While
 // the database has no static data at all it retries every few minutes.
@@ -152,9 +162,14 @@ func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHo
 		default:
 			log.Printf("ERROR: no static data loaded (systems, ship types); scans cannot name systems and backfill is waiting. Retrying in %s: %v", staticRetry, err)
 		}
-		wait := staticEvery
-		if !h.hasData() {
-			wait = staticRetry
+		missing, merr := st.MapCoordsMissing(ctx)
+		if merr != nil {
+			log.Printf("could not check map coordinates, treating them as missing: %v", merr)
+			missing = true
+		}
+		wait := staticWait(h.hasData(), missing)
+		if h.hasData() && missing {
+			log.Printf("map coordinates not loaded yet; retrying static data in %s", wait)
 		}
 		if err := sleep(ctx, wait); err != nil {
 			return err
