@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -190,9 +191,29 @@ func (st *Stream) rescore() (u Update, verdictChanged bool, err error) {
 
 // Refresh reloads the kills of chars and the entity data of corps and allies
 // (everything loaded when all is true, plus the coverage holes and label
-// quality) and re-evaluates. Call only after Run finished. changed is false
+// quality) and re-evaluates. Call only after Run finished, never concurrently
+// with Run, add or itself (Snapshot and Watch may run meanwhile). changed is false
 // when no row and neither the verdict nor the groups changed.
 func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all bool) (u Update, changed bool, err error) {
+	// Advance the clock: the kill window, ages and the coverage are all
+	// relative to now. A failed reload puts the old clock back.
+	old := st.env
+	defer func() {
+		if err != nil {
+			st.env = old
+		}
+	}()
+	now := st.s.now()
+	window := st.env.set.Window
+	if window <= 0 {
+		window = unlimitedWindow
+	}
+	st.env.now, st.env.since, st.env.tctx.Now = now, now.Add(-window), now
+	if st.holesLoaded {
+		if err := st.s.loadHoles(ctx, &st.env, &st.took); err != nil {
+			return Update{}, false, err
+		}
+	}
 	if all {
 		st.mu.Lock()
 		watch := newWatchList()
@@ -204,13 +225,11 @@ func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all
 		st.mu.Unlock()
 		chars, corps, allies = watch.Characters, watch.Corporations, watch.Alliances
 		st.env.labels = st.s.LabelQuality()
-		if st.holesLoaded {
-			if err := st.s.loadHoles(ctx, &st.env, &st.took); err != nil {
-				return Update{}, false, err
-			}
-		}
 	}
 	// Reload into fresh copies, so a failed query leaves the stream as it was.
+	// Only the touched characters and entities are reloaded; the rest keep the
+	// data they were loaded with (an approximation of at most the card's life
+	// for the entity activity windows, which moved with the clock).
 	var ids []int64
 	for _, id := range chars {
 		if st.kills.have[id] {
@@ -242,19 +261,17 @@ func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all
 	drop := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		drop[id] = true
-		delete(st.facts, id)
 	}
 	kept := st.kills.kills[:0:0]
 	for _, ak := range st.kills.kills {
-		if !drop[ak.CharacterID] {
+		if !drop[ak.CharacterID] && !ak.Killmail.Time.Before(st.env.since) {
 			kept = append(kept, ak)
 		}
 	}
 	st.kills.kills = append(kept, aks...)
-	for id, f := range killFacts(st.env.snap, st.env.near, aks) {
-		st.facts[id] = f
-	}
-	for _, id := range append(corpIDs, allyIDs...) {
+	// Facts embed the clock (ages), so every character's are derived again.
+	st.facts = killFacts(st.env.snap, st.env.near, st.kills.kills)
+	for _, id := range slices.Concat(corpIDs, allyIDs) {
 		delete(st.ent.recent, id)
 		delete(st.ent.gankers, id)
 		delete(st.ent.names, id)
@@ -272,7 +289,7 @@ func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for key, p := range st.inputs {
-		if p.Resolved && drop[p.CharacterID] {
+		if p.Resolved {
 			p.Kills = st.facts[p.CharacterID]
 			st.inputs[key] = p
 		}

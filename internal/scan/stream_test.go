@@ -545,3 +545,38 @@ func TestRefreshAllReloadsLabels(t *testing.T) {
 		t.Fatalf("changed %v rows %q", changed, rowKeys(u.Rows))
 	}
 }
+
+func TestRefreshUsesCurrentTime(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{
+		kill(1, testNow.Add(-47*time.Hour), sysNeigh, 1001), kill(2, testNow.Add(-3*time.Hour), sysNeigh, 3001)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveEntityNames(ctx, map[int64]string{hunterCorp: "Hunters Inc"}); err != nil {
+		t.Fatal(err)
+	}
+	clock := testNow
+	svc := NewService(streamResolver(), st, snap, func() time.Time { return clock })
+	names := []string{"Bob Hunter", "Carl", "Dora"}
+	stream := runStream(t, svc, names...)
+	clock = testNow.Add(2 * time.Hour) // Bob's kill is now past 48 hours
+	u, changed, err := stream.Refresh(ctx, nil, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("clock moved past a boundary but nothing changed")
+	}
+	fresh := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	if err := fresh.Run(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, want := stream.Snapshot(), fresh.Snapshot()
+	if !reflect.DeepEqual(got.Rows, want.Rows) || !reflect.DeepEqual(got.Result, want.Result) || got.Hash != want.Hash {
+		t.Fatalf("refreshed card differs from a fresh scoring:\n%+v\n%+v", got, want)
+	}
+	if !reflect.DeepEqual(u.Result.Verdict, want.Result.Verdict) {
+		t.Fatalf("update verdict %+v, want %+v", u.Result.Verdict, want.Result.Verdict)
+	}
+}
