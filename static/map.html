@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Map - Local Threat</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="map">
+  <header class="topbar">
+    <a class="brand-mark" href="/">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 0v4M9 14v4M0 9h4M14 9h4" stroke="currentColor" stroke-width="1.5"/></svg>
+      Local Threat
+    </a>
+    <nav class="tabs" aria-label="Main">
+      <a href="/">Scan</a>
+      <a href="/map" aria-current="page">Map</a>
+      <a href="/profile">Profile</a>
+      <a id="admin-link" href="/admin" hidden>Admin</a>
+    </nav>
+    <div class="who">
+      <span class="av" id="top-av" aria-hidden="true"></span>
+      <span class="uname">Signed in as <b id="who"></b></span>
+      <form method="post" action="/auth/logout" class="inline"><button type="submit" class="linkbtn">Sign out</button></form>
+    </div>
+  </header>
+
+  <form class="map-bar" id="map-settings" autocomplete="off" aria-label="Map settings">
+    <div class="map-ctl">
+      <span class="lbl" id="map-win-l">Heat</span>
+      <div class="seg" role="radiogroup" aria-labelledby="map-win-l">
+        <label><input type="radio" name="map-window" value="1h"><span>1h</span></label>
+        <label><input type="radio" name="map-window" value="6h"><span>6h</span></label>
+        <label><input type="radio" name="map-window" value="24h"><span>24h</span></label>
+      </div>
+    </div>
+    <div class="map-ctl">
+      <span class="lbl" id="map-mode-l">Popups</span>
+      <div class="seg" role="radiogroup" aria-labelledby="map-mode-l">
+        <label><input type="radio" name="map-mode" value="notable"><span>Notable</span></label>
+        <label><input type="radio" name="map-mode" value="all"><span>All</span></label>
+        <label><input type="radio" name="map-mode" value="off"><span>Off</span></label>
+      </div>
+    </div>
+    <div class="map-ctl">
+      <label class="lbl" for="map-min">Min ISK</label>
+      <span class="map-num"><input id="map-min" type="number" min="0" step="10" inputmode="numeric"><span aria-hidden="true">M</span></span>
+    </div>
+    <div class="map-ctl">
+      <label class="lbl" for="map-near">Near</label>
+      <input id="map-near" class="map-near" type="text" list="map-near-options" placeholder="system…" autocomplete="off">
+      <datalist id="map-near-options"></datalist>
+      <label class="lbl" for="map-jumps">within</label>
+      <span class="map-num"><input id="map-jumps" type="number" min="0" max="20" step="1" inputmode="numeric"><span aria-hidden="true">jumps</span></span>
+    </div>
+    <span class="live map-live" id="map-live" hidden>Live</span>
+  </form>
+
+  <main class="map-main">
+    <canvas id="map-canvas" aria-label="Galaxy map: drag to pan, scroll or pinch to zoom, click a system for its kills"></canvas>
+    <p class="map-status" id="map-status" role="status" hidden></p>
+    <aside class="map-panel" id="map-panel" aria-labelledby="map-panel-name" hidden>
+      <div class="map-panel-h">
+        <div>
+          <h2 id="map-panel-name"></h2>
+          <p class="map-panel-sub" id="map-panel-sub"></p>
+        </div>
+        <button type="button" class="map-panel-x" id="map-panel-close" aria-label="Close">&times;</button>
+      </div>
+      <p class="map-panel-counts" id="map-panel-counts"></p>
+      <div class="map-panel-kills" id="map-panel-kills"></div>
+    </aside>
+    <div class="map-cards" id="map-cards" aria-live="polite"></div>
+  </main>
+
+  <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
+  <script src="/static/common.js"></script>
+  <script src="/static/map.js"></script>
+</body>
+</html>

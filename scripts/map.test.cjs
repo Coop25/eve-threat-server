@@ -208,3 +208,42 @@ test("formatIsk promotes to the next unit at 1000", () => {
   assert.strictEqual(m.formatIsk(999.9e6), "1B");
   assert.strictEqual(m.formatIsk(999.4e6), "999M");
 });
+
+test("nearestSystem picks the closest dot within the radius", () => {
+  const view = { scale: 1, ox: 0, oy: 0, flipY: false };
+  const systems = [{ id: 1, x: 10, y: 10 }, { id: 2, x: 20, y: 10 }, { id: 3, x: 100, y: 100 }];
+  assert.strictEqual(m.nearestSystem(view, systems, 14, 10, 8).id, 1);
+  assert.strictEqual(m.nearestSystem(view, systems, 16, 11, 8).id, 2);
+  assert.strictEqual(m.nearestSystem(view, systems, 60, 60, 8), null);
+  assert.strictEqual(m.nearestSystem(view, systems, 108, 100, 8).id, 3, "exactly 8 px away still hits");
+  const flipped = { scale: 2, ox: 0, oy: 300, flipY: true };
+  assert.strictEqual(m.nearestSystem(flipped, systems, 200, 100, 8).id, 3, "uses the view projection");
+  assert.strictEqual(m.nearestSystem(view, [], 0, 0, 8), null);
+});
+
+test("regionCentroids averages each region's systems", () => {
+  const got = m.regionCentroids([
+    { region_id: 1, x: 0, y: 0 }, { region_id: 1, x: 10, y: 20 }, { region_id: 2, x: -5, y: 7 },
+  ]);
+  assert.strictEqual(got.size, 2);
+  assert.deepStrictEqual({ ...got.get(1) }, { x: 5, y: 10 });
+  assert.deepStrictEqual({ ...got.get(2) }, { x: -5, y: 7 });
+});
+
+test("centerOn puts a world point in the middle of the screen", () => {
+  for (const flipY of [true, false]) {
+    const view = { scale: 3, ox: 17, oy: -40, flipY };
+    const c = m.centerOn(view, 12, -9, 800, 600);
+    const [sx, sy] = m.toScreen(c, 12, -9);
+    assert.ok(Math.abs(sx - 400) < 1e-9 && Math.abs(sy - 300) < 1e-9, flipY + ": " + sx + "," + sy);
+    assert.strictEqual(c.scale, 3);
+    assert.strictEqual(c.flipY, flipY);
+  }
+});
+
+test("heatWindowMs", () => {
+  assert.strictEqual(m.heatWindowMs("1h"), HOUR);
+  assert.strictEqual(m.heatWindowMs("6h"), 6 * HOUR);
+  assert.strictEqual(m.heatWindowMs("24h"), 24 * HOUR);
+  assert.strictEqual(m.heatWindowMs("bogus"), HOUR, "unknown falls back to 1h");
+});

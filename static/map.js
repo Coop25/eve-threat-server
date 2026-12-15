@@ -79,6 +79,82 @@ function zoomAt(view, sx, sy, factor) {
 }
 
 /**
+ * centerOn moves the view so world point (x, y) sits in the middle of a
+ * width x height screen, keeping the zoom.
+ * @param {{scale:number,ox:number,oy:number,flipY:boolean}} view
+ * @param {number} x
+ * @param {number} y
+ * @param {number} width
+ * @param {number} height
+ */
+function centerOn(view, x, y, width, height) {
+  return {
+    scale: view.scale,
+    ox: width / 2 - x * view.scale,
+    oy: height / 2 - (view.flipY ? -y : y) * view.scale,
+    flipY: view.flipY,
+  };
+}
+
+/**
+ * nearestSystem is the system whose dot is closest to screen point (sx, sy),
+ * or null when none is within maxPx.
+ * @template {{x:number,y:number}} T
+ * @param {{scale:number,ox:number,oy:number,flipY:boolean}} view
+ * @param {T[]} systems
+ * @param {number} sx
+ * @param {number} sy
+ * @param {number} maxPx
+ * @returns {T|null}
+ */
+function nearestSystem(view, systems, sx, sy, maxPx) {
+  let best = null;
+  let bestD = maxPx * maxPx;
+  for (const s of systems) {
+    const [px, py] = toScreen(view, s.x, s.y);
+    const d = (px - sx) * (px - sx) + (py - sy) * (py - sy);
+    if (d <= bestD) {
+      best = s;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * regionCentroids is the mean position of each region's systems, where the
+ * region name is drawn.
+ * @param {{region_id:number,x:number,y:number}[]} systems
+ * @returns {Map<number, {x:number,y:number}>}
+ */
+function regionCentroids(systems) {
+  /** @type {Map<number, {x:number,y:number,n:number}>} */
+  const sums = new Map();
+  for (const s of systems) {
+    const c = sums.get(s.region_id);
+    if (c) {
+      c.x += s.x;
+      c.y += s.y;
+      c.n++;
+    } else sums.set(s.region_id, { x: s.x, y: s.y, n: 1 });
+  }
+  /** @type {Map<number, {x:number,y:number}>} */
+  const out = new Map();
+  for (const [id, c] of sums) out.set(id, { x: c.x / c.n, y: c.y / c.n });
+  return out;
+}
+
+const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
+
+/**
+ * heatWindowMs is the length of a heat window setting; unknown values are 1h.
+ * @param {string} w
+ */
+function heatWindowMs(w) {
+  return Object.prototype.hasOwnProperty.call(HEAT_WINDOWS, w) ? HEAT_WINDOWS[w] : HEAT_WINDOWS["1h"];
+}
+
+/**
  * heatLevel is the log-scaled heat weight: kills + 2 x ganks.
  * @param {number} kills
  * @param {number} ganks
@@ -320,4 +396,625 @@ function saveSettings(storage, settings) {
   } catch (_) {
     // storage full or blocked: settings just won't persist
   }
+}
+
+// ---------- page (DOM from here on; runs only on the map page) ----------
+
+const MAP_RETRY_MS = 30 * 1000;
+const HEAT_REFRESH_MS = 5 * 60 * 1000;
+const AGE_OUT_EVERY_MS = 30 * 1000;
+const PING_MS = 2000;
+const CARD_MAX = 5;
+const CARD_FADE_MS = 10 * 1000;
+const CARD_FADE_OUT_MS = 600;
+const CLICK_PX = 8;
+const DRAG_PX = 5;
+const PANEL_KILLS_MAX = 25;
+// Zoom levels are relative to the whole-galaxy fit (1).
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 80;
+const REGION_ZOOM_MIN = 1.5;
+const REGION_ZOOM_MAX = 12;
+const NAME_ZOOM = 8;
+const NEAR_JUMPS_MAX = 20;
+
+/** Everything the map page keeps between frames. */
+const mapState = {
+  settings: { ...DEFAULT_SETTINGS },
+  /** @type {any[]} */ systems: [],
+  /** @type {Map<number, any>} */ sysById: new Map(),
+  /** @type {Map<string, any>} */ sysByName: new Map(),
+  /** @type {Map<number, string>} */ regionNames: new Map(),
+  /** @type {Map<number, {x:number,y:number}>} */ centroids: new Map(),
+  /** @type {Map<number, number[]>} */ adj: new Map(),
+  /** @type {any[][]} */ gates: [],
+  /** @type {Map<string, any[]>} */ byColor: new Map(),
+  heat: newHeatState(),
+  /** @type {Map<number, number>|null} */ nearJumps: null,
+  /** @type {{scale:number,ox:number,oy:number,flipY:boolean}|null} */ view: null,
+  fit: 1,
+  /** the view was panned or zoomed; until then a resize refits the whole map */
+  moved: false,
+  width: 0,
+  height: 0,
+  /** @type {CanvasRenderingContext2D|null} */ ctx: null,
+  /** @type {{systemId:number,start:number,red:boolean}[]} */ pings: [],
+  /** @type {any} */ selected: null,
+  /** @type {any[]} */ panelKills: [],
+  panelSeq: 0,
+  heatSeq: 0,
+  frame: 0,
+};
+
+function scheduleMapDraw() {
+  if (!mapState.frame) mapState.frame = requestAnimationFrame(drawMap);
+}
+
+/** @param {string} msg "" hides the note */
+function setMapStatus(msg) {
+  const el = byId("map-status");
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+
+/** @param {boolean} ok */
+function setMapLive(ok) {
+  const el = byId("map-live");
+  el.hidden = false;
+  el.classList.toggle("bad", !ok);
+  el.textContent = ok ? "Live" : "Reconnecting";
+}
+
+/** @param {any} data /api/map/systems */
+function initMapData(data) {
+  mapState.systems = data.systems || [];
+  mapState.sysById = new Map(mapState.systems.map((s) => [s.id, s]));
+  mapState.sysByName = new Map(mapState.systems.map((s) => [String(s.name).toLowerCase(), s]));
+  mapState.regionNames = new Map((data.regions || []).map((/** @type {any} */ r) => [r.id, r.name]));
+  mapState.centroids = regionCentroids(mapState.systems);
+  mapState.adj = buildAdjacency(data.gates || []);
+  mapState.gates = [];
+  for (const [a, b] of data.gates || []) {
+    const sa = mapState.sysById.get(a);
+    const sb = mapState.sysById.get(b);
+    if (sa && sb) mapState.gates.push([sa, sb]);
+  }
+  mapState.byColor = new Map();
+  for (const s of mapState.systems) {
+    const c = secColor(s.security);
+    const list = mapState.byColor.get(c);
+    if (list) list.push(s);
+    else mapState.byColor.set(c, [s]);
+  }
+  mapState.view = makeView(mapState.systems, mapState.width, mapState.height);
+  mapState.fit = mapState.view.scale;
+}
+
+/** @param {number} now */
+function drawMap(now) {
+  mapState.frame = 0;
+  const ctx = mapState.ctx;
+  const view = mapState.view;
+  if (!ctx) return;
+  const w = mapState.width;
+  const h = mapState.height;
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!view) return;
+  const zoom = view.scale / mapState.fit;
+
+  for (const s of mapState.systems) {
+    const [sx, sy] = toScreen(view, s.x, s.y);
+    s.sx = sx;
+    s.sy = sy;
+  }
+  /** @param {any} s @param {number} m */
+  const onScreen = (s, m) => s.sx > -m && s.sx < w + m && s.sy > -m && s.sy < h + m;
+
+  // gate lines
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(120, 150, 180, 0.17)";
+  ctx.beginPath();
+  for (const [a, b] of mapState.gates) {
+    if ((a.sx < 0 && b.sx < 0) || (a.sx > w && b.sx > w) || (a.sy < 0 && b.sy < 0) || (a.sy > h && b.sy > h)) continue;
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+  }
+  ctx.stroke();
+
+  // heat glows, added together so overlapping hot systems brighten
+  ctx.globalCompositeOperation = "lighter";
+  const glowScale = Math.min(2.5, Math.max(0.8, Math.sqrt(zoom)));
+  for (const [id, c] of mapState.heat.counts) {
+    const level = heatLevel(c.kills, c.ganks);
+    const s = mapState.sysById.get(id);
+    if (level <= 0 || !s) continue;
+    const r = (5 + 5 * level) * glowScale;
+    if (!onScreen(s, r)) continue;
+    const a = Math.min(0.75, 0.12 + 0.08 * level);
+    const g = ctx.createRadialGradient(s.sx, s.sy, 0, s.sx, s.sy, r);
+    g.addColorStop(0, `rgba(255, 150, 90, ${a})`);
+    g.addColorStop(0.35, `rgba(255, 90, 70, ${a * 0.5})`);
+    g.addColorStop(1, "rgba(255, 60, 60, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(s.sx - r, s.sy - r, 2 * r, 2 * r);
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  // system dots by security
+  const dot = Math.min(4, 1.2 + 0.3 * zoom);
+  for (const [color, list] of mapState.byColor) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (const s of list) {
+      if (!onScreen(s, dot)) continue;
+      ctx.moveTo(s.sx + dot, s.sy);
+      ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
+    }
+    ctx.fill();
+  }
+
+  // the Near system and the selected one
+  const near = mapState.settings.nearSystem && mapState.sysById.get(mapState.settings.nearSystem);
+  ctx.lineWidth = 1.5;
+  for (const [s, color] of [[near, "#52c4e2"], [mapState.selected, "#dce4ec"]]) {
+    if (!s) continue;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(s.sx, s.sy, dot + 5, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+
+  // region names at mid zoom
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (zoom >= REGION_ZOOM_MIN && zoom < REGION_ZOOM_MAX) {
+    ctx.font = "600 13px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(10, 14, 19, 0.8)";
+    ctx.fillStyle = zoom < NAME_ZOOM ? "rgba(220, 228, 236, 0.55)" : "rgba(220, 228, 236, 0.3)";
+    for (const [id, c] of mapState.centroids) {
+      const [sx, sy] = toScreen(view, c.x, c.y);
+      if (sx < -100 || sx > w + 100 || sy < -20 || sy > h + 20) continue;
+      const label = String(mapState.regionNames.get(id) || "").toUpperCase();
+      ctx.strokeText(label, sx, sy);
+      ctx.fillText(label, sx, sy);
+    }
+  }
+
+  // system names when zoomed in
+  if (zoom >= NAME_ZOOM) {
+    ctx.textAlign = "left";
+    ctx.font = "12px 'Barlow Semi Condensed', 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#98a6b5";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(10, 14, 19, 0.8)";
+    for (const s of mapState.systems) {
+      if (!onScreen(s, 60)) continue;
+      ctx.strokeText(s.name, s.sx + dot + 3, s.sy);
+      ctx.fillText(s.name, s.sx + dot + 3, s.sy);
+    }
+  }
+
+  // pings: an expanding ring per live kill, red for a gank
+  mapState.pings = mapState.pings.filter((p) => now - p.start < PING_MS);
+  ctx.lineWidth = 2;
+  for (const p of mapState.pings) {
+    const s = mapState.sysById.get(p.systemId);
+    if (!s) continue;
+    const t = Math.max(0, (now - p.start) / PING_MS);
+    ctx.strokeStyle = p.red ? `rgba(255, 91, 91, ${1 - t})` : `rgba(255, 255, 255, ${1 - t})`;
+    ctx.beginPath();
+    ctx.arc(s.sx, s.sy, 4 + 26 * t, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+  if (mapState.pings.length) scheduleMapDraw();
+}
+
+/** Sizes the canvas to its box at the device pixel ratio, keeping the view centred. */
+function sizeMapCanvas() {
+  const canvas = byId("map-canvas");
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, rect.width);
+  const h = Math.max(1, rect.height);
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  if (mapState.view && !mapState.moved) {
+    mapState.view = makeView(mapState.systems, w, h);
+    mapState.fit = mapState.view.scale;
+  } else if (mapState.view) {
+    mapState.view = { ...mapState.view, ox: mapState.view.ox + (w - mapState.width) / 2, oy: mapState.view.oy + (h - mapState.height) / 2 };
+  }
+  mapState.width = w;
+  mapState.height = h;
+  scheduleMapDraw();
+}
+
+/**
+ * Zooms by factor around screen point (sx, sy), within the zoom limits.
+ * @param {number} sx @param {number} sy @param {number} factor
+ */
+function zoomMap(sx, sy, factor) {
+  const view = mapState.view;
+  if (!view) return;
+  const zoom = view.scale / mapState.fit;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * factor));
+  mapState.view = zoomAt(view, sx, sy, next / zoom);
+  mapState.moved = true;
+  scheduleMapDraw();
+}
+
+/** @param {number} dx @param {number} dy */
+function panMap(dx, dy) {
+  if (!mapState.view) return;
+  mapState.view = { ...mapState.view, ox: mapState.view.ox + dx, oy: mapState.view.oy + dy };
+  mapState.moved = true;
+  scheduleMapDraw();
+}
+
+/** @param {HTMLCanvasElement} canvas */
+function wireMapCanvas(canvas) {
+  /** @type {Map<number, {x:number,y:number}>} */
+  const pointers = new Map();
+  let moved = 0;
+  /** @param {PointerEvent | WheelEvent} e */
+  const at = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, at(e));
+    moved = pointers.size === 1 ? 0 : Infinity;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const cur = at(e);
+    const prev = pointers.get(e.pointerId);
+    if (!prev) {
+      if (mapState.view) canvas.style.cursor = nearestSystem(mapState.view, mapState.systems, cur.x, cur.y, CLICK_PX) ? "pointer" : "";
+      return;
+    }
+    if (pointers.size === 1) {
+      panMap(cur.x - prev.x, cur.y - prev.y);
+      moved += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    } else if (pointers.size === 2) {
+      const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
+      const before = Math.hypot(prev.x - other.x, prev.y - other.y);
+      const after = Math.hypot(cur.x - other.x, cur.y - other.y);
+      const mid0 = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 };
+      const mid1 = { x: (cur.x + other.x) / 2, y: (cur.y + other.y) / 2 };
+      if (before > 0 && after > 0) zoomMap(mid0.x, mid0.y, after / before);
+      panMap(mid1.x - mid0.x, mid1.y - mid0.y);
+    }
+    pointers.set(e.pointerId, cur);
+  });
+  /** @param {PointerEvent} e */
+  const up = (e) => {
+    if (!pointers.delete(e.pointerId)) return;
+    if (e.type !== "pointerup" || pointers.size || moved > DRAG_PX || !mapState.view) return;
+    const p = at(e);
+    const sys = nearestSystem(mapState.view, mapState.systems, p.x, p.y, CLICK_PX);
+    if (sys) void openSystemPanel(sys);
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const p = at(e);
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomMap(p.x, p.y, Math.exp(-dy * 0.0015));
+    },
+    { passive: false },
+  );
+}
+
+/** @param {number} systemId @param {boolean} red */
+function addMapPing(systemId, red) {
+  mapState.pings.push({ systemId, start: performance.now(), red });
+  scheduleMapDraw();
+}
+
+/** Centres the map on a system, zoomed in far enough to show its name. @param {number} systemId */
+function focusMapSystem(systemId) {
+  const s = mapState.sysById.get(systemId);
+  if (!s || !mapState.view) return;
+  const scale = Math.max(mapState.view.scale, mapState.fit * NAME_ZOOM);
+  mapState.view = centerOn({ ...mapState.view, scale }, s.x, s.y, mapState.width, mapState.height);
+  mapState.moved = true;
+  scheduleMapDraw();
+}
+
+/** Pops a card for a kill: newest on top, at most 5, fading after 10 s unless hovered. @param {any} kill */
+function showKillPopup(kill) {
+  const box = byId("map-cards");
+  const id = String(kill.killmail_id);
+  for (const old of Array.from(box.children)) {
+    if (/** @type {HTMLElement} */ (old).dataset.kill === id) old.remove();
+  }
+  const el = document.createElement("div");
+  el.className = "map-card";
+  el.dataset.kill = id;
+  el.title = "Click to centre the map on this system";
+  el.innerHTML = renderKillCard(kill, mapState.sysById);
+  box.prepend(el);
+  while (box.children.length > CARD_MAX) box.lastElementChild.remove();
+
+  let remaining = CARD_FADE_MS;
+  let started = Date.now();
+  /** @type {ReturnType<typeof setTimeout>} */
+  let timer;
+  const fade = () => {
+    el.classList.add("fading");
+    timer = setTimeout(() => el.remove(), CARD_FADE_OUT_MS);
+  };
+  timer = setTimeout(fade, remaining);
+  el.addEventListener("mouseenter", () => {
+    clearTimeout(timer);
+    el.classList.remove("fading");
+    remaining = Math.max(0, remaining - (Date.now() - started));
+  });
+  el.addEventListener("mouseleave", () => {
+    remaining = Math.max(remaining, 2000);
+    started = Date.now();
+    timer = setTimeout(fade, remaining);
+  });
+  el.addEventListener("click", (e) => {
+    if (/** @type {HTMLElement} */ (e.target).closest("a")) return;
+    focusMapSystem(kill.system_id);
+  });
+}
+
+/** @param {any} kill a live kill from /api/map/stream */
+function onMapKill(kill) {
+  if (!mapState.sysById.has(kill.system_id)) return;
+  const { isNew, becameGank } = mergeKill(mapState.heat, kill);
+  if (!isNew && !becameGank) return;
+  addMapPing(kill.system_id, !!kill.ganked);
+  if (isNotable(kill, mapState.settings, mapState.nearJumps)) showKillPopup(kill);
+  if (mapState.selected && mapState.selected.id === kill.system_id) {
+    const list = mapState.panelKills.filter((k) => k.killmail_id !== kill.killmail_id);
+    list.unshift(kill);
+    mapState.panelKills = list.slice(0, PANEL_KILLS_MAX);
+    renderPanelKills();
+    renderPanelCounts();
+  }
+}
+
+function renderPanelCounts() {
+  const s = mapState.selected;
+  if (!s) return;
+  const c = mapState.heat.counts.get(s.id) || { kills: 0, ganks: 0 };
+  const kills = c.kills === 1 ? "1 kill" : c.kills + " kills";
+  const ganks = c.ganks === 1 ? "1 gank" : c.ganks + " ganks";
+  byId("map-panel-counts").textContent = `Last ${mapState.settings.window}: ${kills}, ${ganks}`;
+}
+
+function renderPanelKills() {
+  const el = byId("map-panel-kills");
+  el.innerHTML = mapState.panelKills.length
+    ? mapState.panelKills.map((k) => renderKillCard(k, mapState.sysById)).join("")
+    : '<p class="map-panel-empty">No capsuleer kills here in the last 24 hours.</p>';
+}
+
+/** @param {any} sys */
+async function openSystemPanel(sys) {
+  mapState.selected = sys;
+  mapState.panelKills = [];
+  const seq = ++mapState.panelSeq;
+  const sec = secRound(sys.security).toFixed(1);
+  byId("map-panel-name").innerHTML = `${escapeHtml(sys.name)} <span class="kill-sec" style="color:${secColor(sys.security)}">${escapeHtml(sec)}</span>`;
+  byId("map-panel-sub").innerHTML =
+    escapeHtml(mapState.regionNames.get(sys.region_id) || "") +
+    ` &middot; <a href="https://zkillboard.com/system/${encodeURIComponent(sys.id)}/" target="_blank" rel="noopener">zKillboard</a>`;
+  renderPanelCounts();
+  byId("map-panel-kills").innerHTML = '<p class="map-panel-empty">Loading kills…</p>';
+  byId("map-panel").hidden = false;
+  scheduleMapDraw();
+  try {
+    const data = await api("/api/map/systems/" + encodeURIComponent(sys.id) + "/kills");
+    if (seq !== mapState.panelSeq) return;
+    // live kills that arrived while loading stay on top
+    const ids = new Set(mapState.panelKills.map((k) => k.killmail_id));
+    mapState.panelKills = mapState.panelKills.concat(((data && data.kills) || []).filter((/** @type {any} */ k) => !ids.has(k.killmail_id))).slice(0, PANEL_KILLS_MAX);
+    renderPanelKills();
+  } catch (e) {
+    if (seq !== mapState.panelSeq) return;
+    byId("map-panel-kills").innerHTML = '<p class="map-panel-empty">Could not load kills: ' + escapeHtml(/** @type {Error} */ (e).message) + "</p>";
+  }
+}
+
+function closeSystemPanel() {
+  mapState.selected = null;
+  mapState.panelSeq++;
+  byId("map-panel").hidden = true;
+  scheduleMapDraw();
+}
+
+async function loadMapHeat() {
+  const seq = ++mapState.heatSeq;
+  try {
+    const data = await api("/api/map/heat?window=" + encodeURIComponent(mapState.settings.window));
+    if (seq !== mapState.heatSeq) return;
+    seedHeat(mapState.heat, data || {});
+    renderPanelCounts();
+    scheduleMapDraw();
+  } catch (e) {
+    notify("Could not load the heat map: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+function openMapStream() {
+  const es = new EventSource("/api/map/stream");
+  es.addEventListener("kill", (e) => {
+    let kill;
+    try {
+      kill = JSON.parse(/** @type {MessageEvent} */ (e).data);
+    } catch {
+      return;
+    }
+    if (kill && typeof kill === "object") onMapKill(kill);
+  });
+  es.addEventListener("open", () => setMapLive(true));
+  es.addEventListener("error", () => setMapLive(false));
+}
+
+function recomputeNear() {
+  const s = mapState.settings;
+  mapState.nearJumps = s.nearSystem && mapState.sysById.has(s.nearSystem) ? jumpsWithin(mapState.adj, s.nearSystem, s.nearJumps) : null;
+  scheduleMapDraw();
+}
+
+function fillMapSettings() {
+  const s = mapState.settings;
+  setChoice("map-window", s.window);
+  setChoice("map-mode", s.mode);
+  byId("map-min").value = String(Math.round(s.minValue / 1e6));
+  byId("map-jumps").value = String(s.nearJumps);
+  const near = s.nearSystem && mapState.sysById.get(s.nearSystem);
+  byId("map-near").value = near ? near.name : "";
+}
+
+function saveMapSettings() {
+  saveSettings(window.localStorage, mapState.settings);
+}
+
+let nearSuggestTimer = 0;
+function suggestNearSystems() {
+  clearTimeout(nearSuggestTimer);
+  nearSuggestTimer = setTimeout(async () => {
+    const q = byId("map-near").value.trim();
+    if (q.length < 2) return;
+    try {
+      const found = await api("/api/systems?q=" + encodeURIComponent(q));
+      byId("map-near-options").innerHTML = (found || [])
+        .filter((/** @type {any} */ s) => mapState.sysById.size === 0 || mapState.sysById.has(s.id))
+        .map((/** @type {any} */ s) => '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.security.toFixed(1)) + "</option>")
+        .join("");
+    } catch {
+      // Suggestions are optional.
+    }
+  }, 200);
+}
+
+function wireMapSettings() {
+  const s = mapState.settings;
+  for (const r of radioGroup("map-window")) {
+    r.addEventListener("change", () => {
+      s.window = choiceValue("map-window");
+      saveMapSettings();
+      ageOut(mapState.heat, Date.now(), heatWindowMs(s.window));
+      void loadMapHeat();
+    });
+  }
+  for (const r of radioGroup("map-mode")) {
+    r.addEventListener("change", () => {
+      s.mode = choiceValue("map-mode");
+      saveMapSettings();
+    });
+  }
+  byId("map-min").addEventListener("change", () => {
+    s.minValue = Math.max(0, Number(byId("map-min").value) || 0) * 1e6;
+    byId("map-min").value = String(Math.round(s.minValue / 1e6));
+    saveMapSettings();
+  });
+  byId("map-jumps").addEventListener("change", () => {
+    s.nearJumps = Math.min(NEAR_JUMPS_MAX, Math.max(0, Math.round(Number(byId("map-jumps").value) || 0)));
+    byId("map-jumps").value = String(s.nearJumps);
+    saveMapSettings();
+    recomputeNear();
+  });
+  const near = byId("map-near");
+  near.addEventListener("input", suggestNearSystems);
+  near.addEventListener("change", () => {
+    const name = near.value.trim();
+    if (!name) {
+      s.nearSystem = null;
+    } else {
+      const sys = mapState.sysByName.get(name.toLowerCase());
+      if (!sys) {
+        if (mapState.sysById.size) notify("No system called " + name + " on the map.", true);
+        fillMapSettings();
+        return;
+      }
+      s.nearSystem = sys.id;
+      near.value = sys.name;
+    }
+    saveMapSettings();
+    recomputeNear();
+  });
+  // Enter in a field applies it instead of submitting the form.
+  byId("map-settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
+}
+
+async function loadMapTopbar() {
+  try {
+    const me = await api("/api/me");
+    const name = String(me.user.username || "");
+    byId("who").textContent = name;
+    byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(me.user.avatar_url, 64);
+    byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+  } catch (e) {
+    notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+async function loadMapData() {
+  let data;
+  try {
+    data = await api("/api/map/systems");
+  } catch (e) {
+    const err = /** @type {any} */ (e);
+    setMapStatus(
+      err.status === 503
+        ? "Map data is still loading on the server. Trying again in 30 seconds…"
+        : "Could not load the map: " + err.message + ". Trying again in 30 seconds…",
+    );
+    setTimeout(loadMapData, MAP_RETRY_MS);
+    return;
+  }
+  setMapStatus("");
+  initMapData(data);
+  fillMapSettings();
+  recomputeNear();
+  scheduleMapDraw();
+  await loadMapHeat();
+  openMapStream();
+  setInterval(loadMapHeat, HEAT_REFRESH_MS);
+  setInterval(() => {
+    ageOut(mapState.heat, Date.now(), heatWindowMs(mapState.settings.window));
+    renderPanelCounts();
+    scheduleMapDraw();
+  }, AGE_OUT_EVERY_MS);
+}
+
+function startMap() {
+  const s = loadSettings(window.localStorage);
+  if (!Object.prototype.hasOwnProperty.call(HEAT_WINDOWS, s.window)) s.window = DEFAULT_SETTINGS.window;
+  if (!["notable", "all", "off"].includes(s.mode)) s.mode = DEFAULT_SETTINGS.mode;
+  mapState.settings = s;
+  fillMapSettings();
+  wireMapSettings();
+
+  const canvas = byId("map-canvas");
+  mapState.ctx = canvas.getContext("2d");
+  sizeMapCanvas();
+  new ResizeObserver(sizeMapCanvas).observe(canvas);
+  wireMapCanvas(canvas);
+
+  byId("map-panel-close").addEventListener("click", closeSystemPanel);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && mapState.selected) closeSystemPanel();
+  });
+
+  setMapStatus("Loading the map…");
+  void loadMapTopbar();
+  void loadMapData();
+}
+
+if (typeof document !== "undefined" && document.body && document.body.dataset && document.body.dataset.page === "map") {
+  startMap();
 }
