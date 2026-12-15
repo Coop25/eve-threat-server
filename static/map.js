@@ -154,6 +154,73 @@ function heatWindowMs(w) {
   return Object.prototype.hasOwnProperty.call(HEAT_WINDOWS, w) ? HEAT_WINDOWS[w] : HEAT_WINDOWS["1h"];
 }
 
+const LABEL_CELL = 32; // px; collision grid cell for placeLabels
+
+/**
+ * placeLabels places system names without overlap. In the given (priority)
+ * order, each label tries the right of its dot, then the left, above and
+ * below, and takes the first spot that touches no placed label and no other
+ * system's dot; a label with no free spot is left out (it shows once zoomed
+ * in further). x, y of a result is where to draw the text with
+ * textBaseline "middle" and the given textAlign.
+ * @param {{id:number,x:number,y:number,w:number,h:number}[]} items labels, in priority order
+ * @param {{id:number,x:number,y:number}[]} dots dots to keep clear
+ * @param {number} gap px between a dot's centre and its label
+ * @param {number} r dot radius
+ * @returns {{id:number,x:number,y:number,align:CanvasTextAlign}[]}
+ */
+function placeLabels(items, dots, gap, r) {
+  /** @typedef {{id:number,x0:number,y0:number,x1:number,y1:number,dot?:boolean}} LabelBox */
+  /** @type {Map<string, LabelBox[]>} */
+  const grid = new Map();
+  /** @param {LabelBox} b @param {boolean} add */
+  const cells = (b, add) => {
+    const keys = [];
+    for (let cx = Math.floor(b.x0 / LABEL_CELL); cx <= Math.floor(b.x1 / LABEL_CELL); cx++) {
+      for (let cy = Math.floor(b.y0 / LABEL_CELL); cy <= Math.floor(b.y1 / LABEL_CELL); cy++) {
+        const key = cx + "," + cy;
+        keys.push(key);
+        if (add) {
+          const list = grid.get(key);
+          if (list) list.push(b);
+          else grid.set(key, [b]);
+        }
+      }
+    }
+    return keys;
+  };
+  /** @param {LabelBox} b */
+  const free = (b) => {
+    for (const key of cells(b, false)) {
+      for (const o of grid.get(key) || []) {
+        if (o.id === b.id && o.dot) continue; // a label may touch its own dot
+        if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) return false;
+      }
+    }
+    return true;
+  };
+  for (const d of dots) cells({ id: d.id, x0: d.x - r, y0: d.y - r, x1: d.x + r, y1: d.y + r, dot: true }, true);
+  const out = [];
+  for (const it of items) {
+    const hh = it.h / 2;
+    /** @type {[number, number, number, number, number, number, CanvasTextAlign][]} */
+    const spots = [
+      [it.x + gap, it.y - hh, it.x + gap + it.w, it.y + hh, it.x + gap, it.y, "left"],
+      [it.x - gap - it.w, it.y - hh, it.x - gap, it.y + hh, it.x - gap, it.y, "right"],
+      [it.x - it.w / 2, it.y - gap - it.h, it.x + it.w / 2, it.y - gap, it.x, it.y - gap - hh, "center"],
+      [it.x - it.w / 2, it.y + gap, it.x + it.w / 2, it.y + gap + it.h, it.x, it.y + gap + hh, "center"],
+    ];
+    for (const [x0, y0, x1, y1, tx, ty, align] of spots) {
+      const b = { id: it.id, x0, y0, x1, y1 };
+      if (!free(b)) continue;
+      cells(b, true);
+      out.push({ id: it.id, x: tx, y: ty, align });
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * heatLevel is the log-scaled heat weight: kills + 2 x ganks.
  * @param {number} kills
@@ -466,6 +533,7 @@ const ZOOM_MAX = 80;
 const REGION_ZOOM_MIN = 1.5;
 const REGION_ZOOM_MAX = 12;
 const NAME_ZOOM = 8;
+const LABEL_HEIGHT = 13; // px box for a 12px system name
 const NEAR_JUMPS_MAX = 20;
 
 /** Everything the map page keeps between frames. */
@@ -642,17 +710,33 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     }
   }
 
-  // system names when zoomed in
+  // system names when zoomed in, placed so none overlap: the selected and
+  // Near systems first, then the hottest; names with no room are left out
   if (zoom >= NAME_ZOOM) {
-    ctx.textAlign = "left";
     ctx.font = "12px 'Barlow Semi Condensed', 'Segoe UI', sans-serif";
+    const visible = mapState.systems.filter((s) => onScreen(s, 60));
+    /** @param {any} s */
+    const rank = (s) => {
+      if (s === mapState.selected) return Infinity;
+      if (s === near) return Number.MAX_VALUE;
+      const c = mapState.heat.counts.get(s.id);
+      return c ? c.kills + 2 * c.ganks : 0;
+    };
+    visible.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+    const items = visible.map((s) => {
+      if (s.labelW === undefined) s.labelW = ctx.measureText(s.name).width;
+      return { id: s.id, x: s.sx, y: s.sy, w: s.labelW, h: LABEL_HEIGHT };
+    });
+    const dots = visible.map((s) => ({ id: s.id, x: s.sx, y: s.sy }));
     ctx.fillStyle = "#98a6b5";
     ctx.lineWidth = 3;
     ctx.strokeStyle = "rgba(10, 14, 19, 0.8)";
-    for (const s of mapState.systems) {
-      if (!onScreen(s, 60)) continue;
-      ctx.strokeText(s.name, s.sx + dot + 3, s.sy);
-      ctx.fillText(s.name, s.sx + dot + 3, s.sy);
+    for (const p of placeLabels(items, dots, dot + 3, dot)) {
+      const s = mapState.sysById.get(p.id);
+      if (!s) continue;
+      ctx.textAlign = p.align;
+      ctx.strokeText(s.name, p.x, p.y);
+      ctx.fillText(s.name, p.x, p.y);
     }
   }
 }
@@ -1124,6 +1208,13 @@ function startMap() {
   byId("map-panel-close").addEventListener("click", closeSystemPanel);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && mapState.selected) closeSystemPanel();
+  });
+
+  // Name widths are cached for label placement; measure again in the web
+  // font once it has loaded.
+  void document.fonts.ready.then(() => {
+    for (const sys of mapState.systems) delete sys.labelW;
+    scheduleMapDraw();
   });
 
   setMapStatus("Loading the map…");
