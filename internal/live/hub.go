@@ -722,7 +722,9 @@ func (h *Hub) RemoveSystem(sessionID string, systemID int32, upTo int64) {
 		h.removed[k] = removal{upTo: upTo, at: h.clock.Now()}
 	}
 	e := h.cards[k]
-	if e == nil {
+	if e == nil || e.scan.ID > upTo {
+		// Nothing shown, or a scan newer than the removal (a re-scan that
+		// came in meanwhile): it is still in the store, so it stays.
 		return
 	}
 	delete(h.cards, k)

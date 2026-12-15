@@ -1449,6 +1449,8 @@ function onExpiredEvent(data) {
   state.cards.delete(id);
   state.alerts.delete(id);
   state.scanAlerts.delete(id);
+  // Removed mid-scan: no scanning tile in its place.
+  state.progress.delete(id);
   if (state.wanted === id) state.wanted = null;
   reselect();
   renderAll();

@@ -574,6 +574,15 @@ test("selection follows pickSelected after an expiry", () => {
   assert.strictEqual(state.selected, null);
 });
 
+test("a removed or expired system leaves no scanning tile behind", () => {
+  const { ctx, state } = streamApp();
+  ctx.onCardStartEvent(JSON.stringify({ system_id: 2, card: { system_id: 2, system_name: "B", total: 300, scanning: true }, scan: { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" } }));
+  state.progress.set(2, { stage: "names", done: 100, total: 300, at: Date.now() });
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 2 }));
+  assert.strictEqual(state.progress.has(2), false);
+  assert.strictEqual(ctx.scanningTiles(), "");
+});
+
 test("raised memory survives a stream reopen", () => {
   const { ctx, state } = streamApp();
   const scan1 = { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" };

@@ -1981,3 +1981,17 @@ func TestRemovedMarkerForgottenAfterTTL(t *testing.T) {
 		t.Fatalf("%d removal markers left after a TTL", n)
 	}
 }
+
+// A scan newer than the removal (a re-scan that reached the hub between the
+// store delete and RemoveSystem) is kept: it is still in the store.
+func TestRemoveSystemKeepsNewerScan(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanWithID(12, "S", sysTama, t0, "Bob"))
+	next(t, s)
+	h.RemoveSystem("S", sysTama, 10)
+	none(t, s)
+	if !h.HasCard("S", sysTama) {
+		t.Fatal("newer scan was removed")
+	}
+}
