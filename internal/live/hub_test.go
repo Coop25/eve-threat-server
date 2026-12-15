@@ -119,6 +119,33 @@ type fakeScorer struct {
 	// While refreshHold is set, Refresh waits for it after reading the level
 	// (refreshHeld is closed when one does).
 	refreshHold, refreshHeld chan struct{}
+	// hub, when set, is checked by every Scorer and CardStream call: none may
+	// run while the hub's mutex is held. underLock lists the calls that did.
+	hub       *Hub
+	underLock []string
+}
+
+// checkUnlocked records what as called under the hub's mutex when the mutex
+// stays held for long: held by this very goroutine, it is never released
+// while we wait (another goroutine holds it only briefly).
+func (f *fakeScorer) checkUnlocked(what string) {
+	f.mu.Lock()
+	h := f.hub
+	f.mu.Unlock()
+	if h == nil {
+		return
+	}
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for !h.mu.TryLock() {
+		if time.Now().After(deadline) {
+			f.mu.Lock()
+			f.underLock = append(f.underLock, what)
+			f.mu.Unlock()
+			return
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+	h.mu.Unlock()
 }
 
 func newFakeScorer() *fakeScorer {
@@ -126,6 +153,7 @@ func newFakeScorer() *fakeScorer {
 }
 
 func (f *fakeScorer) NewStream(names []string, sys int32, set threat.Settings, base *scan.Card) CardStream {
+	f.checkUnlocked("NewStream")
 	fs := &fakeStream{f: f, names: names, sys: sys, set: set}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -137,6 +165,7 @@ func (f *fakeScorer) NewStream(names []string, sys int32, set threat.Settings, b
 }
 
 func (f *fakeScorer) CachedIDs(_ context.Context, names []string) (map[string]int64, error) {
+	f.checkUnlocked("CachedIDs")
 	ids := map[string]int64{}
 	for _, n := range names {
 		if id, ok := pilotIDs[strings.ToLower(n)]; ok {
@@ -202,9 +231,13 @@ type fakeStream struct {
 
 var pilotIDs = map[string]int64{"bob": 1, "alice": 2, "carol": 3}
 
-func (fs *fakeStream) Header() scan.Card { return scan.Card{SystemID: fs.sys} }
+func (fs *fakeStream) Header() scan.Card {
+	fs.f.checkUnlocked("Header")
+	return scan.Card{SystemID: fs.sys}
+}
 
 func (fs *fakeStream) Run(ctx context.Context, emit func(scan.Update), onLookup func(done, total int)) error {
+	fs.f.checkUnlocked("Run")
 	fs.f.mu.Lock()
 	fs.f.runs++
 	lookups := fs.f.lookups
@@ -260,6 +293,7 @@ func (fs *fakeStream) Run(ctx context.Context, emit func(scan.Update), onLookup 
 
 func (fs *fakeStream) Refresh(context.Context, []int64, []int64, []int64, bool) (scan.Update, bool, error) {
 	f := fs.f
+	f.checkUnlocked("Refresh")
 	lvl := f.levelOf(fs.sys)
 	fs.mu.Lock()
 	fs.inRefresh++
@@ -288,6 +322,7 @@ func (fs *fakeStream) Refresh(context.Context, []int64, []int64, []int64, bool) 
 }
 
 func (fs *fakeStream) Snapshot() scan.Card {
+	fs.f.checkUnlocked("Snapshot")
 	fs.mu.Lock()
 	lvl, scored := fs.level, fs.scored
 	fs.mu.Unlock()
@@ -306,13 +341,24 @@ func (fs *fakeStream) Snapshot() scan.Card {
 	return c
 }
 
-func (fs *fakeStream) Watch() scan.Watch { return fs.Snapshot().Watch }
+func (fs *fakeStream) Watch() scan.Watch {
+	fs.f.checkUnlocked("Watch")
+	return fs.Snapshot().Watch
+}
 
 func newTestHub(t *testing.T) (*Hub, *fakeScorer, *fakeClock) {
 	t.Helper()
 	src := newFakeScorer()
 	fc := newFakeClock()
 	h := NewHub(src, 2*time.Second, 15*time.Minute, fc.clock())
+	src.hub = h
+	t.Cleanup(func() {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		if len(src.underLock) > 0 {
+			t.Errorf("called with the hub's mutex held: %v", src.underLock)
+		}
+	})
 	t.Cleanup(h.Close)
 	fc.blockUntil(t, 1) // the expiry loop
 	return h, src, fc
@@ -1255,5 +1301,106 @@ func TestStreamsCount(t *testing.T) {
 	a.Close()
 	if h.Streams() != 1 {
 		t.Fatalf("streams after close %d", h.Streams())
+	}
+}
+
+// Views for different settings stream side by side: each page gets rows
+// before either view has finished.
+func TestViewsOfTwoSettingsStreamSideBySide(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	gate := make(chan struct{})
+	reached := make(chan chan struct{}, 2)
+	src.script = func(fs *fakeStream) {
+		fs.updates = []scan.Update{updateAt(threat.VerdictQuiet, 1, 2, "Bob"), updateAt(threat.VerdictQuiet, 2, 2, "Alice")}
+		fs.gate, fs.gateAt, fs.reached = gate, 1, make(chan struct{})
+		reached <- fs.reached
+	}
+	hs := threat.DefaultSettings()
+	hs.SpaceFilter = "highsec"
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", Viewer{UserID: "ub", Settings: hs}, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	}()
+	for range 2 {
+		select {
+		case r := <-reached:
+			select {
+			case <-r:
+			case <-time.After(2 * time.Second):
+				t.Fatal("a view did not start before the other finished")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("only one view was started")
+		}
+	}
+	for _, s := range []*Subscription{a, b} {
+		for {
+			ev := nextAny(t, s)
+			if ev.Type == EventCardDone {
+				t.Fatalf("card_done before the gate opened: %+v", ev)
+			}
+			if ev.Type == EventCardRows {
+				break
+			}
+		}
+	}
+	close(gate)
+	<-done
+	for _, s := range []*Subscription{a, b} {
+		if ev := next(t, s); ev.Type != EventCardDone {
+			t.Fatalf("event = %+v, want card_done", ev)
+		}
+	}
+}
+
+// A failed scan still watches the capsuleers it scored: a kill by one of
+// them re-scores what the card has.
+func TestFailedScanKeepsWatchAndRescores(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	src.script = func(fs *fakeStream) {
+		fs.updates = []scan.Update{updateAt(threat.VerdictQuiet, 1, 2, "Bob")}
+		fs.runErr = &scan.ScanError{Reason: scan.ReasonLookup}
+	}
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob", "Alice"))
+	if ev := next(t, s); ev.Type != EventScanFailed {
+		t.Fatalf("event = %+v, want scan_failed", ev)
+	}
+	src.setLevel(sysTama, threat.VerdictDanger)
+	h.KillCommitted(killBy(1, 0, 0)) // Bob, scored before the failure
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := next(t, s); ev.Type != EventCardDone || ev.Result.Verdict.Level != threat.VerdictDanger {
+		t.Fatalf("re-score = %+v", ev)
+	}
+}
+
+// The hook gets a finished card when any view finished, even if the first
+// one failed.
+func TestOnCardBuiltPrefersFinishedView(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	src.script = func(fs *fakeStream) {
+		if fs.set.SpaceFilter != "highsec" {
+			fs.updates = []scan.Update{updateAt(threat.VerdictQuiet, 0, 1)}
+			fs.runErr = &scan.ScanError{Reason: scan.ReasonLookup}
+		}
+	}
+	got := make(chan scan.Card, 2)
+	h.SetOnCardBuilt(func(c scan.Card) { got <- c })
+	hs := threat.DefaultSettings()
+	hs.SpaceFilter = "highsec"
+	h.Subscribe("S", viewer("ua"), nil)
+	h.Subscribe("S", Viewer{UserID: "ub", Settings: hs}, nil)
+	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
+	select {
+	case c := <-got:
+		if c.Scanning || !strings.HasSuffix(c.Hash, "|highsec") {
+			t.Fatalf("hook card = %+v, want the finished highsec card", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("hook did not fire")
 	}
 }
