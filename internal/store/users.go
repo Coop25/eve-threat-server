@@ -114,6 +114,14 @@ func (s *Store) AddUser(ctx context.Context, userID string, canLookup, canManage
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var linked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_logins WHERE login_id = $1)`, id).Scan(&linked); err != nil {
+		return User{}, fmt.Errorf("check linked login: %w", err)
+	}
+	if linked {
+		return User{}, ErrLoginLinked
+	}
+
 	u, err := scanUser(tx.QueryRow(ctx, `
 		INSERT INTO app_users (user_id, username, avatar_url, can_lookup, can_manage_users, session_version)
 		VALUES ($1,
