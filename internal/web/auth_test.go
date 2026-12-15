@@ -319,11 +319,11 @@ func TestAdminAddsUserByIDThenLoginHasAccess(t *testing.T) {
 	}
 }
 
-func TestAddUserRejectsNonSnowflake(t *testing.T) {
+func TestAddUserRejectsInvalidID(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
 	admin.login(adminID)
-	for _, id := range []string{"", "123", "1234567890123456", "123456789012345678901", "12345678901234567x", " 12345678901234567", "../etc/passwd"} {
+	for _, id := range []string{"", "123", "1234567890123456", "123456789012345678901", "12345678901234567x", " 12345678901234567", "../etc/passwd", "eve:123", " 2117654321"} {
 		body, _ := json.Marshal(map[string]any{"user_id": id, "can_lookup": true})
 		if code, out := admin.do("POST", "/api/admin/users", string(body)); code != 400 {
 			t.Errorf("user_id %q = %d (%s), want 400", id, code, out)
@@ -332,6 +332,19 @@ func TestAddUserRejectsNonSnowflake(t *testing.T) {
 	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567","can_lookup":true}`)
 	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567890","can_lookup":true}`)
 	admin.mustStatus(415, "POST", "/api/admin/users", "") // no body, no content type
+}
+
+func TestAdminAddsEVECharacter(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	code, out := admin.do("POST", "/api/admin/users", `{"user_id":"2117654321","can_lookup":true}`)
+	if code != 201 || !strings.Contains(out, `"user_id":"eve:2117654321"`) {
+		t.Fatalf("add = %d %s", code, out)
+	}
+	admin.mustStatus(200, "PATCH", "/api/admin/users/eve:2117654321", `{"can_manage_users":true}`)
+	admin.mustStatus(204, "DELETE", "/api/admin/users/eve%3A2117654321", "")
+	admin.mustStatus(400, "DELETE", "/api/admin/users/2117654321", "")
 }
 
 func TestRemovedUserCannotSelfReturn(t *testing.T) {
