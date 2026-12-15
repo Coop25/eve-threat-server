@@ -1,0 +1,183 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
+)
+
+const (
+	// systemKillsWindow and systemKillsLimit bound a system's recent kills.
+	systemKillsWindow = 24 * time.Hour
+	systemKillsLimit  = 25
+)
+
+// heatWindows are the accepted ?window= values.
+var heatWindows = map[string]time.Duration{
+	"1h":  time.Hour,
+	"6h":  6 * time.Hour,
+	"24h": 24 * time.Hour,
+}
+
+type mapSystemJSON struct {
+	ID       int32   `json:"id"`
+	Name     string  `json:"name"`
+	Security float64 `json:"security"`
+	RegionID int32   `json:"region_id"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+}
+
+type mapRegionJSON struct {
+	ID   int32  `json:"id"`
+	Name string `json:"name"`
+}
+
+type mapHeatSystemJSON struct {
+	SystemID int32 `json:"system_id"`
+	Kills    int   `json:"kills"`
+	Ganks    int   `json:"ganks"`
+}
+
+// handleMapSystems serves the map's systems, regions and gates, cached by the
+// static data build. 503 until the coordinates have been loaded.
+func (s *Server) handleMapSystems(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	build, err := s.deps.Map.StaticBuild(ctx)
+	if err != nil {
+		log.Printf("map: static build: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load map")
+		return
+	}
+	systems, regions, gates, err := s.deps.Map.MapData(ctx)
+	if err != nil {
+		log.Printf("map: data: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load map")
+		return
+	}
+	if len(systems) == 0 {
+		writeError(w, http.StatusServiceUnavailable, "map data loading")
+		return
+	}
+	etag := `"` + build + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-cache")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	out := struct {
+		Systems []mapSystemJSON `json:"systems"`
+		Regions []mapRegionJSON `json:"regions"`
+		Gates   [][2]int32      `json:"gates"`
+	}{make([]mapSystemJSON, 0, len(systems)), make([]mapRegionJSON, 0, len(regions)), gates}
+	if out.Gates == nil {
+		out.Gates = [][2]int32{}
+	}
+	for _, sy := range systems {
+		out.Systems = append(out.Systems, mapSystemJSON{sy.ID, sy.Name, sy.Security, sy.RegionID, sy.X, sy.Y})
+	}
+	for _, rg := range regions {
+		out.Regions = append(out.Regions, mapRegionJSON{rg.ID, rg.Name})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleMapHeat(w http.ResponseWriter, r *http.Request) {
+	window := r.URL.Query().Get("window")
+	if window == "" {
+		window = "1h"
+	}
+	d, ok := heatWindows[window]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "window must be 1h, 6h or 24h")
+		return
+	}
+	since := s.deps.Now().Add(-d)
+	heat, err := s.deps.Map.MapHeat(r.Context(), since)
+	if err != nil {
+		log.Printf("map: heat: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load heat")
+		return
+	}
+	systems := make([]mapHeatSystemJSON, 0, len(heat))
+	for _, h := range heat {
+		systems = append(systems, mapHeatSystemJSON{h.SystemID, h.Kills, h.Ganks})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"window":  window,
+		"since":   since.UTC().Format(time.RFC3339),
+		"systems": systems,
+	})
+}
+
+func (s *Server) handleMapSystemKills(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid system id")
+		return
+	}
+	kms, err := s.deps.Map.SystemKills(r.Context(), int32(id), s.deps.Now().Add(-systemKillsWindow), systemKillsLimit)
+	if err != nil {
+		log.Printf("map: system kills: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load kills")
+		return
+	}
+	kills := s.deps.KillNamer.Name(r.Context(), kms)
+	if kills == nil {
+		kills = []killfeed.Kill{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kills": kills})
+}
+
+// handleMapStream is the SSE stream of live kills on the map. It ends when
+// the feed drops the subscription (too slow, or shutdown); the page reconnects.
+func (s *Server) handleMapStream(w http.ResponseWriter, r *http.Request) {
+	sub := s.deps.KillFeed.Subscribe()
+	defer sub.Close()
+
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	if _, err := fmt.Fprint(w, ": open\n\n"); err != nil {
+		return
+	}
+	if err := rc.Flush(); err != nil {
+		return
+	}
+	ping := time.NewTicker(pingInterval)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+		case k, ok := <-sub.Events():
+			if !ok {
+				return
+			}
+			data, err := json.Marshal(k)
+			if err != nil {
+				log.Printf("map stream: encode: %v", err)
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: kill\ndata: %s\n\n", data); err != nil {
+				return
+			}
+		}
+		if err := rc.Flush(); err != nil {
+			return
+		}
+	}
+}

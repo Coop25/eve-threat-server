@@ -211,6 +211,13 @@ func (s *Server) routeLive() {
 	if s.deps.Tokens != nil {
 		s.routeTokens(lookup)
 	}
+	if s.deps.Map != nil && s.deps.KillFeed != nil {
+		s.mux.Handle("GET /map", s.requirePage(http.HandlerFunc(s.handleMapPage)))
+		s.mux.Handle("GET /api/map/systems", lookup(s.handleMapSystems))
+		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
+		s.mux.Handle("GET /api/map/systems/{id}/kills", lookup(s.handleMapSystemKills))
+		s.mux.Handle("GET /api/map/stream", lookup(s.handleMapStream))
+	}
 	if s.deps.Standings != nil {
 		s.mux.Handle("GET /api/standings", lookup(s.handleListStandings))
 		s.mux.Handle("POST /api/standings", lookup(s.handlePutStanding))
