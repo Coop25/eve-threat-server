@@ -482,7 +482,7 @@ func validSnowflake(id string) bool {
 // app's own pages and invite links, never another site or an API route.
 func safeReturnPath(p string) bool {
 	switch p {
-	case "/", "/profile", "/admin":
+	case "/", "/profile", "/admin", "/map":
 		return true
 	}
 	token, ok := strings.CutPrefix(p, "/s/")

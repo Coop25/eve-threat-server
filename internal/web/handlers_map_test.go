@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -206,5 +207,36 @@ func TestMapPageServed(t *testing.T) {
 	c := e.signedIn(e.newClient(), adminID)
 	if got := c.mustStatus(200, "GET", "/map", ""); !strings.Contains(got, "<title>map</title>") {
 		t.Fatalf("body = %s", got)
+	}
+}
+
+// A map stream ends at its next ping once the caller loses lookup access.
+func TestMapStreamEndsOnRevoke(t *testing.T) {
+	e := newEnv(t)
+	e.deps.StreamPing = 50 * time.Millisecond
+	e.app = e.serve([]string{adminID})
+	admin := e.signedIn(e.newClient(), adminID)
+	c := e.signedIn(admin, userID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, e.app.URL+"/api/map/stream", nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_lookup":false}`)
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream still open after access was revoked")
 	}
 }

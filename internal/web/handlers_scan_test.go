@@ -621,7 +621,7 @@ func TestLoginReturnOnlyToOwnPages(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
 	admin.login(adminID)
-	for _, path := range []string{"/profile", "/admin"} {
+	for _, path := range []string{"/profile", "/admin", "/map"} {
 		c := e.newClient()
 		resp, err := c.Get(e.app.URL + path)
 		if err != nil {

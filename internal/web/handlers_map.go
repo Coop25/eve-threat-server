@@ -136,7 +136,8 @@ func (s *Server) handleMapSystemKills(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleMapStream is the SSE stream of live kills on the map. It ends when
-// the feed drops the subscription (too slow, or shutdown); the page reconnects.
+// the feed drops the subscription (too slow, or shutdown) or the caller loses
+// lookup access (checked on each ping); the page reconnects.
 func (s *Server) handleMapStream(w http.ResponseWriter, r *http.Request) {
 	sub := s.deps.KillFeed.Subscribe()
 	defer sub.Close()
@@ -153,13 +154,21 @@ func (s *Server) handleMapStream(w http.ResponseWriter, r *http.Request) {
 	if err := rc.Flush(); err != nil {
 		return
 	}
-	ping := time.NewTicker(pingInterval)
+	interval := s.deps.StreamPing
+	if interval <= 0 {
+		interval = pingInterval
+	}
+	ping := time.NewTicker(interval)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
+			// The page may have lost access since the stream opened.
+			if !s.stillAllowed(r, PermLookup) {
+				return
+			}
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
 			}

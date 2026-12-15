@@ -85,6 +85,18 @@ func (s *Server) requireAPI(perm Perm, next http.Handler) http.Handler {
 	})
 }
 
+// stillAllowed re-runs the check requireAPI made, for a long-lived request
+// whose caller may lose the session or the permission mid-stream. A failed
+// session lookup (not a rejected session) counts as allowed: ending a healthy
+// stream on a database blip would only make the page reconnect.
+func (s *Server) stillAllowed(r *http.Request, perm Perm) bool {
+	sess, ok, err := s.auth.resolveSession(r)
+	if err != nil {
+		return true
+	}
+	return ok && perm.allowed(sess)
+}
+
 // requireSession guards endpoints that need only a signed-in user.
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -73,10 +73,13 @@ type Deps struct {
 	// nil means streams are scored without lists.
 	Lists func(ctx context.Context, userID string) (*threat.Lists, error)
 	// KillFeed streams live kills to map pages; Map serves map data and
-	// KillNamer names stored kills for it. Nil while the map is off.
+	// KillNamer names stored kills for it. Nil when the map is not wired (e.g. minimal or test setups).
 	KillFeed  *killfeed.Feed
 	Map       MapStore
 	KillNamer killfeed.Namer
+	// StreamPing is how often an open map stream pings and re-checks its
+	// caller's access; zero means pingInterval.
+	StreamPing time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
 }
@@ -211,7 +214,7 @@ func (s *Server) routeLive() {
 	if s.deps.Tokens != nil {
 		s.routeTokens(lookup)
 	}
-	if s.deps.Map != nil && s.deps.KillFeed != nil {
+	if s.deps.Map != nil && s.deps.KillFeed != nil && s.deps.KillNamer != nil {
 		s.mux.Handle("GET /map", s.requirePage(http.HandlerFunc(s.handleMapPage)))
 		s.mux.Handle("GET /api/map/systems", lookup(s.handleMapSystems))
 		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
