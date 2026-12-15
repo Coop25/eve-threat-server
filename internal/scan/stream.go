@@ -446,13 +446,25 @@ func (st *Stream) inScan(chars []store.Character) []store.Character {
 }
 
 // addBatches scores chars BatchSize at a time, unresolved with the last
-// batch (alone when chars is empty), emitting each batch's Update.
+// batch (alone when chars is empty), emitting each batch's Update. After the
+// first batch it loads the entity data of all the other chars at once: those
+// queries cost about the same for 10 corporations as for 1,000, so one per
+// batch would multiply their cost by the number of batches.
 func (st *Stream) addBatches(ctx context.Context, chars []store.Character, unresolved []string, emit func(Update)) error {
 	for from := 0; from < len(chars) || (from == 0 && len(unresolved) > 0); from += BatchSize {
 		if err := ctx.Err(); err != nil {
 			return scanError(ctx, err, ReasonScoring)
 		}
 		to := min(from+BatchSize, len(chars))
+		if from == BatchSize {
+			watch := newWatchList()
+			for _, c := range chars[from:] {
+				watch.add(threat.PilotInput{CharacterID: c.ID, CorporationID: c.CorporationID, AllianceID: c.AllianceID})
+			}
+			if err := st.s.loadEntities(ctx, st.ent, watch.Corporations, watch.Alliances, &st.env, &st.took); err != nil {
+				return scanError(ctx, err, ReasonScoring)
+			}
+		}
 		var un []string
 		if to == len(chars) {
 			un = unresolved

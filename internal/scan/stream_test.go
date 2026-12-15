@@ -378,6 +378,36 @@ func TestStreamBatchesBigLocal(t *testing.T) {
 	}
 }
 
+// The corporation and alliance queries cost about the same whatever the
+// number of IDs, so a big local loads them for the first batch (to show
+// rows quickly) and then once for every other cached capsuleer, not once
+// per batch.
+func TestStreamLoadsEntitiesOnceAfterFirstBatch(t *testing.T) {
+	svc := newStreamEnv(t)
+	chars := map[string]store.Character{}
+	var names []string
+	for i := 0; i < 2*BatchSize+30; i++ {
+		n := fmt.Sprintf("Capsuleer %d", i)
+		names = append(names, n)
+		chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n, CorporationID: int64(50000 + i), AllianceID: int64(60000 + i)}
+	}
+	svc.r = fakeResolver{chars: chars}
+	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	var sizes []int
+	if err := stream.Run(context.Background(), func(u Update) { sizes = append(sizes, len(u.Rows)) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(sizes) != "[100 100 30]" {
+		t.Fatalf("emitted row counts %v, want [100 100 30]", sizes)
+	}
+	if stream.took.entityLoads != 2 {
+		t.Fatalf("entity data loaded %d times, want 2", stream.took.entityLoads)
+	}
+	if w := stream.Watch(); len(w.Corporations) != len(names) || len(w.Alliances) != len(names) {
+		t.Fatalf("watch has %d corps, %d alliances, want %d each", len(w.Corporations), len(w.Alliances), len(names))
+	}
+}
+
 func TestStreamLooksUpInChunks(t *testing.T) {
 	svc := newStreamEnv(t)
 	chars := map[string]store.Character{}
