@@ -49,6 +49,8 @@ type env struct {
 	// frozen, when set (see freeze), is the server's clock; otherwise it is
 	// the wall clock. Guarded by mu.
 	frozen *time.Time
+	// eveURL is the fake EVE SSO server's base URL.
+	eveURL string
 }
 
 // freeze stops the server's clock at at, for tests that must not depend on
@@ -110,6 +112,30 @@ func newEnv(t *testing.T) *env {
 		}
 	}))
 	t.Cleanup(discord.Close)
+	eve := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		if u, p, ok := r.BasicAuth(); !ok || u != "cid-eve" || p != "secret-eve" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = r.ParseForm()
+		code := r.PostForm.Get("code")
+		aud := []string{"cid-eve", "EVE Online"}
+		if code == "badaud" {
+			aud = []string{"other"}
+			code = "90000009"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": fakeEVEJWT(map[string]any{
+			"sub": "CHARACTER:EVE:" + code, "name": "Char " + code[:3],
+			"iss": "https://login.eveonline.com", "aud": aud,
+			"exp": time.Now().Add(10 * time.Minute).Unix(),
+		})})
+	}))
+	t.Cleanup(eve.Close)
+	e.eveURL = eve.URL
 	snap := testSnapshot(t, e.st)
 	e.cards = &fakeCards{}
 	e.breakdowns = &fakeBreakdowns{}
@@ -126,6 +152,7 @@ func newEnv(t *testing.T) *env {
 			"access-needed.html": {Data: []byte(pageHTML)},
 			"index.html":         {Data: []byte("<title>index</title>")},
 			"map.html":           {Data: []byte("<title>map</title>")},
+			"login.html":         {Data: []byte(`<a href="/auth/discord"></a><a href="/auth/eve"></a>`)},
 			"app.js":             {Data: []byte("// app")},
 			"styles.css":         {Data: []byte("/* css */")},
 		},
@@ -176,6 +203,27 @@ func newEnv(t *testing.T) *env {
 	e.srv = srv
 	e.app = httptest.NewServer(srv)
 	t.Cleanup(e.app.Close)
+	return e
+}
+
+// rebuild restarts the app from e.deps, which tests may have changed.
+func (e *env) rebuild() {
+	e.t.Helper()
+	e.srv = NewServer(e.deps)
+	e.app = httptest.NewServer(e.srv)
+	e.t.Cleanup(e.app.Close)
+}
+
+// newEnvWithEVE is newEnv with EVE login configured next to Discord.
+func newEnvWithEVE(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.deps.Auth.EVEClientID = "cid-eve"
+	e.deps.Auth.EVEClientSecret = "secret-eve"
+	e.deps.Auth.EVERedirectURL = "http://app.test/auth/eve/callback"
+	e.deps.Auth.EVEAuthorizeURL = e.eveURL + "/authorize"
+	e.deps.Auth.EVETokenURL = e.eveURL + "/token"
+	e.rebuild()
 	return e
 }
 
@@ -237,6 +285,28 @@ func (c *client) login(id string) *http.Response {
 		c.e.t.Fatalf("login redirect = %q", resp.Header.Get("Location"))
 	}
 	cb, err := c.Get(c.e.app.URL + "/auth/callback?code=" + id + "&state=" + loc.Query().Get("state"))
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = cb.Body.Close()
+	return cb
+}
+
+// loginEVE runs the EVE OAuth dance as character charID (the fake token
+// endpoint treats the code as the character ID) and returns the callback
+// response.
+func (c *client) loginEVE(charID string) *http.Response {
+	c.e.t.Helper()
+	resp, err := c.Get(c.e.app.URL + "/auth/eve")
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || loc.Query().Get("state") == "" {
+		c.e.t.Fatalf("eve login redirect = %q", resp.Header.Get("Location"))
+	}
+	cb, err := c.Get(c.e.app.URL + "/auth/eve/callback?code=" + charID + "&state=" + loc.Query().Get("state"))
 	if err != nil {
 		c.e.t.Fatal(err)
 	}
