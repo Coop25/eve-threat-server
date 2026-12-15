@@ -476,13 +476,14 @@ function renderTiles(list) {
   const ul = byId("tiles");
   if (!ul) return;
   const meId = state.me ? state.me.user.id : "";
+  const removable = !!(state.session && state.session.is_owner);
   const now = Date.now();
   const active = /** @type {HTMLElement | null} */ (document.activeElement);
   const focused = active && ul.contains(active) ? active.dataset.system : undefined;
   const left = ul.scrollLeft;
   const scanning = scanningTiles();
   ul.innerHTML = list.length || scanning
-    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id), alerting: state.alerts.has(c.system_id) })).join("")
+    ? scanning + list.map((c) => renderTile(c, { selected: c.system_id === state.selected, meId, now, progress: state.progress.get(c.system_id), alerting: state.alerts.has(c.system_id), removable })).join("")
     : renderSystemsEmpty();
   ul.scrollLeft = left;
   byId("tiles-n").textContent = String(list.length);
@@ -511,6 +512,11 @@ function onTilesWheel(e) {
 
 /** @param {MouseEvent} e */
 function onTileClick(e) {
+  const remove = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-remove]"));
+  if (remove) {
+    void removeSystem(Number(remove.dataset.remove));
+    return;
+  }
   const tile = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest(".tile"));
   if (!tile) return;
   const id = Number(tile.dataset.system);
@@ -1098,8 +1104,11 @@ function renderSession() {
 
 async function loadSession() {
   try {
+    const wasOwner = !!(state.session && state.session.is_owner);
     state.session = await api("/api/sessions/current");
     renderSession();
+    // The owner's remove buttons come and go with ownership.
+    if (!!state.session.is_owner !== wasOwner) renderAll();
   } catch (e) {
     notify("Could not load the session: " + /** @type {Error} */ (e).message, true);
   }
@@ -1440,6 +1449,8 @@ function onExpiredEvent(data) {
   state.cards.delete(id);
   state.alerts.delete(id);
   state.scanAlerts.delete(id);
+  // Removed mid-scan: no scanning tile in its place.
+  state.progress.delete(id);
   if (state.wanted === id) state.wanted = null;
   reselect();
   renderAll();
@@ -1620,6 +1631,22 @@ async function leave() {
     await loadSession();
   } catch (e) {
     notify("Could not leave: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/**
+ * Asks, then takes the system off the board. The card leaves on the
+ * card_expired event every page of the board gets.
+ * @param {number} id
+ */
+async function removeSystem(id) {
+  const card = state.cards.get(id);
+  const name = card ? systemName(card) : "this system";
+  if (!window.confirm(removeConfirmText(name, !!(state.session && state.session.shared)))) return;
+  try {
+    await api("/api/sessions/current/systems/" + encodeURIComponent(String(id)), { method: "DELETE" });
+  } catch (e) {
+    notify("Could not remove " + name + ": " + /** @type {Error} */ (e).message, true);
   }
 }
 

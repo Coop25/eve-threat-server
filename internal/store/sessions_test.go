@@ -193,6 +193,31 @@ func TestLatestScansBySystem(t *testing.T) {
 	}
 }
 
+func TestRemoveSystemScans(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	p := mustSession(t)(s.PersonalSession(ctx, "u"))
+	q := mustSession(t)(s.PersonalSession(ctx, "v"))
+	addScan(t, s, p.ID, "u", 5, "old")
+	last := addScan(t, s, p.ID, "u", 5, "new")
+	addScan(t, s, p.ID, "u", 6, "other")
+	addScan(t, s, q.ID, "v", 5, "theirs")
+	got, err := s.RemoveSystemScans(ctx, p.ID, 5)
+	if err != nil || got != last.ID {
+		t.Fatalf("removed up to %d, %v; want %d", got, err, last.ID)
+	}
+	since := time.Now().Add(-time.Hour)
+	if left, _ := s.LatestScansBySystem(ctx, p.ID, since); len(left) != 1 || left[0].SystemID != 6 {
+		t.Fatalf("left %+v", left)
+	}
+	if theirs, _ := s.LatestScansBySystem(ctx, q.ID, since); len(theirs) != 1 || theirs[0].SystemID != 5 {
+		t.Fatalf("other session's scans %+v", theirs)
+	}
+	if got, err := s.RemoveSystemScans(ctx, p.ID, 5); got != 0 || err != nil {
+		t.Fatalf("second removal %d, %v", got, err)
+	}
+}
+
 func TestSettingsDefaults(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()

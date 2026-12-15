@@ -315,6 +315,22 @@ test("renderTile marks the selected tile and shows the verdict word", () => {
   assert.ok(app.renderTile(c, { selected: false }).includes('aria-current="false"'));
 });
 
+test("renderTile gives the owner a remove button beside the tile, not inside it", () => {
+  const c = withVerdict("danger", { rows: [row()] });
+  const html = app.renderTile(c, { selected: false, removable: true });
+  const tileEnd = html.indexOf("</button>");
+  const x = html.indexOf('class="tile-remove"');
+  assert.ok(x > tileEnd, html);
+  assert.ok(html.includes('data-remove="30002813"') && html.includes('aria-label="Remove ' + app.systemName(c) + '"'), html);
+  assert.ok(html.endsWith("</button></li>"));
+  assert.ok(!app.renderTile(c, { selected: false }).includes("tile-remove"));
+});
+
+test("removeConfirmText says who loses the system", () => {
+  assert.strictEqual(app.removeConfirmText("Jita", true), "Remove Jita from the board for everyone?");
+  assert.strictEqual(app.removeConfirmText("Jita", false), "Remove Jita from your board?");
+});
+
 test("renderTile for unknown-only system says \"unknown\"", () => {
   const c = withVerdict("unknown", {
     rows: [row({ character_id: 0, name: "Ghost", resolved: false, level: "unknown", hunter: false }), row({ character_id: 7, name: "Nobody", level: "unknown", hunter: false })],
@@ -556,6 +572,15 @@ test("selection follows pickSelected after an expiry", () => {
   assert.strictEqual(state.selected, null);
   ctx.onExpiredEvent("not json");
   assert.strictEqual(state.selected, null);
+});
+
+test("a removed or expired system leaves no scanning tile behind", () => {
+  const { ctx, state } = streamApp();
+  ctx.onCardStartEvent(JSON.stringify({ system_id: 2, card: { system_id: 2, system_name: "B", total: 300, scanning: true }, scan: { submitted_by: "u1", created_at: "2026-12-11T10:00:00Z" } }));
+  state.progress.set(2, { stage: "names", done: 100, total: 300, at: Date.now() });
+  ctx.onExpiredEvent(JSON.stringify({ system_id: 2 }));
+  assert.strictEqual(state.progress.has(2), false);
+  assert.strictEqual(ctx.scanningTiles(), "");
 });
 
 test("raised memory survives a stream reopen", () => {

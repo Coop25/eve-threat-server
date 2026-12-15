@@ -634,6 +634,12 @@
       }
       return json(204);
     }
+    if (method === "DELETE" && (m = /^\/api\/sessions\/current\/systems\/(\d+)$/.exec(path))) {
+      if (!currentSession().is_owner) return json(403, { error: "only the board's owner can remove a system" });
+      const id = Number(m[1]);
+      setTimeout(() => emitAll("card_expired", { system_id: id }), 50);
+      return json(204);
+    }
     if (method === "GET" && path === "/api/systems") {
       const q = (query.get("q") || "").toLowerCase();
       const all = SYSTEMS.map((s) => ({ id: s.id, name: s.name, security: s.security }))

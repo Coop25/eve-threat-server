@@ -1875,3 +1875,123 @@ func TestSubscribeMidScanJoinsDespiteBusyStream(t *testing.T) {
 		t.Fatalf("event = %+v, want card_done", ev)
 	}
 }
+
+func scanWithID(id int64, session string, sys int32, at time.Time, names ...string) store.Scan {
+	sc := scanOf(session, sys, at, names...)
+	sc.ID = id
+	return sc
+}
+
+// Removing a system tells every page of its session, and its card leaves
+// the index.
+func TestRemoveSystemTellsPages(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	a := h.Subscribe("S", viewer("ua"), nil)
+	b := h.Subscribe("S", viewer("ub"), nil)
+	other := h.Subscribe("T", viewer("uc"), nil)
+	h.PublishScan(context.Background(), scanWithID(7, "S", sysTama, t0, "Bob"))
+	h.PublishScan(context.Background(), scanWithID(8, "T", sysTama, t0, "Bob"))
+	next(t, a)
+	next(t, b)
+	next(t, other)
+
+	h.RemoveSystem("S", sysTama, 7)
+	for _, s := range []*Subscription{a, b} {
+		if ev := next(t, s); ev.Type != EventCardExpired || ev.SystemID != sysTama {
+			t.Fatalf("event = %+v", ev)
+		}
+	}
+	none(t, other)
+	if h.HasCard("S", sysTama) || !h.HasCard("T", sysTama) {
+		t.Fatal("wrong cards left")
+	}
+	// Only T's card is re-scored by a kill of its capsuleer.
+	src.setLevel(sysTama, threat.VerdictCaution)
+	h.KillCommitted(killBy(1, 0, 0))
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := next(t, other); ev.Type != EventCardDone {
+		t.Fatalf("other session event = %+v", ev)
+	}
+	none(t, a)
+	if src.refreshCount() != 1 {
+		t.Fatalf("%d re-scores, want 1", src.refreshCount())
+	}
+}
+
+// A scan at or below the removed ID never brings the system back: a page
+// that read the store just before the delete, a seed, or a submit in flight.
+// A newer scan does, as a fresh card.
+func TestRemoveSystemIgnoresOlderScans(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	old := scanWithID(7, "S", sysTama, t0, "Bob")
+	h.PublishScan(context.Background(), old)
+	h.RemoveSystem("S", sysTama, 7)
+
+	s := h.Subscribe("S", viewer("ua"), []store.Scan{old})
+	h.Seed(old)
+	h.PublishScan(context.Background(), scanWithID(6, "S", sysTama, t0, "Bob"))
+	none(t, s)
+	if h.HasCard("S", sysTama) {
+		t.Fatal("removed system came back")
+	}
+
+	h.PublishScan(context.Background(), scanWithID(9, "S", sysTama, t0.Add(time.Minute), "Alice"))
+	ev := next(t, s)
+	if ev.Type != EventCardDone || ev.Card == nil || ev.Card.Compared {
+		t.Fatalf("event = %+v, want a fresh card", ev)
+	}
+}
+
+// Removing a system mid-scan stops the scan: nothing more of it is sent.
+func TestRemoveSystemStopsRunningScan(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	gate, reached := gateFirst(src, "Bob", 1, true)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.PublishScan(context.Background(), scanWithID(7, "S", sysTama, t0, "Bob", "Zed"))
+	}()
+	<-reached
+	for _, want := range []string{EventCardStart, EventScanProgress, EventCardRows} {
+		if ev := nextAny(t, s); ev.Type != want {
+			t.Fatalf("event = %+v, want %s", ev, want)
+		}
+	}
+	h.RemoveSystem("S", sysTama, 7)
+	if ev := nextAny(t, s); ev.Type != EventCardExpired {
+		t.Fatalf("event = %+v, want card_expired", ev)
+	}
+	close(gate)
+	<-done
+	none(t, s)
+}
+
+// The memory of a removal lasts one card TTL.
+func TestRemovedMarkerForgottenAfterTTL(t *testing.T) {
+	h, _, fc := newTestHub(t)
+	h.RemoveSystem("S", sysTama, 7)
+	fc.Advance(15 * time.Minute)
+	fc.blockUntil(t, 1)
+	h.mu.Lock()
+	n := len(h.removed)
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d removal markers left after a TTL", n)
+	}
+}
+
+// A scan newer than the removal (a re-scan that reached the hub between the
+// store delete and RemoveSystem) is kept: it is still in the store.
+func TestRemoveSystemKeepsNewerScan(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	s := h.Subscribe("S", viewer("ua"), nil)
+	h.PublishScan(context.Background(), scanWithID(12, "S", sysTama, t0, "Bob"))
+	next(t, s)
+	h.RemoveSystem("S", sysTama, 10)
+	none(t, s)
+	if !h.HasCard("S", sysTama) {
+		t.Fatal("newer scan was removed")
+	}
+}

@@ -381,6 +381,19 @@ func (s *Store) LatestScansBySystem(ctx context.Context, sessionID string, since
 	return out, rows.Err()
 }
 
+// RemoveSystemScans deletes every scan of the system in the session and
+// returns the highest ID deleted, 0 when there was none.
+func (s *Store) RemoveSystemScans(ctx context.Context, sessionID string, systemID int32) (int64, error) {
+	var maxID int64
+	err := s.pool.QueryRow(ctx, `
+		WITH d AS (DELETE FROM intel_scans WHERE session_id = $1 AND solar_system_id = $2 RETURNING id)
+		SELECT coalesce(max(id), 0) FROM d`, sessionID, systemID).Scan(&maxID)
+	if err != nil {
+		return 0, fmt.Errorf("remove system scans: %w", err)
+	}
+	return maxID, nil
+}
+
 // PruneScans deletes scans older than before.
 func (s *Store) PruneScans(ctx context.Context, before time.Time) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM intel_scans WHERE created_at < $1`, before); err != nil {
