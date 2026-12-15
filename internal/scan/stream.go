@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -40,6 +41,9 @@ type Stream struct {
 	ent         *entityData
 	sent        map[string]string // key -> hash of the row last sent (or carried)
 	took        buildTimings
+	resolveTook time.Duration // name cache and ESI lookups (Run)
+	cachedN     int           // distinct names the name cache knew (Run)
+	esiFound    int           // distinct names found at ESI (Run)
 
 	mu     sync.Mutex
 	inputs map[string]threat.PilotInput // scored capsuleers by key
@@ -150,6 +154,8 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 		}
 		st.inputs[key] = threat.PilotInput{Name: st.order[i]}
 	}
+	scoreStart := time.Now()
+	defer func() { st.took.scoring += time.Since(scoreStart) }()
 	pilots, isPending, nPending := st.pilots()
 	res, rows := st.env.score(pilots, isPending, nPending, st.kills.kills, st.ent)
 	var u Update
@@ -172,6 +178,150 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 	return u, nil
 }
 
+// Reasons a streamed scan failed, as the page shows them.
+const (
+	ReasonTimeout = "took longer than 2 minutes"
+	ReasonLookup  = "name lookup at CCP failed"
+	ReasonScoring = "scoring failed"
+)
+
+// ScanError is why Run stopped: Reason for the page, Err for the log.
+type ScanError struct {
+	Reason string
+	Err    error
+}
+
+func (e *ScanError) Error() string {
+	if e.Err == nil {
+		return "scan: " + e.Reason
+	}
+	return "scan: " + e.Reason + ": " + e.Err.Error()
+}
+
+func (e *ScanError) Unwrap() error { return e.Err }
+
+// scanError wraps err with reason, or with ReasonTimeout when the deadline
+// passed (whatever call noticed it).
+func scanError(ctx context.Context, err error, reason string) *ScanError {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		reason = ReasonTimeout
+	}
+	return &ScanError{Reason: reason, Err: err}
+}
+
+// Run resolves and scores every name, calling emit after each batch and
+// onLookup(done, total) after each ESI chunk (total = names not cached).
+// Names the name cache knows are scored first, BatchSize at a time, with
+// their cached affiliations as they are; the rest are looked up at ESI
+// LookupChunk at a time, each chunk's found capsuleers scored BatchSize at a
+// time and its names not found added with the chunk's last batch. Either
+// callback may be nil. On error the rows emitted so far stand; the error is
+// a *ScanError.
+func (st *Stream) Run(ctx context.Context, emit func(Update), onLookup func(done, total int)) error {
+	start := time.Now()
+	known, _, err := st.s.r.Cached(ctx, st.order)
+	st.resolveTook += time.Since(start)
+	if err != nil {
+		return scanError(ctx, fmt.Errorf("cached names: %w", err), ReasonScoring)
+	}
+	known = st.inScan(known)
+	st.cachedN = len(known)
+	if len(st.order) == 0 {
+		// Nothing to score, but the verdict still needs the coverage.
+		u, err := st.add(ctx, nil, nil)
+		if err != nil {
+			return scanError(ctx, err, ReasonScoring)
+		}
+		if emit != nil {
+			emit(u)
+		}
+		return nil
+	}
+	if err := st.addBatches(ctx, known, nil, emit); err != nil {
+		return err
+	}
+	have := make(map[string]bool, len(known))
+	for _, c := range known {
+		have[strings.ToLower(c.Name)] = true
+	}
+	var missing []string
+	for _, n := range st.order {
+		if !have[strings.ToLower(n)] {
+			missing = append(missing, n)
+		}
+	}
+	for from := 0; from < len(missing); from += LookupChunk {
+		if err := ctx.Err(); err != nil {
+			return scanError(ctx, err, ReasonLookup)
+		}
+		chunk := missing[from:min(from+LookupChunk, len(missing))]
+		start := time.Now()
+		found, _, err := st.s.r.Resolve(ctx, chunk)
+		st.resolveTook += time.Since(start)
+		if err != nil {
+			return scanError(ctx, fmt.Errorf("resolve names: %w", err), ReasonLookup)
+		}
+		found = st.inScan(found)
+		st.esiFound += len(found)
+		if onLookup != nil {
+			onLookup(from+len(chunk), len(missing))
+		}
+		got := make(map[string]bool, len(found))
+		for _, c := range found {
+			got[strings.ToLower(c.Name)] = true
+		}
+		// Every name of the chunk not found is unresolved, whatever spelling
+		// the resolver gave it back in.
+		var unresolved []string
+		for _, n := range chunk {
+			if !got[strings.ToLower(n)] {
+				unresolved = append(unresolved, n)
+			}
+		}
+		if err := st.addBatches(ctx, found, unresolved, emit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// inScan keeps the characters whose name is in the scan, each once.
+func (st *Stream) inScan(chars []store.Character) []store.Character {
+	out := chars[:0:0]
+	seen := make(map[string]bool, len(chars))
+	for _, c := range chars {
+		key := strings.ToLower(c.Name)
+		if _, in := st.index[key]; in && !seen[key] {
+			seen[key] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// addBatches scores chars BatchSize at a time, unresolved with the last
+// batch (alone when chars is empty), emitting each batch's Update.
+func (st *Stream) addBatches(ctx context.Context, chars []store.Character, unresolved []string, emit func(Update)) error {
+	for from := 0; from < len(chars) || (from == 0 && len(unresolved) > 0); from += BatchSize {
+		if err := ctx.Err(); err != nil {
+			return scanError(ctx, err, ReasonScoring)
+		}
+		to := min(from+BatchSize, len(chars))
+		var un []string
+		if to == len(chars) {
+			un = unresolved
+		}
+		u, err := st.add(ctx, chars[from:to], un)
+		if err != nil {
+			return scanError(ctx, err, ReasonScoring)
+		}
+		if emit != nil {
+			emit(u)
+		}
+	}
+	return nil
+}
+
 // pilots lists every name in scan order: the scored inputs, and the rest as
 // pending. Call with mu held (or before the stream is shared).
 func (st *Stream) pilots() ([]threat.PilotInput, []bool, int) {
@@ -192,11 +342,25 @@ func (st *Stream) pilots() ([]threat.PilotInput, []bool, int) {
 
 // floored drops the per-pilot scores and, while names are still unscored,
 // keeps the previous card's verdict when it ranks higher than the verdict so
-// far.
+// far, naming as driving only the capsuleers still on the card. Call with mu
+// held (or before the stream is shared), after st.rows is updated.
 func (st *Stream) floored(res threat.Result, scored int) threat.Result {
 	res.Pilots = nil
 	if scored < len(st.order) && st.floor != nil && threat.Rank(st.floor.Level) > threat.Rank(res.Verdict.Level) {
-		res.Verdict = *st.floor
+		on := make(map[int64]bool, len(st.rows))
+		for _, r := range st.rows {
+			if r.CharacterID != 0 {
+				on[r.CharacterID] = true
+			}
+		}
+		v := *st.floor
+		v.Driving = nil
+		for _, id := range st.floor.Driving {
+			if on[id] {
+				v.Driving = append(v.Driving, id)
+			}
+		}
+		res.Verdict = v
 	}
 	return res
 }
@@ -209,6 +373,7 @@ func (st *Stream) Snapshot() Card {
 	defer st.mu.Unlock()
 	card := st.header
 	card.Result = st.result
+	card.Rows = make([]Row, 0, len(st.order))
 	watch := newWatchList()
 	for _, n := range st.order {
 		key := strings.ToLower(n)

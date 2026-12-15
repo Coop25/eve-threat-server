@@ -24,7 +24,8 @@ const (
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
 	// LookupChunk is how many unknown names are looked up at ESI at a time
-	// (CardWithProgress sends a partial card after each chunk).
+	// (Stream.Run scores each chunk; CardWithProgress sends a partial card
+	// after each).
 	LookupChunk = 250
 	// BatchSize is how many capsuleers a Stream scores per batch.
 	BatchSize = 100
@@ -41,13 +42,28 @@ type NameResolver interface {
 	ResolveWithProgress(ctx context.Context, names []string, onProgress func(done, total int)) ([]store.Character, []string, error)
 }
 
-// Progress stages reported by CardWithProgress.
+// Progress stages reported by CardWithProgress (StageNames also names
+// Stream.Run's onLookup progress).
 const (
 	// StageNames: looking up names the server has not seen (done/total).
 	StageNames = "names"
 	// StageHistory: loading and scoring the kill history (0/0).
 	StageHistory = "history"
 )
+
+// CachedIDs returns the character IDs the name cache knows for names, by
+// lower-cased name, without calling ESI.
+func (s *Service) CachedIDs(ctx context.Context, names []string) (map[string]int64, error) {
+	found, _, err := s.r.Cached(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("cached names: %w", err)
+	}
+	ids := make(map[string]int64, len(found))
+	for _, c := range found {
+		ids[strings.ToLower(c.Name)] = c.ID
+	}
+	return ids, nil
+}
 
 // Service builds threat cards.
 type Service struct {
@@ -147,14 +163,35 @@ type Watch struct {
 	Alliances    []int64 `json:"alliances"`
 }
 
-// Card resolves the names, loads their kills and scores them. systemID 0
-// means the system is unknown. It is CardWithProgress without progress, and
-// logs its timings at debug level (re-scores call it).
+// Card resolves the names (cached affiliations as they are), loads their
+// kills and scores them: a Stream run to the end, one row per distinct name.
+// systemID 0 means the system is unknown. It logs its timings at debug level
+// (re-scores call it). An error is a *ScanError.
 func (s *Service) Card(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
-	return s.card(ctx, names, systemID, set, nil, nil, slog.LevelDebug)
+	start := time.Now()
+	st := s.NewStream(names, systemID, set, nil)
+	if err := st.Run(ctx, nil, nil); err != nil {
+		return Card{}, err
+	}
+	card := st.Snapshot()
+	if f := s.onScored.Load(); f != nil && *f != nil {
+		(*f)(time.Since(start))
+	}
+	logScored(ctx, slog.LevelDebug, len(names), st.cachedN, st.esiFound, st.resolveTook, st.took)
+	return card, nil
 }
 
-// CardWithProgress is Card reporting its stages: StageNames with the names
+// logScored logs one line with a scored card's counts and timings (no names).
+func logScored(ctx context.Context, level slog.Level, names, cached, esiResolved int, resolve time.Duration, t buildTimings) {
+	slog.Log(ctx, level, "scan: card scored", "names", names, "cached", cached, "esi_resolved", esiResolved,
+		"resolve", resolve.Round(time.Millisecond), "kill_query", t.killQuery.Round(time.Millisecond),
+		"entity_activity", t.entityActivity.Round(time.Millisecond), "gankers", t.gankers.Round(time.Millisecond),
+		"coverage", t.holes.Round(time.Millisecond), "entity_names", t.names.Round(time.Millisecond),
+		"scoring", t.scoring.Round(time.Millisecond))
+}
+
+// CardWithProgress scores the names unstreamed (every name re-resolved, one
+// row per name as pasted), reporting its stages: StageNames with the names
 // looked up at ESI so far (only when some names needed ESI), then
 // StageHistory before the kill query. A nil onProgress is allowed. With
 // onPartial set, a big local's unknown names are looked up LookupChunk at a
@@ -162,10 +199,6 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 // but the last, so the page fills in while the rest is looked up. It logs
 // one info line with the counts and timings (no names).
 func (s *Service) CardWithProgress(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card)) (Card, error) {
-	return s.card(ctx, names, systemID, set, onProgress, onPartial, slog.LevelInfo)
-}
-
-func (s *Service) card(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card), logLevel slog.Level) (Card, error) {
 	start := time.Now()
 	needESI := 0
 	var kc *killCache
@@ -197,11 +230,7 @@ func (s *Service) card(ctx context.Context, names []string, systemID int32, set 
 		(*f)(time.Since(start))
 	}
 	cached := distinctNames(names) - needESI
-	slog.Log(ctx, logLevel, "scan: card scored", "names", len(names), "cached", cached, "esi_resolved", len(found)-cached,
-		"resolve", resolveTook.Round(time.Millisecond), "kill_query", t.killQuery.Round(time.Millisecond),
-		"entity_activity", t.entityActivity.Round(time.Millisecond), "gankers", t.gankers.Round(time.Millisecond),
-		"coverage", t.holes.Round(time.Millisecond), "entity_names", t.names.Round(time.Millisecond),
-		"scoring", t.scoring.Round(time.Millisecond))
+	logScored(ctx, slog.LevelInfo, len(names), cached, len(found)-cached, resolveTook, t)
 	return card, nil
 }
 

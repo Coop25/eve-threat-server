@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -47,6 +48,21 @@ func charsOf(t *testing.T, names ...string) []store.Character {
 		t.Fatalf("resolve %v: missing %v, err %v", names, missing, err)
 	}
 	return found
+}
+
+// unstreamedCard is the card the unstreamed path (build) gives for names,
+// resolved by streamResolver: the reference a streamed card must match.
+func unstreamedCard(t *testing.T, svc *Service, names []string, set threat.Settings) Card {
+	t.Helper()
+	found, _, err := streamResolver().Resolve(context.Background(), names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, _, err := svc.build(context.Background(), names, sysJita, set, found, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return card
 }
 
 func rowKeys(rows []Row) string {
@@ -178,10 +194,7 @@ func TestStreamCarryOverAndFloor(t *testing.T) {
 	if len(u.Rows) != 0 {
 		t.Fatalf("unchanged carried row resent: %q", rowKeys(u.Rows))
 	}
-	want, err := svc.Card(ctx, []string{"Dora", "Carl"}, sysJita, set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := unstreamedCard(t, svc, []string{"Dora", "Carl"}, set)
 	if u.Result.Verdict.Level == threat.VerdictDanger || !reflect.DeepEqual(u.Result.Verdict, want.Result.Verdict) {
 		t.Fatalf("final verdict %+v, want %+v", u.Result.Verdict, want.Result.Verdict)
 	}
@@ -195,10 +208,7 @@ func TestStreamFinalMatchesCard(t *testing.T) {
 	ctx := context.Background()
 	set := threat.DefaultSettings()
 	names := []string{"Bob Hunter", "Zed Unknown", "Carl", "al hunter", "Dora"}
-	want, err := svc.Card(ctx, names, sysJita, set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := unstreamedCard(t, svc, names, set)
 	stream := svc.NewStream(names, sysJita, set, nil)
 	for _, n := range names {
 		found, missing, err := streamResolver().Resolve(ctx, []string{n})
@@ -224,5 +234,254 @@ func TestStreamFinalMatchesCard(t *testing.T) {
 	}
 	if got.Scanning || got.Scored != len(names) || got.Total != len(names) {
 		t.Fatalf("snapshot scanning %v %d/%d", got.Scanning, got.Scored, got.Total)
+	}
+}
+
+func TestStreamFloorKeepsOnlyCapsuleersStillOnCard(t *testing.T) {
+	svc := newStreamEnv(t)
+	set := threat.DefaultSettings()
+	base, err := svc.Card(context.Background(), []string{"Bob Hunter", "Carl"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Result.Verdict.Level, base.Result.Verdict.Driving = threat.VerdictDanger, []int64{1001, 3001}
+	stream := svc.NewStream([]string{"Carl", "Dora"}, sysJita, set, &base)
+	v := stream.Snapshot().Result.Verdict
+	if v.Level != threat.VerdictDanger || fmt.Sprint(v.Driving) != "[3001]" {
+		t.Fatalf("floored verdict %s driving %v, want danger driven by Carl (3001) only", v.Level, v.Driving)
+	}
+	if fmt.Sprint(base.Result.Verdict.Driving) != "[1001 3001]" {
+		t.Fatalf("base verdict changed: %v", base.Result.Verdict.Driving)
+	}
+}
+
+func TestStreamFloorNeverLowersVerdict(t *testing.T) {
+	svc := newStreamEnv(t)
+	ctx := context.Background()
+	set := threat.DefaultSettings()
+	base, err := svc.Card(ctx, []string{"Carl"}, sysJita, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Result.Verdict.Level = threat.VerdictQuiet
+	names := []string{"Bob Hunter", "Carl", "Dora"}
+	floored := svc.NewStream(names, sysJita, set, &base)
+	plain := svc.NewStream(names, sysJita, set, nil)
+	got, err := floored.add(ctx, charsOf(t, "Bob Hunter"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := plain.add(ctx, charsOf(t, "Bob Hunter"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if threat.Rank(want.Result.Verdict.Level) <= threat.Rank(threat.VerdictQuiet) {
+		t.Fatalf("test needs a verdict above quiet, got %s", want.Result.Verdict.Level)
+	}
+	if !reflect.DeepEqual(got.Result.Verdict, want.Result.Verdict) {
+		t.Fatalf("floor lowered the verdict: %+v, want %+v", got.Result.Verdict, want.Result.Verdict)
+	}
+}
+
+// cachingResolver is progressResolver whose Resolve fails with err when set.
+type cachingResolver struct {
+	progressResolver
+	err error
+}
+
+func (c cachingResolver) Resolve(ctx context.Context, names []string) ([]store.Character, []string, error) {
+	if c.err != nil {
+		return nil, nil, c.err
+	}
+	return c.progressResolver.Resolve(ctx, names)
+}
+
+// newCachingStreamEnv is newStreamEnv with a name cache holding only cached.
+func newCachingStreamEnv(t *testing.T, cached []string, resolveErr error) *Service {
+	t.Helper()
+	svc := newStreamEnv(t)
+	c := map[string]bool{}
+	for _, n := range cached {
+		c[strings.ToLower(n)] = true
+	}
+	svc.r = cachingResolver{progressResolver{streamResolver(), c}, resolveErr}
+	return svc
+}
+
+func TestStreamRunsCachedFirst(t *testing.T) {
+	svc := newCachingStreamEnv(t, []string{"Carl"}, nil)
+	stream := svc.NewStream([]string{"Dora", "Carl"}, sysJita, threat.DefaultSettings(), nil)
+	var updates []Update
+	var lookups []string
+	err := stream.Run(context.Background(), func(u Update) { updates = append(updates, u) },
+		func(done, total int) { lookups = append(lookups, fmt.Sprintf("%d/%d", done, total)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updates) != 2 || rowKeys(updates[0].Rows) != "carl" || rowKeys(updates[1].Rows) != "dora" {
+		t.Fatalf("%d updates, first rows %q", len(updates), rowKeys(updates[0].Rows))
+	}
+	if fmt.Sprint(lookups) != "[1/1]" {
+		t.Fatalf("lookups %v, want [1/1]", lookups)
+	}
+	if s := stream.Snapshot(); s.Scanning || s.Scored != 2 || rowKeys(s.Rows) != "carl,dora" {
+		t.Fatalf("snapshot scanning %v scored %d rows %q", s.Scanning, s.Scored, rowKeys(s.Rows))
+	}
+}
+
+func TestStreamDedupesNames(t *testing.T) {
+	svc := newStreamEnv(t)
+	svc.r = fakeResolver{chars: map[string]store.Character{
+		"ann": {ID: 5001, Name: "Ann", CorporationID: 6000},
+		"bob": {ID: 5002, Name: "Bob", CorporationID: 8000},
+	}}
+	stream := svc.NewStream([]string{"Ann", "ann", "Bob"}, sysJita, threat.DefaultSettings(), nil)
+	var last Update
+	if err := stream.Run(context.Background(), func(u Update) { last = u }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last.Total != 2 || last.Scored != 2 {
+		t.Fatalf("update scored %d/%d, want 2/2", last.Scored, last.Total)
+	}
+	s := stream.Snapshot()
+	if s.Total != 2 || rowKeys(s.Rows) != "ann,bob" || s.Rows[0].Name != "Ann" {
+		t.Fatalf("snapshot total %d rows %q", s.Total, rowKeys(s.Rows))
+	}
+	card, err := svc.Card(context.Background(), []string{"Ann", "ann", "Bob"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rowKeys(card.Rows) != "ann,bob" {
+		t.Fatalf("Card rows %q, want one per capsuleer", rowKeys(card.Rows))
+	}
+}
+
+func TestStreamBatchesBigLocal(t *testing.T) {
+	svc := newStreamEnv(t)
+	chars := map[string]store.Character{}
+	var names []string
+	for i := 0; i < 230; i++ {
+		n := fmt.Sprintf("Capsuleer %d", i)
+		names = append(names, n)
+		chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n}
+	}
+	svc.r = fakeResolver{chars: chars}
+	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	var sizes []int
+	err := stream.Run(context.Background(), func(u Update) { sizes = append(sizes, len(u.Rows)) },
+		func(done, total int) { t.Errorf("lookup %d/%d with every name cached", done, total) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(sizes) != "[100 100 30]" {
+		t.Fatalf("emitted row counts %v, want [100 100 30]", sizes)
+	}
+}
+
+func TestStreamLooksUpInChunks(t *testing.T) {
+	svc := newStreamEnv(t)
+	chars := map[string]store.Character{}
+	var names []string
+	for i := 0; i < 2*LookupChunk+10; i++ {
+		n := fmt.Sprintf("Capsuleer %d", i)
+		names = append(names, n)
+		if i%2 == 0 { // every other name unknown at ESI too
+			chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n}
+		}
+	}
+	svc.r = cachingResolver{progressResolver{fakeResolver{chars}, map[string]bool{}}, nil}
+	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	var lookups []string
+	if err := stream.Run(context.Background(), nil, func(done, total int) {
+		lookups = append(lookups, fmt.Sprintf("%d/%d", done, total))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(names)
+	if want := fmt.Sprintf("[%d/%d %d/%d %d/%d]", LookupChunk, n, 2*LookupChunk, n, n, n); fmt.Sprint(lookups) != want {
+		t.Fatalf("lookups %v, want %s", lookups, want)
+	}
+	s := stream.Snapshot()
+	if s.Scanning || s.Scored != n || len(s.Rows) != n || len(s.Unresolved) != n/2 {
+		t.Fatalf("snapshot scanning %v scored %d rows %d unresolved %d", s.Scanning, s.Scored, len(s.Rows), len(s.Unresolved))
+	}
+}
+
+func TestStreamESIErrorKeepsRows(t *testing.T) {
+	boom := errors.New("database is down")
+	svc := newCachingStreamEnv(t, []string{"Carl"}, boom)
+	stream := svc.NewStream([]string{"Carl", "Dora"}, sysJita, threat.DefaultSettings(), nil)
+	err := stream.Run(context.Background(), nil, nil)
+	var se *ScanError
+	if !errors.As(err, &se) || se.Reason != ReasonLookup || !errors.Is(err, boom) {
+		t.Fatalf("error %v, want a ScanError %q wrapping the resolver's", err, ReasonLookup)
+	}
+	if s := stream.Snapshot(); !s.Scanning || rowKeys(s.Rows) != "carl" || s.Scored != 1 || s.Total != 2 {
+		t.Fatalf("snapshot scanning %v rows %q scored %d/%d", s.Scanning, rowKeys(s.Rows), s.Scored, s.Total)
+	}
+}
+
+// expiringCtx is a context whose deadline passes when expire is called.
+type expiringCtx struct {
+	context.Context
+	done chan struct{}
+}
+
+func newExpiringCtx() *expiringCtx {
+	return &expiringCtx{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *expiringCtx) expire()               { close(c.done) }
+func (c *expiringCtx) Done() <-chan struct{} { return c.done }
+func (c *expiringCtx) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func TestStreamTimeout(t *testing.T) {
+	svc := newStreamEnv(t)
+	chars := map[string]store.Character{}
+	var names []string
+	for i := 0; i < BatchSize+10; i++ {
+		n := fmt.Sprintf("Capsuleer %d", i)
+		names = append(names, n)
+		chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n}
+	}
+	svc.r = fakeResolver{chars: chars}
+	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
+	ctx := newExpiringCtx()
+	emits := 0
+	err := stream.Run(ctx, func(Update) { emits++; ctx.expire() }, nil)
+	var se *ScanError
+	if !errors.As(err, &se) || se.Reason != ReasonTimeout || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error %v, want a ScanError %q", err, ReasonTimeout)
+	}
+	if s := stream.Snapshot(); emits != 1 || !s.Scanning || len(s.Rows) != BatchSize {
+		t.Fatalf("emits %d, snapshot scanning %v rows %d", emits, s.Scanning, len(s.Rows))
+	}
+}
+
+func TestScanErrorClassifiesDeadline(t *testing.T) {
+	err := scanError(context.Background(), fmt.Errorf("query: %w", context.DeadlineExceeded), ReasonScoring)
+	if err.Reason != ReasonTimeout {
+		t.Fatalf("wrapped deadline classified %q", err.Reason)
+	}
+	if err := scanError(context.Background(), errors.New("x"), ReasonScoring); err.Reason != ReasonScoring || err.Error() != "scan: scoring failed: x" {
+		t.Fatalf("store error classified %q (%v)", err.Reason, err)
+	}
+}
+
+func TestCachedIDs(t *testing.T) {
+	svc := newCachingStreamEnv(t, []string{"Carl"}, errors.New("no ESI call expected"))
+	ids, err := svc.CachedIDs(context.Background(), []string{"CARL", "Dora"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(ids) != "map[carl:3001]" {
+		t.Fatalf("ids %v", ids)
 	}
 }
