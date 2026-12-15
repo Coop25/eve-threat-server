@@ -620,7 +620,6 @@ function drawMapLayer(ctx, view, w, h, dpr) {
       ctx.fillText(s.name, s.sx + dot + 3, s.sy);
     }
   }
-
 }
 
 /** @param {number} now */
@@ -828,6 +827,7 @@ function onMapKill(kill) {
   const merge = mergeKill(mapState.heat, kill);
   if (!merge.isNew && !merge.becameGank) return;
   addMapPing(kill.system_id, !!kill.ganked);
+  scheduleMapDraw(); // the merge changed the heat, so the cached layer is stale
   if (shouldPop(prev, kill, mapState.settings, mapState.nearJumps, merge)) showKillPopup(kill);
   if (mapState.selected && mapState.selected.id === kill.system_id) {
     const list = mapState.panelKills.filter((k) => k.killmail_id !== kill.killmail_id);
