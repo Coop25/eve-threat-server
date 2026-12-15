@@ -179,3 +179,32 @@ test("loadSettings defaults", () => {
   mem["map-settings"] = JSON.stringify({ mode: "all" });
   assert.strictEqual(m.loadSettings(store).nearJumps, 5);
 });
+
+test("seedHeat keeps ids so a redelivery is not double counted", () => {
+  const st = m.newHeatState();
+  const plain = kill({ killmail_id: 42, ganked: false, labels: [] });
+  m.mergeKill(st, plain, NOW);
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 1, ganks: 0 }] }, NOW);
+  assert.deepStrictEqual({ ...m.mergeKill(st, plain, NOW) }, { isNew: false, becameGank: false });
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 1, ganks: 0 });
+  assert.deepStrictEqual({ ...m.mergeKill(st, kill({ killmail_id: 42 }), NOW) }, { isNew: false, becameGank: true });
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 1, ganks: 1 });
+});
+
+test("seedHeat: kills older than the seed window are not subtracted", () => {
+  const st = m.newHeatState();
+  m.mergeKill(st, kill({ killmail_id: 1, ganked: false, time: new Date(NOW - 90 * 60000).toISOString() }), NOW);
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 3, ganks: 0 }] }, NOW);
+  m.ageOut(st, NOW, HOUR);
+  assert.ok(!st.kills.has(1));
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 3, ganks: 0 });
+  m.mergeKill(st, kill({ killmail_id: 2, ganked: false, time: new Date(NOW - 90 * 60000).toISOString() }), NOW);
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), systems: [] }, NOW + 25 * HOUR);
+  assert.strictEqual(st.kills.size, 0, "pruned after 24h");
+});
+
+test("formatIsk promotes to the next unit at 1000", () => {
+  assert.strictEqual(m.formatIsk(999999), "1M");
+  assert.strictEqual(m.formatIsk(999.9e6), "1B");
+  assert.strictEqual(m.formatIsk(999.4e6), "999M");
+});

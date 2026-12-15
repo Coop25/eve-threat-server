@@ -137,7 +137,7 @@ function jumpsWithin(adj, from, max) {
 /**
  * Heat state: live kills seen by id plus per-system counts. Seeded counts
  * have no ids.
- * @returns {{kills: Map<number,{system_id:number,time:number,ganked:boolean}>, counts: Map<number,{kills:number,ganks:number}>}}
+ * @returns {{kills: Map<number,{system_id:number,time:number,ganked:boolean,counted:boolean}>, counts: Map<number,{kills:number,ganks:number}>}}
  */
 function newHeatState() {
   return { kills: new Map(), counts: new Map() };
@@ -169,7 +169,7 @@ function mergeKill(state, kill, now) {
   const ganked = !!kill.ganked;
   if (!seen) {
     const t = Date.parse(kill.time);
-    state.kills.set(kill.killmail_id, { system_id: kill.system_id, time: Number.isNaN(t) ? (now == null ? Date.now() : now) : t, ganked });
+    state.kills.set(kill.killmail_id, { system_id: kill.system_id, time: Number.isNaN(t) ? (now == null ? Date.now() : now) : t, ganked, counted: true });
     const c = heatCount(state, kill.system_id);
     c.kills++;
     if (ganked) c.ganks++;
@@ -177,7 +177,7 @@ function mergeKill(state, kill, now) {
   }
   if (ganked && !seen.ganked) {
     seen.ganked = true;
-    heatCount(state, seen.system_id).ganks++;
+    if (seen.counted) heatCount(state, seen.system_id).ganks++;
     return { isNew: false, becameGank: true };
   }
   return { isNew: false, becameGank: false };
@@ -194,6 +194,7 @@ function ageOut(state, now, windowMs) {
   for (const [id, k] of state.kills) {
     if (now - k.time <= windowMs) continue;
     state.kills.delete(id);
+    if (!k.counted) continue;
     const c = state.counts.get(k.system_id);
     if (!c) continue;
     c.kills--;
@@ -203,12 +204,22 @@ function ageOut(state, now, windowMs) {
 }
 
 /**
- * seedHeat replaces the state with the counts from /api/map/heat.
+ * seedHeat replaces the counts with /api/map/heat. Known kill ids are kept
+ * (pruned after 24 h) so a zKill redelivery after a refetch is still a repeat.
+ * Rule: the seeded counts already include every retained kill that happened at
+ * or after resp.since (marked counted); older ones are not in the counts
+ * (counted=false), so ageOut and gank upgrades must not touch the counts for them.
  * @param {ReturnType<typeof newHeatState>} state
- * @param {{systems?: {system_id:number,kills:number,ganks:number}[]}} resp
+ * @param {{since?: string, systems?: {system_id:number,kills:number,ganks:number}[]}} resp
+ * @param {number} [now]
  */
-function seedHeat(state, resp) {
-  state.kills.clear();
+function seedHeat(state, resp, now) {
+  const t = now == null ? Date.now() : now;
+  const since = resp.since ? Date.parse(resp.since) : NaN;
+  for (const [id, k] of state.kills) {
+    if (t - k.time > 24 * 3600 * 1000) state.kills.delete(id);
+    else k.counted = Number.isNaN(since) || k.time >= since;
+  }
   state.counts.clear();
   for (const s of resp.systems || []) {
     state.counts.set(s.system_id, { kills: s.kills, ganks: s.ganks });
@@ -228,13 +239,19 @@ function isNotable(kill, settings, nearJumps) {
 
 /** @param {number} v */
 function formatIsk(v) {
-  /** @param {number} n @param {string} unit */
-  const fmt = (n, unit) => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10)) + unit;
+  /** @type {{size:number,suffix:string}[]} */
+  const units = [{ size: 1e12, suffix: "T" }, { size: 1e9, suffix: "B" }, { size: 1e6, suffix: "M" }, { size: 1e3, suffix: "k" }];
   const abs = Math.abs(v || 0);
-  if (abs >= 1e12) return fmt(v / 1e12, "T");
-  if (abs >= 1e9) return fmt(v / 1e9, "B");
-  if (abs >= 1e6) return fmt(v / 1e6, "M");
-  if (abs >= 1e3) return fmt(v / 1e3, "k");
+  /** @param {number} n */
+  const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+  for (let i = 0; i < units.length; i++) {
+    const { size, suffix } = units[i];
+    if (abs < size) continue;
+    const n = round(v / size);
+    // 999.9M rounds to 1000M: show it as 1B instead
+    if (Math.abs(n) >= 1000 && i > 0) return round(v / units[i - 1].size) + units[i - 1].suffix;
+    return n + suffix;
+  }
   return String(Math.round(v || 0));
 }
 
