@@ -17,7 +17,7 @@ const staticDir = path.join(root, "static");
 const fixtures = path.join(__dirname, "preview-fixtures.js");
 const port = Number(process.argv[2] || 5180);
 
-const pages = { "/": "index.html", "/profile": "profile.html", "/admin": "admin.html" };
+const pages = { "/": "index.html", "/profile": "profile.html", "/admin": "admin.html", "/login": "login.html" };
 // Same asset types the Go server serves under /static/.
 const types = {
   ".js": "text/javascript; charset=utf-8",
