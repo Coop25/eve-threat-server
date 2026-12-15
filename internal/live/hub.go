@@ -48,8 +48,10 @@ type CardSource interface {
 	Card(ctx context.Context, names []string, systemID int32, s threat.Settings) (scan.Card, error)
 	// QuickCard scores a partial card from the name cache alone.
 	QuickCard(ctx context.Context, names []string, systemID int32, s threat.Settings) (scan.Card, error)
-	// CardWithProgress is Card reporting its stages (scan.StageNames, scan.StageHistory).
-	CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error)
+	// CardWithProgress is Card reporting its stages (scan.StageNames,
+	// scan.StageHistory) and, with onPartial set, partial cards while a big
+	// local's names are looked up.
+	CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error)
 }
 
 // Clock makes time and waiting injectable (same shape as ingest.Clock).
@@ -566,7 +568,7 @@ func (h *Hub) publish(ctx context.Context, k cardKey, gen uint64, sc store.Scan,
 		// No page produced a card (none open, or the scan was replaced
 		// meanwhile): score one just for the hook. Watch IDs do not depend on
 		// the settings, and nobody is sent this card.
-		c, err := h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, threat.DefaultSettings(), nil)
+		c, err := h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, threat.DefaultSettings(), nil, nil)
 		if err != nil {
 			log.Printf("live: score card for hook (session %s, system %d): %v", sc.SessionID, sc.SystemID, err)
 			return
@@ -661,7 +663,8 @@ type scored struct {
 //
 // It returns the first successfully scored card (ok false when nothing was
 // scored or the card was replaced meanwhile). With onProgress set the cards
-// are scored with CardWithProgress, reporting to it.
+// are scored with CardWithProgress, reporting to it, and the partial cards it
+// makes along the way go to the pages with those settings (deliverInterim).
 func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, rescore bool, onProgress func(stage string, done, total int)) (first scan.Card, ok bool) {
 	if len(targets) == 0 {
 		return first, false
@@ -683,7 +686,10 @@ func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc sto
 		var c scan.Card
 		var err error
 		if onProgress != nil {
-			c, err = h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, s.viewer.Settings, onProgress)
+			set := s.viewer.Settings
+			c, err = h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, set, onProgress, func(c scan.Card) {
+				h.deliverInterim(k, gen, seq, sc, targets, set, c)
+			})
 		} else {
 			c, err = h.src.Card(ctx, sc.PilotNames, sc.SystemID, s.viewer.Settings)
 		}
@@ -777,6 +783,32 @@ func (h *Hub) deliverPartial(ctx context.Context, k cardKey, gen uint64, sc stor
 		}
 		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: prev.level, final: prev.final}
 		card, scn := r.card, sc
+		e.stamp(&card)
+		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
+	}
+}
+
+// deliverInterim sends a partial card made while a scan's names are still
+// being looked up to the targets scored with set, as scoring seq of
+// generation gen. Like deliverPartial it is never raised; a page that already
+// has a final card of this scan, or a newer scoring, is left alone.
+func (h *Hub) deliverInterim(k cardKey, gen, seq uint64, sc store.Scan, targets []*Subscription, set threat.Settings, c scan.Card) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.cards[k]
+	if e == nil || e.gen != gen {
+		return
+	}
+	for _, s := range targets {
+		if s.closed || s.viewer.Settings != set {
+			continue
+		}
+		prev, had := s.shown[k.system]
+		if had && prev.gen == gen && (seq < prev.seq || prev.final) {
+			continue
+		}
+		s.shown[k.system] = shown{gen: gen, seq: seq, hash: c.Hash, level: prev.level, final: prev.final}
+		card, scn := c, sc
 		e.stamp(&card)
 		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
 	}

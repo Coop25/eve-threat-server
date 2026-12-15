@@ -599,7 +599,8 @@ func TestCardWithProgressReportsStages(t *testing.T) {
 	svc := NewService(r, st, snap, func() time.Time { return testNow })
 	var got []string
 	card, err := svc.CardWithProgress(context.Background(), []string{"Bob Hunter", "Eve"}, sysJita, threat.DefaultSettings(),
-		func(stage string, done, total int) { got = append(got, fmt.Sprintf("%s %d/%d", stage, done, total)) })
+		func(stage string, done, total int) { got = append(got, fmt.Sprintf("%s %d/%d", stage, done, total)) },
+		func(Card) { t.Fatal("no partial card for a small local") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,5 +663,100 @@ func TestOnCardScoredCalledForFullCardOnly(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("QuickCard must not report: %v", got)
+	}
+}
+
+// chunkResolver knows every name; its cache holds the names in cached, and
+// Resolve adds what it resolves to the cache. It counts Resolve calls.
+type chunkResolver struct {
+	progressResolver
+	resolves *[][]string
+}
+
+func (c chunkResolver) Resolve(ctx context.Context, names []string) ([]store.Character, []string, error) {
+	*c.resolves = append(*c.resolves, names)
+	for _, n := range names {
+		c.cached[strings.ToLower(n)] = true
+	}
+	return c.fakeResolver.Resolve(ctx, names)
+}
+
+func TestCardWithProgressSendsPartialCardsForBigLocal(t *testing.T) {
+	st, snap := newEnv(t)
+	chars := map[string]store.Character{}
+	var names []string
+	total := 2*lookupChunk + 10
+	for i := 0; i < total; i++ {
+		n := fmt.Sprintf("Pilot %d", i)
+		names = append(names, n)
+		chars[strings.ToLower(n)] = store.Character{ID: int64(10000 + i), Name: n, CorporationID: hunterCorp}
+	}
+	var resolves [][]string
+	r := chunkResolver{progressResolver{fakeResolver{chars}, map[string]bool{"pilot 0": true}}, &resolves}
+	svc := NewService(r, st, snap, func() time.Time { return testNow })
+	var progress []string
+	var partials []Card
+	card, err := svc.CardWithProgress(context.Background(), names, sysJita, threat.DefaultSettings(),
+		func(stage string, done, total int) {
+			progress = append(progress, fmt.Sprintf("%s %d/%d", stage, done, total))
+		},
+		func(c Card) { partials = append(partials, c) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := total - 1
+	want := fmt.Sprintf("[names %d/%d names %d/%d names %d/%d history 0/0]", lookupChunk, missing, 2*lookupChunk, missing, missing, missing)
+	if fmt.Sprint(progress) != want {
+		t.Fatalf("progress %v, want %s", progress, want)
+	}
+	if len(partials) != 2 {
+		t.Fatalf("%d partial cards, want 2", len(partials))
+	}
+	for i, p := range partials {
+		if !p.Partial || len(p.Pending) != missing-(i+1)*lookupChunk {
+			t.Fatalf("partial %d: partial=%v pending=%d", i, p.Partial, len(p.Pending))
+		}
+	}
+	// Three chunks, then one pass over every name found to refresh them.
+	if len(resolves) != 4 || len(resolves[3]) != total {
+		t.Fatalf("resolve calls %d (last %d names)", len(resolves), len(resolves[len(resolves)-1]))
+	}
+	if card.Partial || len(card.Pending) != 0 || len(card.Unresolved) != 0 || len(card.Rows) != total {
+		t.Fatalf("final card: partial=%v pending=%d unresolved=%d rows=%d", card.Partial, len(card.Pending), len(card.Unresolved), len(card.Rows))
+	}
+}
+
+func TestRowsCountGankersInCorpAndAlliance(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	const ally int64 = 7000
+	gank := func(id int64, char, corp int64) killmail.Killmail {
+		k := kill(id, testNow.Add(-2*time.Hour), sysJita, char)
+		k.Labels = []string{"ganked"}
+		k.Attackers = []killmail.Attacker{{CharacterID: char, CorporationID: corp, AllianceID: ally, ShipTypeID: typeTornado}}
+		return k
+	}
+	// Bob ganked; so did 2002 in his corp and 2003 in another corp of the alliance.
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{
+		gank(1, 1001, hunterCorp), gank(2, 2002, hunterCorp), gank(3, 2003, 6000),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := fakeResolver{chars: map[string]store.Character{
+		"bob hunter": {ID: 1001, Name: "Bob Hunter", CorporationID: hunterCorp, AllianceID: ally},
+		"carl":       {ID: 3001, Name: "Carl", CorporationID: 6000, AllianceID: ally},
+		"dora":       {ID: 4001, Name: "Dora", CorporationID: 8000},
+	}}
+	svc := NewService(r, st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, []string{"Bob Hunter", "Carl", "Dora"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := func(i int) string {
+		return fmt.Sprintf("%d/%d", card.Rows[i].CorpGankers, card.Rows[i].AllianceGankers)
+	}
+	// Bob is not counted in his own corp or alliance.
+	if got(0) != "1/2" || got(1) != "1/3" || got(2) != "0/0" {
+		t.Fatalf("corp/alliance gankers: bob %s carl %s dora %s", got(0), got(1), got(2))
 	}
 }

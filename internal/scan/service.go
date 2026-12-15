@@ -23,6 +23,9 @@ const (
 	entityWindow = 7 * 24 * time.Hour
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
+	// lookupChunk is how many unknown names CardWithProgress looks up at ESI
+	// before it sends a partial card with what it has so far.
+	lookupChunk = 250
 )
 
 // NameResolver resolves character names; *esi.Resolver satisfies it.
@@ -120,6 +123,11 @@ type Row struct {
 	// blue or watched; 0 when unknown or none.
 	CorporationID int64 `json:"corporation_id,omitempty"`
 	AllianceID    int64 `json:"alliance_id,omitempty"`
+	// CorpGankers and AllianceGankers count the other capsuleers who ganked
+	// in the window while in this capsuleer's corporation or alliance (the
+	// capsuleer themselves is not counted).
+	CorpGankers     int `json:"corp_gankers,omitempty"`
+	AllianceGankers int `json:"alliance_gankers,omitempty"`
 }
 
 // Watch lists the IDs on a card.
@@ -133,26 +141,37 @@ type Watch struct {
 // means the system is unknown. It is CardWithProgress without progress, and
 // logs its timings at debug level (re-scores call it).
 func (s *Service) Card(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
-	return s.card(ctx, names, systemID, set, nil, slog.LevelDebug)
+	return s.card(ctx, names, systemID, set, nil, nil, slog.LevelDebug)
 }
 
 // CardWithProgress is Card reporting its stages: StageNames with the names
 // looked up at ESI so far (only when some names needed ESI), then
-// StageHistory before the kill query. A nil onProgress is allowed. It logs
+// StageHistory before the kill query. A nil onProgress is allowed. With
+// onPartial set, a big local's unknown names are looked up lookupChunk at a
+// time and onPartial gets a partial card (like QuickCard's) after each chunk
+// but the last, so the page fills in while the rest is looked up. It logs
 // one info line with the counts and timings (no names).
-func (s *Service) CardWithProgress(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int)) (Card, error) {
-	return s.card(ctx, names, systemID, set, onProgress, slog.LevelInfo)
+func (s *Service) CardWithProgress(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card)) (Card, error) {
+	return s.card(ctx, names, systemID, set, onProgress, onPartial, slog.LevelInfo)
 }
 
-func (s *Service) card(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), logLevel slog.Level) (Card, error) {
+func (s *Service) card(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card), logLevel slog.Level) (Card, error) {
 	start := time.Now()
 	needESI := 0
-	found, _, err := s.r.ResolveWithProgress(ctx, names, func(done, total int) {
-		needESI = total
-		if onProgress != nil {
-			onProgress(StageNames, done, total)
-		}
-	})
+	var kc *killCache
+	var found []store.Character
+	var err error
+	if onPartial != nil {
+		kc = &killCache{have: map[int64]bool{}}
+		found, needESI, err = s.resolveInChunks(ctx, names, systemID, set, onProgress, onPartial, kc)
+	} else {
+		found, _, err = s.r.ResolveWithProgress(ctx, names, func(done, total int) {
+			needESI = total
+			if onProgress != nil {
+				onProgress(StageNames, done, total)
+			}
+		})
+	}
 	if err != nil {
 		return Card{}, fmt.Errorf("resolve names: %w", err)
 	}
@@ -160,7 +179,7 @@ func (s *Service) card(ctx context.Context, names []string, systemID int32, set 
 	if onProgress != nil {
 		onProgress(StageHistory, 0, 0)
 	}
-	card, t, err := s.build(ctx, names, systemID, set, found, nil)
+	card, t, err := s.build(ctx, names, systemID, set, found, nil, kc)
 	if err != nil {
 		return Card{}, err
 	}
@@ -187,12 +206,109 @@ func (s *Service) QuickCard(ctx context.Context, names []string, systemID int32,
 	for _, n := range missing {
 		pending[strings.ToLower(n)] = true
 	}
-	card, _, err := s.build(ctx, names, systemID, set, found, pending)
+	card, _, err := s.build(ctx, names, systemID, set, found, pending, nil)
 	if err != nil {
 		return Card{}, err
 	}
 	card.Partial = true
 	return card, nil
+}
+
+// resolveInChunks resolves names like ResolveWithProgress, but looks the
+// names the cache does not know up lookupChunk at a time, reporting
+// StageNames after each chunk and sending onPartial a partial card scored
+// with the names known so far (the rest pending). It returns the characters
+// found and how many names needed ESI.
+func (s *Service) resolveInChunks(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card), kc *killCache) ([]store.Character, int, error) {
+	known, missing, err := s.r.Cached(ctx, names)
+	if err != nil {
+		return nil, 0, err
+	}
+	report := func(done, total int) {
+		if onProgress != nil {
+			onProgress(StageNames, done, total)
+		}
+	}
+	if len(missing) <= lookupChunk {
+		// One lookup is as fast as it gets: no partial cards.
+		found, _, err := s.r.ResolveWithProgress(ctx, names, report)
+		return found, len(missing), err
+	}
+	pending := make(map[string]bool, len(missing))
+	for _, n := range missing {
+		pending[strings.ToLower(n)] = true
+	}
+	for start := 0; start < len(missing); start += lookupChunk {
+		end := min(start+lookupChunk, len(missing))
+		got, _, err := s.r.Resolve(ctx, missing[start:end])
+		if err != nil {
+			return nil, 0, err
+		}
+		known = append(known, got...)
+		for _, n := range missing[start:end] {
+			delete(pending, strings.ToLower(n))
+		}
+		report(end, len(missing))
+		if end == len(missing) {
+			break
+		}
+		card, _, err := s.build(ctx, names, systemID, set, known, pending, kc)
+		if err != nil {
+			return nil, 0, err
+		}
+		card.Partial = true
+		onPartial(card)
+	}
+	// The names found so far again, to refresh the cached ones' stale
+	// corporations and alliances (the new ones are fresh: no ESI call).
+	knownNames := make([]string, len(known))
+	for i, c := range known {
+		knownNames[i] = c.Name
+	}
+	found, _, err := s.r.Resolve(ctx, knownNames)
+	return found, len(missing), err
+}
+
+// killCache keeps the kills already loaded for one card's characters, so the
+// partial cards of a chunked lookup only query the newly found ones.
+type killCache struct {
+	have  map[int64]bool
+	kills []store.AttackerKill
+}
+
+// attackerKills returns the kills of ids since the cutoff, from kc where it
+// has them (kc nil: all from the store).
+func (s *Service) attackerKills(ctx context.Context, kc *killCache, ids []int64, since time.Time) ([]store.AttackerKill, error) {
+	if kc == nil {
+		return s.st.AttackerKillsSince(ctx, ids, since)
+	}
+	var need []int64
+	for _, id := range ids {
+		if !kc.have[id] {
+			need = append(need, id)
+		}
+	}
+	if len(need) > 0 {
+		aks, err := s.st.AttackerKillsSince(ctx, need, since)
+		if err != nil {
+			return nil, err
+		}
+		kc.kills = append(kc.kills, aks...)
+		for _, id := range need {
+			kc.have[id] = true
+		}
+	}
+	want := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	out := make([]store.AttackerKill, 0, len(kc.kills))
+	for _, ak := range kc.kills {
+		if want[ak.CharacterID] {
+			out = append(out, ak)
+		}
+	}
+	return out, nil
 }
 
 func distinctNames(names []string) int {
@@ -209,8 +325,9 @@ type buildTimings struct {
 }
 
 // build scores the names given the resolved characters. Names in pending
-// (lowercased) become pending rows: not scored, not unresolved.
-func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool) (Card, buildTimings, error) {
+// (lowercased) become pending rows: not scored, not unresolved. kc, when
+// set, reuses kills already loaded for this card.
+func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool, kc *killCache) (Card, buildTimings, error) {
 	var t buildTimings
 	now := s.now()
 	snap := s.snap.Load()
@@ -272,7 +389,7 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 
 	// Kills per pilot.
 	queryStart := time.Now()
-	aks, err := s.st.AttackerKillsSince(ctx, charIDs, since)
+	aks, err := s.attackerKills(ctx, kc, charIDs, since)
 	if err != nil {
 		return Card{}, t, err
 	}
@@ -290,6 +407,10 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	}
 
 	recent, err := s.entityRecent(ctx, corpIDs, allianceIDs, now)
+	if err != nil {
+		return Card{}, t, err
+	}
+	gankers, err := s.st.EntityGankersSince(ctx, corpIDs, allianceIDs, since)
 	if err != nil {
 		return Card{}, t, err
 	}
@@ -324,6 +445,8 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 			row.CorporationID, row.AllianceID = p.CorporationID, p.AllianceID
 			row.CorpName, row.CorpZkillURL = ent[p.CorporationID], zkillURL("corporation", p.CorporationID)
 			row.AllianceName, row.AllianceZkillURL = ent[p.AllianceID], zkillURL("alliance", p.AllianceID)
+			row.CorpGankers = othersIn(gankers[p.CorporationID], p.CharacterID)
+			row.AllianceGankers = othersIn(gankers[p.AllianceID], p.CharacterID)
 		}
 		card.Rows[i] = row
 	}
@@ -370,6 +493,17 @@ func evaluate(pilots []threat.PilotInput, isPending []bool, nPending int, tctx t
 		res.Verdict.Headline = "Looks quiet so far, looking up " + lookingUp
 	}
 	return res
+}
+
+// othersIn counts the IDs that are not self.
+func othersIn(ids []int64, self int64) int {
+	n := 0
+	for _, id := range ids {
+		if id != self {
+			n++
+		}
+	}
+	return n
 }
 
 func zkillURL(kind string, id int64) string {

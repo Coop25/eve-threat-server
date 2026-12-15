@@ -201,6 +201,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag { display: inline-block; margin-left: 6px; padding: 1px 5px; font-size: 11px; font-weight: 600; letter-spacing: .03em; color: var(--muted); border: 1px solid var(--line-2); vertical-align: 1px; }
 .tag-hunter { color: var(--hunter-text); border-color: var(--hunter-line); }
 .tag-ganker { color: var(--ganker-text); border-color: var(--caution-line); }
+.tag-gank-org { color: var(--ganker-text); border-style: dashed; border-color: var(--caution-line); }
 .tag-nearby { color: var(--accent); border-color: var(--accent-line); }
 .tag-new { color: var(--accent); border-color: var(--accent-line); text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; }
 
@@ -267,7 +268,8 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 
 /* ---------- corner stack: danger alerts and the running scan ---------- */
 .corner { position: fixed; right: 18px; bottom: 18px; z-index: 90; width: min(340px, calc(100vw - 32px)); pointer-events: none; }
-.corner > div { display: grid; gap: 8px; }
+/* minmax(0, 1fr): a long name list must not widen the column past the corner. */
+.corner > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .corner > div:not(:empty) + div:not(:empty) { margin-top: 8px; }
 .danger-alert, .scan-now { pointer-events: auto; background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: 0 6px 24px rgba(0, 0, 0, .55); }
 .danger-alert { display: flex; border-color: var(--danger-line); border-left: 5px solid var(--danger-edge); animation: alert-in .5s ease-out; }

@@ -133,7 +133,7 @@ func (f *fakeSource) QuickCard(ctx context.Context, names []string, systemID int
 	return c, err
 }
 
-func (f *fakeSource) CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+func (f *fakeSource) CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
 	f.mu.Lock()
 	steps := f.steps
 	f.mu.Unlock()
@@ -613,7 +613,7 @@ type gatedSource struct {
 	gates map[int]chan struct{}
 }
 
-func (g *gatedSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+func (g *gatedSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
 	if onProgress != nil {
 		onProgress(scan.StageHistory, 0, 0)
 	}
@@ -822,14 +822,14 @@ type blockingSource struct {
 	release chan struct{}
 }
 
-func (b *blockingSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+func (b *blockingSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
 	first := false
 	b.once.Do(func() { first = true })
 	if first {
 		close(b.started)
 		<-b.release
 	}
-	return b.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress)
+	return b.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress, onPartial)
 }
 
 func TestReplacedScanStopsSendingProgress(t *testing.T) {
@@ -873,7 +873,7 @@ type holdSource struct {
 	hold chan struct{}
 }
 
-func (h *holdSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int)) (scan.Card, error) {
+func (h *holdSource) CardWithProgress(ctx context.Context, names []string, sys int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error) {
 	h.fakeSource.mu.Lock()
 	hold, held := h.hold, h.held
 	h.fakeSource.mu.Unlock()
@@ -885,7 +885,7 @@ func (h *holdSource) CardWithProgress(ctx context.Context, names []string, sys i
 			return scan.Card{}, ctx.Err()
 		}
 	}
-	return h.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress)
+	return h.fakeSource.CardWithProgress(ctx, names, sys, s, onProgress, onPartial)
 }
 
 func (h *holdSource) setHold() {
