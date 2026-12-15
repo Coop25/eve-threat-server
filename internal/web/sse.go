@@ -10,6 +10,7 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
 )
 
@@ -26,30 +27,77 @@ type streamScanJSON struct {
 	ExpiresAt        time.Time `json:"expires_at"`
 }
 
-// streamEventJSON is an event's data. "card" has system_id, raised, card
-// (scan.Card's snake_case JSON) and scan; "card_start", "card_rows",
-// "card_done" and "scan_failed" carry the live.Event fields they set;
-// "card_expired" has system_id; "session_changed" carries nothing useful.
-type streamEventJSON struct {
+// streamCardStartJSON is the header of a card being scored.
+type streamCardStartJSON struct {
+	SystemID   int32           `json:"system_id"`
+	SystemName string          `json:"system_name"`
+	Security   float64         `json:"security"`
+	Space      threat.Space    `json:"space"`
+	Compared   bool            `json:"compared"`
+	Arrived    []string        `json:"arrived"`
+	Left       []scan.Departed `json:"left"`
+	Total      int             `json:"total"`
+	Scanning   bool            `json:"scanning"`
+}
+
+// streamCardStart is a "card_start" event's data.
+type streamCardStart struct {
+	SystemID int32               `json:"system_id"`
+	Card     streamCardStartJSON `json:"card"`
+	Scan     *streamScanJSON     `json:"scan"`
+}
+
+// streamCardRows is a "card_rows" event's data: a batch of new or changed
+// rows and the verdict and groups so far.
+type streamCardRows struct {
+	SystemID int32                `json:"system_id"`
+	Rows     []scan.Row           `json:"rows"`
+	Verdict  threat.Verdict       `json:"verdict"`
+	Groups   []threat.GroupSignal `json:"groups"`
+	Scored   int                  `json:"scored"`
+	Total    int                  `json:"total"`
+	Raised   bool                 `json:"raised"`
+}
+
+// streamCardDone is a "card_done" event's data: what the rows do not carry.
+type streamCardDone struct {
+	SystemID   int32                `json:"system_id"`
+	Verdict    threat.Verdict       `json:"verdict"`
+	Groups     []threat.GroupSignal `json:"groups"`
+	Unresolved []string             `json:"unresolved"`
+	Watch      scan.Watch           `json:"watch"`
+	Hash       string               `json:"hash"`
+	Raised     bool                 `json:"raised"`
+}
+
+// streamScanFailed is a "scan_failed" event's data.
+type streamScanFailed struct {
+	SystemID int32  `json:"system_id"`
+	Reason   string `json:"reason"`
+}
+
+// streamSnapshot is a "card" event's data: the whole card (scan.Card's
+// snake_case JSON, without result.pilots) and its scan.
+type streamSnapshot struct {
 	SystemID int32           `json:"system_id"`
-	Raised   bool            `json:"raised,omitempty"`
-	Card     *scan.Card      `json:"card,omitempty"`
-	Scan     *streamScanJSON `json:"scan,omitempty"`
-	Rows     []scan.Row      `json:"rows,omitempty"`
-	Result   *threat.Result  `json:"result,omitempty"`
-	Scored   int             `json:"scored,omitempty"`
-	Total    int             `json:"total,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
+	Raised   bool            `json:"raised"`
+	Card     *scan.Card      `json:"card"`
+	Scan     *streamScanJSON `json:"scan"`
 }
 
 // streamProgressJSON is a "scan_progress" event's data: a new scan of the
-// system is being scored; stage is "names" (done of total names looked up)
-// or "history" (0/0).
+// system is being scored; stage is "names" (done of total names looked up).
 type streamProgressJSON struct {
 	SystemID int32  `json:"system_id"`
 	Stage    string `json:"stage"`
 	Done     int    `json:"done"`
 	Total    int    `json:"total"`
+}
+
+// streamIDJSON is the data of events that only name a system ("card_expired")
+// and of those that carry nothing else ("session_changed").
+type streamIDJSON struct {
+	SystemID int32 `json:"system_id"`
 }
 
 type hubEpochKey struct{}
@@ -150,15 +198,50 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]string) any {
-	if ev.Type == live.EventScanProgress {
+	switch ev.Type {
+	case live.EventScanProgress:
 		return streamProgressJSON{SystemID: ev.SystemID, Stage: ev.Stage, Done: ev.Done, Total: ev.Total}
-	}
-	out := streamEventJSON{SystemID: ev.SystemID, Raised: ev.Raised, Card: ev.Card,
-		Rows: ev.Rows, Result: ev.Result, Scored: ev.Scored, Total: ev.Total, Reason: ev.Reason}
-	if ev.Scan == nil {
+	case live.EventCardStart:
+		out := streamCardStart{SystemID: ev.SystemID, Scan: s.streamScan(r, ev.Scan, names)}
+		if c := ev.Card; c != nil {
+			out.Card = streamCardStartJSON{SystemID: c.SystemID, SystemName: c.SystemName, Security: c.Security,
+				Space: c.Space, Compared: c.Compared, Arrived: c.Arrived, Left: c.Left, Total: ev.Total, Scanning: c.Scanning}
+		}
+		return out
+	case live.EventCardRows:
+		out := streamCardRows{SystemID: ev.SystemID, Rows: ev.Rows, Scored: ev.Scored, Total: ev.Total, Raised: ev.Raised}
+		if ev.Result != nil {
+			out.Verdict, out.Groups = ev.Result.Verdict, ev.Result.Groups
+		}
+		return out
+	case live.EventCardDone:
+		out := streamCardDone{SystemID: ev.SystemID, Raised: ev.Raised}
+		if ev.Result != nil {
+			out.Verdict, out.Groups = ev.Result.Verdict, ev.Result.Groups
+		}
+		if c := ev.Card; c != nil {
+			out.Unresolved, out.Watch, out.Hash = c.Unresolved, c.Watch, c.Hash
+		}
+		return out
+	case live.EventScanFailed:
+		return streamScanFailed{SystemID: ev.SystemID, Reason: ev.Reason}
+	case live.EventCard:
+		out := streamSnapshot{SystemID: ev.SystemID, Raised: ev.Raised, Scan: s.streamScan(r, ev.Scan, names)}
+		if ev.Card != nil {
+			c := *ev.Card // a copy: the hub's card is shared
+			c.Result.Pilots = nil
+			out.Card = &c
+		}
 		return out
 	}
-	sc := ev.Scan
+	return streamIDJSON{SystemID: ev.SystemID}
+}
+
+// streamScan is the scan's JSON with its submitter's name (cached in names).
+func (s *Server) streamScan(r *http.Request, sc *store.Scan, names map[string]string) *streamScanJSON {
+	if sc == nil {
+		return nil
+	}
 	name, ok := names[sc.SubmittedBy]
 	if !ok {
 		if u, found, err := s.auth.users.GetUser(r.Context(), sc.SubmittedBy); err == nil && found {
@@ -166,10 +249,9 @@ func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]st
 		}
 		names[sc.SubmittedBy] = name
 	}
-	out.Scan = &streamScanJSON{
+	return &streamScanJSON{
 		ID: sc.ID, SubmittedBy: sc.SubmittedBy, SubmittedByName: name,
 		ScannerCharacter: sc.ScannerCharacter, Source: sc.Source, CreatedAt: sc.CreatedAt,
 		ExpiresAt: sc.CreatedAt.Add(s.deps.CardTTL),
 	}
-	return out
 }

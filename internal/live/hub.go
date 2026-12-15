@@ -30,7 +30,7 @@ const (
 	// card no view had for its settings.
 	scoreTimeout = 2 * time.Minute
 	// progressInterval is the least time between a scan's progress events
-	// within one stage; a stage's last report and a new stage always go out.
+	// (the name lookup); its last report, done == total, always goes out.
 	progressInterval = 250 * time.Millisecond
 )
 
@@ -1200,9 +1200,8 @@ func (h *Hub) rescoreAt(k cardKey, gen uint64, due time.Time) {
 
 // progress forwards a scan's progress as "scan_progress" events to the pages
 // streaming its card (with settings set, unless nil) while the scan is still
-// the card's generation, at most one per progressInterval within a stage (a
-// stage's last report, done == total, and the first report of a new stage
-// always go out). Used from one goroutine.
+// the card's generation, at most one per progressInterval (the last
+// report, done == total, and the first of a stage always go out). Used from one goroutine.
 type progress struct {
 	h     *Hub
 	k     cardKey
