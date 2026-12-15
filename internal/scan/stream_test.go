@@ -407,6 +407,60 @@ func TestStreamLooksUpInChunks(t *testing.T) {
 	}
 }
 
+// Run gives the same card as the unstreamed path when some names are cached,
+// the rest are looked up across two ESI chunks and one name is not found.
+func TestStreamRunMatchesCard(t *testing.T) {
+	svc := newStreamEnv(t)
+	chars := streamResolver().chars
+	names := []string{"Bob Hunter", "Carl"}
+	for i := 0; i < LookupChunk+20; i++ {
+		n := fmt.Sprintf("Capsuleer %d", i)
+		names = append(names, n)
+		chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n, CorporationID: 6000}
+		if i == 100 {
+			names = append(names, "Zed Unknown")
+		}
+	}
+	names = append(names, "al hunter", "Dora") // in the second chunk
+	cached := map[string]bool{"bob hunter": true, "carl": true}
+	for i := 0; i < 10; i++ {
+		cached[fmt.Sprintf("capsuleer %d", i)] = true
+	}
+	r := fakeResolver{chars: chars}
+	svc.r = cachingResolver{partCachedResolver{r, cached}, nil}
+	set := threat.DefaultSettings()
+
+	found, _, err := r.Resolve(context.Background(), names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := svc.build(context.Background(), names, sysJita, set, found, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stream := svc.NewStream(names, sysJita, set, nil)
+	var lookups int
+	if err := stream.Run(context.Background(), nil, func(int, int) { lookups++ }); err != nil {
+		t.Fatal(err)
+	}
+	if lookups != 2 {
+		t.Fatalf("%d lookups, want 2 chunks", lookups)
+	}
+	got := stream.Snapshot()
+	if got.Hash != want.Hash {
+		t.Fatalf("streamed card differs from the unstreamed one:\n got %+v\nwant %+v", got.Result.Verdict, want.Result.Verdict)
+	}
+	if !reflect.DeepEqual(got.Result.Groups, want.Result.Groups) || !reflect.DeepEqual(got.Unresolved, want.Unresolved) ||
+		!reflect.DeepEqual(got.Watch, want.Watch) {
+		t.Fatalf("groups/unresolved/watch differ:\n got %+v %v %+v\nwant %+v %v %+v",
+			got.Result.Groups, got.Unresolved, got.Watch, want.Result.Groups, want.Unresolved, want.Watch)
+	}
+	if got.Scanning || got.Scored != len(names) || len(got.Unresolved) != 1 {
+		t.Fatalf("snapshot scanning %v scored %d/%d unresolved %v", got.Scanning, got.Scored, len(names), got.Unresolved)
+	}
+}
+
 func TestStreamESIErrorKeepsRows(t *testing.T) {
 	boom := errors.New("database is down")
 	svc := newCachingStreamEnv(t, []string{"Carl"}, boom)

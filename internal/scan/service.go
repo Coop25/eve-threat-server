@@ -149,6 +149,9 @@ type Watch struct {
 // Card resolves the names (cached affiliations as they are), loads their
 // kills and scores them: a Stream run to the end, one row per distinct name.
 // systemID 0 means the system is unknown. An error is a *ScanError.
+//
+// Production code no longer calls it (the live hub streams cards with
+// NewStream); it stays for tests and as the reference whole-card path.
 func (s *Service) Card(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
 	st := s.NewStream(names, systemID, set, nil)
 	if err := st.Run(ctx, nil, nil); err != nil {
