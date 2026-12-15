@@ -465,7 +465,7 @@ func TestCardJSONIsSnakeCase(t *testing.T) {
 		`"watch":{"characters":[1],"corporations":null,"alliances":null}`,
 		`"result":{"pilots":[`, `"verdict":{"level":"danger","headline":"","driving":[1],"reasons":null,"coverage_warning":"w"}`,
 		`"groups":[{"label":"g","member_ids":[1]}]`,
-		`"rows":[{"character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"pod_kills":0,"gank_hull_kills":0,"last_kill":`,
+		`"rows":[{"key":"","character_id":1,"name":"Bob","resolved":false,"kills":0,"ganks":0,"hunting_kills":0,"pod_kills":0,"gank_hull_kills":0,"last_kill":`,
 		`"hunter":false,"ganker":false,"score":0,"level":"high","reasons":null,"pending":false,"corp_name":"C","alliance_name":"","zkill_url":"z","corp_zkill_url":"","alliance_zkill_url":""}`,
 		`"partial":false`,
 	} {
@@ -685,7 +685,7 @@ func TestCardWithProgressSendsPartialCardsForBigLocal(t *testing.T) {
 	st, snap := newEnv(t)
 	chars := map[string]store.Character{}
 	var names []string
-	total := 2*lookupChunk + 10
+	total := 2*LookupChunk + 10
 	for i := 0; i < total; i++ {
 		n := fmt.Sprintf("Pilot %d", i)
 		names = append(names, n)
@@ -705,7 +705,7 @@ func TestCardWithProgressSendsPartialCardsForBigLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := total - 1
-	want := fmt.Sprintf("[names %d/%d names %d/%d names %d/%d history 0/0]", lookupChunk, missing, 2*lookupChunk, missing, missing, missing)
+	want := fmt.Sprintf("[names %d/%d names %d/%d names %d/%d history 0/0]", LookupChunk, missing, 2*LookupChunk, missing, missing, missing)
 	if fmt.Sprint(progress) != want {
 		t.Fatalf("progress %v, want %s", progress, want)
 	}
@@ -713,7 +713,7 @@ func TestCardWithProgressSendsPartialCardsForBigLocal(t *testing.T) {
 		t.Fatalf("%d partial cards, want 2", len(partials))
 	}
 	for i, p := range partials {
-		if !p.Partial || len(p.Pending) != missing-(i+1)*lookupChunk {
+		if !p.Partial || len(p.Pending) != missing-(i+1)*LookupChunk {
 			t.Fatalf("partial %d: partial=%v pending=%d", i, p.Partial, len(p.Pending))
 		}
 	}

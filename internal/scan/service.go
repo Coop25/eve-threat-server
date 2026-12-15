@@ -23,9 +23,11 @@ const (
 	entityWindow = 7 * 24 * time.Hour
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
-	// lookupChunk is how many unknown names CardWithProgress looks up at ESI
-	// before it sends a partial card with what it has so far.
-	lookupChunk = 250
+	// LookupChunk is how many unknown names are looked up at ESI at a time
+	// (CardWithProgress sends a partial card after each chunk).
+	LookupChunk = 250
+	// BatchSize is how many capsuleers a Stream scores per batch.
+	BatchSize = 100
 )
 
 // NameResolver resolves character names; *esi.Resolver satisfies it.
@@ -99,6 +101,11 @@ type Card struct {
 	Compared bool       `json:"compared"`
 	Arrived  []string   `json:"arrived,omitempty"`
 	Left     []Departed `json:"left,omitempty"`
+	// Scanning marks a streamed card still being scored; Scored and Total
+	// count the distinct names scored so far and in the scan.
+	Scanning bool `json:"scanning,omitempty"`
+	Scored   int  `json:"scored,omitempty"`
+	Total    int  `json:"total,omitempty"`
 }
 
 // Departed is a capsuleer in the previous scan who is not in this one.
@@ -110,6 +117,9 @@ type Departed struct {
 
 // Row is one pilot on the card, in input order.
 type Row struct {
+	// Key is the lower-cased name: a row carries over between scans of a
+	// system by it.
+	Key string `json:"key"`
 	threat.PilotScore
 	// Pending marks a name still being looked up (partial cards only): it is
 	// neither resolved nor unresolved yet, and not scored.
@@ -147,7 +157,7 @@ func (s *Service) Card(ctx context.Context, names []string, systemID int32, set 
 // CardWithProgress is Card reporting its stages: StageNames with the names
 // looked up at ESI so far (only when some names needed ESI), then
 // StageHistory before the kill query. A nil onProgress is allowed. With
-// onPartial set, a big local's unknown names are looked up lookupChunk at a
+// onPartial set, a big local's unknown names are looked up LookupChunk at a
 // time and onPartial gets a partial card (like QuickCard's) after each chunk
 // but the last, so the page fills in while the rest is looked up. It logs
 // one info line with the counts and timings (no names).
@@ -217,7 +227,7 @@ func (s *Service) QuickCard(ctx context.Context, names []string, systemID int32,
 }
 
 // resolveInChunks resolves names like ResolveWithProgress, but looks the
-// names the cache does not know up lookupChunk at a time, reporting
+// names the cache does not know up LookupChunk at a time, reporting
 // StageNames after each chunk and sending onPartial a partial card scored
 // with the names known so far (the rest pending). It returns the characters
 // found and how many names needed ESI.
@@ -231,7 +241,7 @@ func (s *Service) resolveInChunks(ctx context.Context, names []string, systemID 
 			onProgress(StageNames, done, total)
 		}
 	}
-	if len(missing) <= lookupChunk {
+	if len(missing) <= LookupChunk {
 		// One lookup is as fast as it gets: no partial cards.
 		found, _, err := s.r.ResolveWithProgress(ctx, names, report)
 		return found, len(missing), err
@@ -240,8 +250,8 @@ func (s *Service) resolveInChunks(ctx context.Context, names []string, systemID 
 	for _, n := range missing {
 		pending[strings.ToLower(n)] = true
 	}
-	for start := 0; start < len(missing); start += lookupChunk {
-		end := min(start+lookupChunk, len(missing))
+	for start := 0; start < len(missing); start += LookupChunk {
+		end := min(start+LookupChunk, len(missing))
 		got, _, err := s.r.Resolve(ctx, missing[start:end])
 		if err != nil {
 			return nil, 0, err
@@ -327,12 +337,8 @@ type buildTimings struct {
 	entityActivity, gankers, holes, names time.Duration
 }
 
-// build scores the names given the resolved characters. Names in pending
-// (lowercased) become pending rows: not scored, not unresolved. kc, when
-// set, reuses kills already loaded for this card.
-func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool, kc *killCache) (Card, buildTimings, error) {
-	var t buildTimings
-	now := s.now()
+// header is a card with only its system filled in.
+func (s *Service) header(systemID int32) Card {
 	snap := s.snap.Load()
 	card := Card{SystemID: systemID, Space: threat.UnknownSpace}
 	if systemID != 0 {
@@ -342,20 +348,187 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 			card.Space = threat.SecurityClass(sec, systemID)
 		}
 	}
+	return card
+}
+
+// scoreEnv is what every capsuleer of one card is scored against: the
+// clock, the kill window, the system, the coverage of the kill history and
+// the label quality. Coverage holes are filled in by loadHoles.
+type scoreEnv struct {
+	now, since time.Time
+	snap       *staticdata.Snapshot
+	near       map[int32]int // system IDs to jumps from the scanned system
+	tctx       threat.Context
+	labels     LabelQuality
+	set        threat.Settings
+}
+
+// newScoreEnv sets up scoring for a card of the system (header's space),
+// without any query.
+func (s *Service) newScoreEnv(systemID int32, space threat.Space, set threat.Settings) scoreEnv {
+	now := s.now()
+	window := set.Window
+	if window <= 0 {
+		window = unlimitedWindow
+	}
+	e := scoreEnv{now: now, since: now.Add(-window), snap: s.snap.Load(), labels: s.LabelQuality(), set: set,
+		tctx: threat.Context{Now: now, Space: space}}
+	if systemID != 0 && set.NearbyJumps > 0 {
+		e.near = e.snap.JumpsWithin(systemID, set.NearbyJumps)
+	}
+	return e
+}
+
+// loadHoles loads the kill history's coverage holes in the window into e.
+func (s *Service) loadHoles(ctx context.Context, e *scoreEnv, t *buildTimings) error {
+	start := time.Now()
+	holes, err := s.st.CoverageHolesAt(ctx, e.since, e.now)
+	if err != nil {
+		return err
+	}
+	t.holes += time.Since(start)
+	e.tctx.CoverageHoles = len(holes) > 0
+	e.tctx.CoverageNote = coverageNote(holes, e.now)
+	e.tctx.CoverageCaution = coverageCaution(holes, e.since, e.now)
+	return nil
+}
+
+func (e *scoreEnv) spaceOf(sys int32) threat.Space {
+	if sec, ok := e.snap.SystemSecurity(sys); ok {
+		return threat.SecurityClass(sec, sys)
+	}
+	return threat.UnknownSpace
+}
+
+// entityData is what a card knows about its corporations and alliances
+// (whose IDs do not collide, so they share the maps).
+type entityData struct {
+	loaded  map[int64]bool
+	recent  map[int64]threat.EntityActivity
+	gankers map[int64][]int64
+	names   map[int64]string
+}
+
+func newEntityData() *entityData {
+	return &entityData{loaded: map[int64]bool{}, recent: map[int64]threat.EntityActivity{},
+		gankers: map[int64][]int64{}, names: map[int64]string{}}
+}
+
+// loadEntities loads the recent activity, ganker sets and names of the
+// corporations and alliances that ent does not have yet.
+func (s *Service) loadEntities(ctx context.Context, ent *entityData, corpIDs, allianceIDs []int64, e *scoreEnv, t *buildTimings) error {
+	notLoaded := func(ids []int64) []int64 {
+		var out []int64
+		for _, id := range ids {
+			if !ent.loaded[id] {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	corps, alliances := notLoaded(corpIDs), notLoaded(allianceIDs)
+	if len(corps) == 0 && len(alliances) == 0 {
+		return nil
+	}
+	start := time.Now()
+	recent, err := s.entityRecent(ctx, corps, alliances, e.now)
+	if err != nil {
+		return err
+	}
+	t.entityActivity += time.Since(start)
+	start = time.Now()
+	gankers, err := s.st.EntityGankersSince(ctx, corps, alliances, e.since)
+	if err != nil {
+		return err
+	}
+	t.gankers += time.Since(start)
+	ids := append(append(make([]int64, 0, len(corps)+len(alliances)), corps...), alliances...)
+	start = time.Now()
+	names, err := s.st.EntityNames(ctx, ids)
+	if err != nil {
+		return err
+	}
+	t.names += time.Since(start)
+	for id, a := range recent {
+		ent.recent[id] = a
+	}
+	for id, g := range gankers {
+		ent.gankers[id] = g
+	}
+	for id, n := range names {
+		ent.names[id] = n
+	}
+	for _, id := range ids {
+		ent.loaded[id] = true
+	}
+	return nil
+}
+
+// score evaluates the pilots (pending ones left out, see evaluate) and
+// builds a row for each, in order. aks are the kills of the scored
+// capsuleers, for the label warning.
+func (e *scoreEnv) score(pilots []threat.PilotInput, isPending []bool, nPending int, aks []store.AttackerKill, ent *entityData) (threat.Result, []Row) {
+	tctx := e.tctx
+	tctx.EntityRecent = ent.recent
+	res := evaluate(pilots, isPending, nPending, tctx, e.set)
+	res.Verdict.LabelWarning = labelWarning(e.labels, aks, e.spaceOf, e.set.IncludePadding)
+	rows := make([]Row, len(pilots))
+	for i, p := range pilots {
+		row := Row{Key: strings.ToLower(p.Name), PilotScore: res.Pilots[i], Pending: isPending[i]}
+		if p.Resolved {
+			row.ZkillURL = zkillURL("character", p.CharacterID)
+			row.CorporationID, row.AllianceID = p.CorporationID, p.AllianceID
+			row.CorpName, row.CorpZkillURL = ent.names[p.CorporationID], zkillURL("corporation", p.CorporationID)
+			row.AllianceName, row.AllianceZkillURL = ent.names[p.AllianceID], zkillURL("alliance", p.AllianceID)
+			row.CorpGankers = othersIn(ent.gankers[p.CorporationID], p.CharacterID)
+			row.AllianceGankers = othersIn(ent.gankers[p.AllianceID], p.CharacterID)
+		}
+		rows[i] = row
+	}
+	res.Groups = enrichGroups(res.Groups, pilots, ent.names)
+	return res, rows
+}
+
+// watchList builds a Watch, each ID listed once.
+type watchList struct {
+	Watch
+	seenC, seenCorp, seenAl map[int64]bool
+}
+
+func newWatchList() *watchList {
+	return &watchList{seenC: map[int64]bool{}, seenCorp: map[int64]bool{}, seenAl: map[int64]bool{}}
+}
+
+// add lists a resolved capsuleer's character, corporation and alliance IDs.
+func (w *watchList) add(p threat.PilotInput) {
+	if !w.seenC[p.CharacterID] {
+		w.seenC[p.CharacterID] = true
+		w.Characters = append(w.Characters, p.CharacterID)
+	}
+	if p.CorporationID != 0 && !w.seenCorp[p.CorporationID] {
+		w.seenCorp[p.CorporationID] = true
+		w.Corporations = append(w.Corporations, p.CorporationID)
+	}
+	if p.AllianceID != 0 && !w.seenAl[p.AllianceID] {
+		w.seenAl[p.AllianceID] = true
+		w.Alliances = append(w.Alliances, p.AllianceID)
+	}
+}
+
+// build scores the names given the resolved characters. Names in pending
+// (lowercased) become pending rows: not scored, not unresolved. kc, when
+// set, reuses kills already loaded for this card.
+func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool, kc *killCache) (Card, buildTimings, error) {
+	var t buildTimings
+	card := s.header(systemID)
+	env := s.newScoreEnv(systemID, card.Space, set)
 
 	byLower := make(map[string]store.Character, len(found))
 	for _, c := range found {
 		byLower[strings.ToLower(c.Name)] = c
 	}
 
-	window := set.Window
-	if window <= 0 {
-		window = unlimitedWindow
-	}
-	since := now.Add(-window)
-
-	var charIDs, corpIDs, allianceIDs []int64
-	seenC, seenCorp, seenAl := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	watch := newWatchList()
 	pilots := make([]threat.PilotInput, 0, len(names))
 	isPending := make([]bool, len(names))
 	for i, n := range names {
@@ -371,97 +544,38 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 			pilots = append(pilots, threat.PilotInput{Name: n})
 			continue
 		}
-		pilots = append(pilots, threat.PilotInput{
+		p := threat.PilotInput{
 			CharacterID: c.ID, Name: c.Name, CorporationID: c.CorporationID,
 			AllianceID: c.AllianceID, Resolved: true,
-		})
-		if !seenC[c.ID] {
-			seenC[c.ID] = true
-			charIDs = append(charIDs, c.ID)
 		}
-		if c.CorporationID != 0 && !seenCorp[c.CorporationID] {
-			seenCorp[c.CorporationID] = true
-			corpIDs = append(corpIDs, c.CorporationID)
-		}
-		if c.AllianceID != 0 && !seenAl[c.AllianceID] {
-			seenAl[c.AllianceID] = true
-			allianceIDs = append(allianceIDs, c.AllianceID)
-		}
+		pilots = append(pilots, p)
+		watch.add(p)
 	}
-	card.Watch = Watch{Characters: charIDs, Corporations: corpIDs, Alliances: allianceIDs}
+	card.Watch = watch.Watch
 
 	// Kills per pilot.
 	queryStart := time.Now()
-	aks, err := s.attackerKills(ctx, kc, charIDs, since)
+	aks, err := s.attackerKills(ctx, kc, card.Watch.Characters, env.since)
 	if err != nil {
 		return Card{}, t, err
 	}
 	t.killQuery = time.Since(queryStart)
 	scoreStart := time.Now()
-	var near map[int32]int
-	if systemID != 0 && set.NearbyJumps > 0 {
-		near = snap.JumpsWithin(systemID, set.NearbyJumps)
-	}
-	facts := killFacts(snap, near, aks)
+	facts := killFacts(env.snap, env.near, aks)
 	for i := range pilots {
 		if pilots[i].Resolved {
 			pilots[i].Kills = facts[pilots[i].CharacterID]
 		}
 	}
 
-	stepStart := time.Now()
-	recent, err := s.entityRecent(ctx, corpIDs, allianceIDs, now)
-	if err != nil {
+	ent := newEntityData()
+	if err := s.loadEntities(ctx, ent, card.Watch.Corporations, card.Watch.Alliances, &env, &t); err != nil {
 		return Card{}, t, err
 	}
-	t.entityActivity = time.Since(stepStart)
-	stepStart = time.Now()
-	gankers, err := s.st.EntityGankersSince(ctx, corpIDs, allianceIDs, since)
-	if err != nil {
+	if err := s.loadHoles(ctx, &env, &t); err != nil {
 		return Card{}, t, err
 	}
-	t.gankers = time.Since(stepStart)
-	stepStart = time.Now()
-	holes, err := s.st.CoverageHolesAt(ctx, since, now)
-	if err != nil {
-		return Card{}, t, err
-	}
-	t.holes = time.Since(stepStart)
-
-	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now),
-		CoverageCaution: coverageCaution(holes, since, now), EntityRecent: recent}
-	card.Result = evaluate(pilots, isPending, len(card.Pending), tctx, set)
-	card.Result.Verdict.LabelWarning = labelWarning(s.LabelQuality(), aks, func(sys int32) threat.Space {
-		if sec, ok := snap.SystemSecurity(sys); ok {
-			return threat.SecurityClass(sec, sys)
-		}
-		return threat.UnknownSpace
-	}, set.IncludePadding)
-
-	// Names and links.
-	ids := make([]int64, 0, len(corpIDs)+len(allianceIDs))
-	ids = append(ids, corpIDs...)
-	ids = append(ids, allianceIDs...)
-	stepStart = time.Now()
-	ent, err := s.st.EntityNames(ctx, ids)
-	if err != nil {
-		return Card{}, t, err
-	}
-	t.names = time.Since(stepStart)
-	card.Rows = make([]Row, len(pilots))
-	for i, p := range pilots {
-		row := Row{PilotScore: card.Result.Pilots[i], Pending: isPending[i]}
-		if p.Resolved {
-			row.ZkillURL = zkillURL("character", p.CharacterID)
-			row.CorporationID, row.AllianceID = p.CorporationID, p.AllianceID
-			row.CorpName, row.CorpZkillURL = ent[p.CorporationID], zkillURL("corporation", p.CorporationID)
-			row.AllianceName, row.AllianceZkillURL = ent[p.AllianceID], zkillURL("alliance", p.AllianceID)
-			row.CorpGankers = othersIn(gankers[p.CorporationID], p.CharacterID)
-			row.AllianceGankers = othersIn(gankers[p.AllianceID], p.CharacterID)
-		}
-		card.Rows[i] = row
-	}
-	card.Result.Groups = enrichGroups(card.Result.Groups, pilots, ent)
+	card.Result, card.Rows = env.score(pilots, isPending, len(card.Pending), aks, ent)
 	card.Hash, err = hashCard(card.Result.Verdict, card.Rows)
 	if err != nil {
 		return Card{}, t, err
