@@ -189,6 +189,8 @@ func (s *Service) card(ctx context.Context, names []string, systemID int32, set 
 	cached := distinctNames(names) - needESI
 	slog.Log(ctx, logLevel, "scan: card scored", "names", len(names), "cached", cached, "esi_resolved", len(found)-cached,
 		"resolve", resolveTook.Round(time.Millisecond), "kill_query", t.killQuery.Round(time.Millisecond),
+		"entity_activity", t.entityActivity.Round(time.Millisecond), "gankers", t.gankers.Round(time.Millisecond),
+		"coverage", t.holes.Round(time.Millisecond), "entity_names", t.names.Round(time.Millisecond),
 		"scoring", t.scoring.Round(time.Millisecond))
 	return card, nil
 }
@@ -321,7 +323,8 @@ func distinctNames(names []string) int {
 
 // buildTimings are how long build's main steps took.
 type buildTimings struct {
-	killQuery, scoring time.Duration
+	killQuery, scoring                    time.Duration
+	entityActivity, gankers, holes, names time.Duration
 }
 
 // build scores the names given the resolved characters. Names in pending
@@ -406,18 +409,24 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 		}
 	}
 
+	stepStart := time.Now()
 	recent, err := s.entityRecent(ctx, corpIDs, allianceIDs, now)
 	if err != nil {
 		return Card{}, t, err
 	}
+	t.entityActivity = time.Since(stepStart)
+	stepStart = time.Now()
 	gankers, err := s.st.EntityGankersSince(ctx, corpIDs, allianceIDs, since)
 	if err != nil {
 		return Card{}, t, err
 	}
+	t.gankers = time.Since(stepStart)
+	stepStart = time.Now()
 	holes, err := s.st.CoverageHolesAt(ctx, since, now)
 	if err != nil {
 		return Card{}, t, err
 	}
+	t.holes = time.Since(stepStart)
 
 	tctx := threat.Context{Now: now, Space: card.Space, CoverageHoles: len(holes) > 0, CoverageNote: coverageNote(holes, now),
 		CoverageCaution: coverageCaution(holes, since, now), EntityRecent: recent}
@@ -433,10 +442,12 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	ids := make([]int64, 0, len(corpIDs)+len(allianceIDs))
 	ids = append(ids, corpIDs...)
 	ids = append(ids, allianceIDs...)
+	stepStart = time.Now()
 	ent, err := s.st.EntityNames(ctx, ids)
 	if err != nil {
 		return Card{}, t, err
 	}
+	t.names = time.Since(stepStart)
 	card.Rows = make([]Row, len(pilots))
 	for i, p := range pilots {
 		row := Row{PilotScore: card.Result.Pilots[i], Pending: isPending[i]}

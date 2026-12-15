@@ -760,3 +760,31 @@ func TestRowsCountGankersInCorpAndAlliance(t *testing.T) {
 		t.Fatalf("corp/alliance gankers: bob %s carl %s dora %s", got(0), got(1), got(2))
 	}
 }
+
+func TestBuildRecordsEachQueryTime(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{kill(1, testNow.Add(-2*time.Hour), sysNeigh, 1001)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveEntityNames(ctx, map[int64]string{hunterCorp: "Hunters Inc"}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(resolver(), st, snap, func() time.Time { return testNow })
+	found, _, err := resolver().Cached(ctx, []string{"Bob Hunter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tm, err := svc.build(ctx, []string{"Bob Hunter"}, sysJita, threat.DefaultSettings(), found, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]time.Duration{
+		"killQuery": tm.killQuery, "scoring": tm.scoring, "entityActivity": tm.entityActivity,
+		"gankers": tm.gankers, "holes": tm.holes, "names": tm.names,
+	} {
+		if d <= 0 {
+			t.Errorf("%s not measured: %v", name, d)
+		}
+	}
+}
