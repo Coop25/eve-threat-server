@@ -34,3 +34,18 @@ test("no class or id in static/ starts with ad- or ads-", () => {
   }
   assert.deepStrictEqual(found, []);
 });
+
+// Every page links the radar favicon (served from /static/, which needs no
+// login, so the login and access-needed pages get it too).
+const htmlFiles = fs.readdirSync(staticDir).filter((f) => f.endsWith(".html"));
+for (const f of htmlFiles) {
+  test(`static/${f} links the favicon`, () => {
+    const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+    assert.ok(src.includes('<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">'), `${f} must link /static/favicon.svg`);
+  });
+}
+
+test("static/favicon.svg is an SVG", () => {
+  const src = fs.readFileSync(path.join(staticDir, "favicon.svg"), "utf8");
+  assert.match(src, /^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+});
