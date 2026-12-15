@@ -315,6 +315,22 @@ test("renderTile marks the selected tile and shows the verdict word", () => {
   assert.ok(app.renderTile(c, { selected: false }).includes('aria-current="false"'));
 });
 
+test("renderTile gives the owner a remove button beside the tile, not inside it", () => {
+  const c = withVerdict("danger", { rows: [row()] });
+  const html = app.renderTile(c, { selected: false, removable: true });
+  const tileEnd = html.indexOf("</button>");
+  const x = html.indexOf('class="tile-remove"');
+  assert.ok(x > tileEnd, html);
+  assert.ok(html.includes('data-remove="30002813"') && html.includes('aria-label="Remove ' + app.systemName(c) + '"'), html);
+  assert.ok(html.endsWith("</button></li>"));
+  assert.ok(!app.renderTile(c, { selected: false }).includes("tile-remove"));
+});
+
+test("removeConfirmText says who loses the system", () => {
+  assert.strictEqual(app.removeConfirmText("Jita", true), "Remove Jita from the board for everyone?");
+  assert.strictEqual(app.removeConfirmText("Jita", false), "Remove Jita from your board?");
+});
+
 test("renderTile for unknown-only system says \"unknown\"", () => {
   const c = withVerdict("unknown", {
     rows: [row({ character_id: 0, name: "Ghost", resolved: false, level: "unknown", hunter: false }), row({ character_id: 7, name: "Nobody", level: "unknown", hunter: false })],

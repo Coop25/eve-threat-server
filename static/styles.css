@@ -477,6 +477,19 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 @keyframes tile-alert { from { box-shadow: inset 0 0 0 1px var(--edge); } to { box-shadow: inset 0 0 0 2px var(--edge), inset 0 0 22px var(--edge); } }
 @media (prefers-reduced-motion: reduce) { .tile.alerting { animation: none; box-shadow: inset 0 0 0 2px var(--edge); } }
 .tile > span { display: block; }
+/* the owner's × beside a tile: it keeps its corner free of the badge */
+.tiles > li { position: relative; }
+.tiles > li:has(.tile-remove) .t-top { padding-right: 24px; }
+.tile-remove {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; padding: 0;
+  display: grid; place-items: center; font-size: 16px; line-height: 1;
+  color: var(--faint); background: transparent; border: 1px solid transparent; opacity: 0;
+}
+.tiles > li:hover .tile-remove, .tile-remove:focus-visible { opacity: 1; }
+.tile-remove:hover, .tile-remove:focus-visible { color: var(--danger); border-color: var(--line-2); background: var(--panel); }
+@media (hover: none) { .tile-remove { opacity: 1; } }
+.tiles-collapsed .tile-remove { display: none; }
+.tiles-collapsed .tiles > li:has(.tile-remove) .t-top { padding-right: 0; }
 .tile > .t-top, .tile > .t-meta, .tile > .mix { display: flex; }
 .t-top { align-items: center; gap: 8px; min-width: 0; }
 .t-top .badge { margin-left: auto; }

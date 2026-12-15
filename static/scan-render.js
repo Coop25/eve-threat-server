@@ -255,7 +255,9 @@ function drivingRows(card) {
  * One live-system tile; with opts.progress (a scan of it is being scored) it
  * carries a progress bar, and a scan that stopped says so in its place.
  * @param {any} card
- * @param {{selected: boolean, meId?: string, now?: number, progress?: any, alerting?: boolean}} opts
+ * With opts.removable (the board's owner) a × beside the tile removes the
+ * system; it is a sibling of the tile's button, never inside it.
+ * @param {{selected: boolean, meId?: string, now?: number, progress?: any, alerting?: boolean, removable?: boolean}} opts
  * @returns {string}
  */
 function renderTile(card, opts) {
@@ -291,7 +293,21 @@ function renderTile(card, opts) {
     mixBar(counts, "mix", "span") +
     (opts.progress ? progressBar(opts.progress, "t-prog") : card.failed ? stoppedLine(card.failed, "t-prog", true) : "") +
     '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(inLocal(card), "capsuleer") + "</span></span>" +
-    "</button></li>";
+    "</button>" +
+    (opts.removable
+      ? '<button type="button" class="tile-remove" data-remove="' + escapeHtml(card.system_id) + '" aria-label="Remove ' + escapeHtml(systemName(card)) + '" title="Remove from the board">×</button>'
+      : "") +
+    "</li>";
+}
+
+/**
+ * The question asked before the owner removes a system.
+ * @param {string} name the system's name
+ * @param {boolean} shared the board is a shared channel
+ * @returns {string}
+ */
+function removeConfirmText(name, shared) {
+  return shared ? "Remove " + name + " from the board for everyone?" : "Remove " + name + " from your board?";
 }
 
 /**
