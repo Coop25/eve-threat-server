@@ -307,3 +307,32 @@ test("mergeKill remembers the first-seen value for shouldPop", () => {
   m.mergeKill(st, kill({ killmail_id: 9, ganked: false, total_value: 77 }), NOW);
   assert.strictEqual(st.kills.get(9).value, 77);
 });
+
+test("placeLabels puts a label right of its dot when free", () => {
+  const out = m.placeLabels([{ id: 1, x: 100, y: 100, w: 40, h: 12 }], [{ id: 1, x: 100, y: 100 }], 5, 2);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(out)), [{ id: 1, x: 105, y: 100, align: "left" }]);
+});
+
+test("placeLabels moves a clashing label to a free side, in priority order", () => {
+  // 2 sits just below 1: its right-hand spot overlaps 1's label, so it goes left.
+  const items = [{ id: 1, x: 100, y: 100, w: 40, h: 12 }, { id: 2, x: 100, y: 108, w: 40, h: 12 }];
+  const out = m.placeLabels(items, items, 5, 2);
+  assert.strictEqual(out.length, 2);
+  assert.deepStrictEqual({ ...out[0] }, { id: 1, x: 105, y: 100, align: "left" });
+  assert.deepStrictEqual({ ...out[1] }, { id: 2, x: 95, y: 108, align: "right" });
+});
+
+test("placeLabels skips a label with no free spot", () => {
+  // Six labels on one dot: right, left, above and below fill up; the rest are skipped.
+  const items = [1, 2, 3, 4, 5, 6].map((id) => ({ id, x: 100, y: 100, w: 40, h: 12 }));
+  const out = m.placeLabels(items, [], 7, 2); // gap > half a label height, as on the page
+  assert.deepStrictEqual(Array.from(out, (p) => p.id), [1, 2, 3, 4]);
+  assert.deepStrictEqual(Array.from(out, (p) => p.align), ["left", "right", "center", "center"]);
+});
+
+test("placeLabels keeps labels off other systems' dots but not their own", () => {
+  const items = [{ id: 1, x: 100, y: 100, w: 40, h: 12 }];
+  // a dot sits where the right-hand label would go
+  const out = m.placeLabels(items, [{ id: 1, x: 100, y: 100 }, { id: 2, x: 120, y: 100 }], 5, 2);
+  assert.deepStrictEqual({ ...out[0] }, { id: 1, x: 95, y: 100, align: "right" });
+});
