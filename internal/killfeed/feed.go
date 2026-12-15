@@ -1,0 +1,198 @@
+// Package killfeed receives every committed live kill from the ingester,
+// names it once and fans it out to the map pages' streams. Publish never
+// blocks; a subscriber that falls behind is dropped.
+package killfeed
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/killmail"
+)
+
+const (
+	// queueBuffer is how many kills may wait to be named; more are dropped.
+	queueBuffer = 256
+	// subBuffer is how many kills a page may fall behind before it is dropped
+	// (EventSource reconnects and reloads).
+	subBuffer = 64
+	// batchSize is the most kills named in one Namer call.
+	batchSize = 50
+	// maxAge is how old a kill may be on arrival and still be pinged.
+	maxAge = time.Hour
+)
+
+// Kill is a named live kill as sent to map pages.
+type Kill struct {
+	KillmailID    int64     `json:"killmail_id"`
+	Time          time.Time `json:"time"`
+	SystemID      int32     `json:"system_id"`
+	Victim        Party     `json:"victim"`
+	TotalValue    float64   `json:"total_value"`
+	AttackerCount int       `json:"attacker_count"`
+	Labels        []string  `json:"labels"`
+	Ganked        bool      `json:"ganked"`
+}
+
+// Party is a victim with IDs and, where known, names.
+type Party struct {
+	CharacterID     int64  `json:"character_id,omitempty"`
+	CharacterName   string `json:"character_name,omitempty"`
+	CorporationID   int64  `json:"corporation_id,omitempty"`
+	CorporationName string `json:"corporation_name,omitempty"`
+	AllianceID      int64  `json:"alliance_id,omitempty"`
+	AllianceName    string `json:"alliance_name,omitempty"`
+	ShipTypeID      int32  `json:"ship_type_id,omitempty"`
+	ShipName        string `json:"ship_name,omitempty"`
+}
+
+// Namer fills names from caches only (no ESI calls). It returns one Kill per
+// input killmail, in order; FromKillmail builds the unnamed Kill.
+type Namer interface {
+	Name(ctx context.Context, kms []killmail.Killmail) []Kill
+}
+
+// FromKillmail converts a killmail to a Kill with IDs and no names.
+func FromKillmail(km killmail.Killmail) Kill {
+	return Kill{
+		KillmailID: km.ID, Time: km.Time, SystemID: km.SystemID,
+		Victim: Party{
+			CharacterID: km.Victim.CharacterID, CorporationID: km.Victim.CorporationID,
+			AllianceID: km.Victim.AllianceID, ShipTypeID: km.Victim.ShipTypeID,
+		},
+		TotalValue: km.TotalValue, AttackerCount: km.AttackerCount,
+		Labels: km.Labels, Ganked: slices.Contains(km.Labels, "ganked"),
+	}
+}
+
+// Counts reports whether a kill counts on the map: not NPC, not padding.
+func Counts(km killmail.Killmail) bool {
+	return !km.NPC && !slices.Contains(km.Labels, "padding")
+}
+
+// Feed is the broadcaster.
+type Feed struct {
+	namer   Namer
+	onMap   func(systemID int32) bool
+	now     func() time.Time
+	queue   chan killmail.Killmail
+	dropped atomic.Uint64
+
+	mu   sync.Mutex
+	done bool
+	subs map[*Sub]struct{}
+}
+
+// New returns a feed. Call Run to start it.
+func New(namer Namer, onMap func(systemID int32) bool, now func() time.Time) *Feed {
+	return &Feed{
+		namer: namer, onMap: onMap, now: now,
+		queue: make(chan killmail.Killmail, queueBuffer),
+		subs:  map[*Sub]struct{}{},
+	}
+}
+
+// Dropped is how many kills were discarded because the queue was full.
+func (f *Feed) Dropped() uint64 { return f.dropped.Load() }
+
+// Publish queues a committed kill. It never blocks: filtered kills are
+// ignored and a full queue drops the kill.
+func (f *Feed) Publish(km killmail.Killmail) {
+	if !Counts(km) || !f.onMap(km.SystemID) || f.now().Sub(km.Time) > maxAge {
+		return
+	}
+	select {
+	case f.queue <- km:
+	default:
+		f.dropped.Add(1)
+	}
+}
+
+// Run names queued kills in batches and fans them out until ctx ends. It
+// returns ctx.Err() and closes every subscription.
+func (f *Feed) Run(ctx context.Context) error {
+	defer f.shutdown()
+	for {
+		var batch []killmail.Killmail
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case km := <-f.queue:
+			batch = append(batch, km)
+		}
+	fill:
+		for len(batch) < batchSize {
+			select {
+			case km := <-f.queue:
+				batch = append(batch, km)
+			default:
+				break fill
+			}
+		}
+		kills := f.namer.Name(ctx, batch)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		f.mu.Lock()
+		for _, k := range kills {
+			for s := range f.subs {
+				select {
+				case s.ch <- k:
+				default:
+					f.closeLocked(s)
+				}
+			}
+		}
+		f.mu.Unlock()
+	}
+}
+
+func (f *Feed) shutdown() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.done = true
+	for s := range f.subs {
+		f.closeLocked(s)
+	}
+}
+
+func (f *Feed) closeLocked(s *Sub) {
+	if _, ok := f.subs[s]; !ok {
+		return
+	}
+	delete(f.subs, s)
+	close(s.ch)
+}
+
+// Sub is one subscriber.
+type Sub struct {
+	f  *Feed
+	ch chan Kill
+}
+
+// Subscribe adds a subscriber. After Run has exited the returned Sub's
+// channel is already closed.
+func (f *Feed) Subscribe() *Sub {
+	s := &Sub{f: f, ch: make(chan Kill, subBuffer)}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.done {
+		close(s.ch)
+		return s
+	}
+	f.subs[s] = struct{}{}
+	return s
+}
+
+// Events is closed when the subscriber is dropped or closed.
+func (s *Sub) Events() <-chan Kill { return s.ch }
+
+// Close ends the subscription; it is safe to call more than once.
+func (s *Sub) Close() {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.closeLocked(s)
+}
