@@ -88,6 +88,7 @@ type Deps struct {
 type MapStore interface {
 	MapData(ctx context.Context) ([]store.MapSystem, []store.StaticRegion, [][2]int32, error)
 	MapHeat(ctx context.Context, since time.Time) ([]store.SystemHeat, error)
+	MapRecent(ctx context.Context, since time.Time) ([]store.RecentKill, error)
 	SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error)
 	StaticBuild(ctx context.Context) (string, error)
 }

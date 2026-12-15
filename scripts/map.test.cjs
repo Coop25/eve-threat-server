@@ -180,11 +180,49 @@ test("loadSettings defaults", () => {
   assert.strictEqual(m.loadSettings(store).nearJumps, 5);
 });
 
+function recentOf(k, over = {}) {
+  return { killmail_id: k.killmail_id, system_id: k.system_id, time: k.time, ganked: !!k.ganked, ...over };
+}
+
+test("seedHeat: a kill only in the server's recent list is a repeat, not new", () => {
+  const st = m.newHeatState();
+  const k = kill({ killmail_id: 7, ganked: false, labels: [] });
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), recent_since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 1, ganks: 0 }], recent: [recentOf(k)] }, NOW);
+  assert.deepStrictEqual({ ...m.mergeKill(st, k, NOW) }, { isNew: false, becameGank: false });
+  // the gank label arriving late is an upgrade of a counted kill
+  assert.deepStrictEqual({ ...m.mergeKill(st, kill({ killmail_id: 7 }), NOW) }, { isNew: false, becameGank: true });
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 1, ganks: 1 });
+  m.ageOut(st, NOW + 2 * HOUR, HOUR);
+  assert.ok(!st.counts.has(30000142), "recent-seeded kills age out of the counts");
+});
+
+test("seedHeat: a live kill that arrived after the server query is counted, not lost", () => {
+  const st = m.newHeatState();
+  const late = kill({ killmail_id: 8, ganked: false, time: new Date(NOW - 30 * 1000).toISOString() });
+  m.mergeKill(st, late, NOW);
+  // the response was computed before kill 8 existed: counts and recent lack it
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), recent_since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 2, ganks: 0 }], recent: [] }, NOW);
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 3, ganks: 0 });
+  assert.deepStrictEqual({ ...m.mergeKill(st, late, NOW) }, { isNew: false, becameGank: false });
+  m.ageOut(st, NOW + 2 * HOUR, HOUR);
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 2, ganks: 0 });
+});
+
+test("seedHeat: a known kill older than the recent list but inside a long window is already counted", () => {
+  const st = m.newHeatState();
+  const old = kill({ killmail_id: 9, ganked: false, time: new Date(NOW - 3 * HOUR).toISOString() });
+  m.mergeKill(st, old, NOW - 3 * HOUR);
+  m.seedHeat(st, { since: new Date(NOW - 6 * HOUR).toISOString(), recent_since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 5, ganks: 0 }], recent: [] }, NOW);
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 5, ganks: 0 });
+  m.ageOut(st, NOW + 4 * HOUR, 6 * HOUR);
+  assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 4, ganks: 0 });
+});
+
 test("seedHeat keeps ids so a redelivery is not double counted", () => {
   const st = m.newHeatState();
   const plain = kill({ killmail_id: 42, ganked: false, labels: [] });
   m.mergeKill(st, plain, NOW);
-  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 1, ganks: 0 }] }, NOW);
+  m.seedHeat(st, { since: new Date(NOW - HOUR).toISOString(), systems: [{ system_id: 30000142, kills: 1, ganks: 0 }], recent: [recentOf(plain)] }, NOW);
   assert.deepStrictEqual({ ...m.mergeKill(st, plain, NOW) }, { isNew: false, becameGank: false });
   assert.deepStrictEqual({ ...st.counts.get(30000142) }, { kills: 1, ganks: 0 });
   assert.deepStrictEqual({ ...m.mergeKill(st, kill({ killmail_id: 42 }), NOW) }, { isNew: false, becameGank: true });

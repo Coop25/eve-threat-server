@@ -39,6 +39,28 @@ func TestMapHeatCountsAndExcludes(t *testing.T) {
 	}
 }
 
+func TestMapRecentListsCountingKills(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
+		mapKM(1, 100, now.Add(-time.Minute), []string{}, false),
+		mapKM(2, 200, now.Add(-2*time.Minute), []string{"ganked"}, false),
+		mapKM(3, 100, now.Add(-3*time.Minute), []string{}, true),
+		mapKM(4, 100, now.Add(-4*time.Minute), []string{"padding"}, false),
+		mapKM(5, 100, now.Add(-2*time.Hour), []string{}, false),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.MapRecent(ctx, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != 2 || !got[0].Ganked || !got[0].Time.Equal(now.Add(-2*time.Minute)) || got[1].ID != 1 || got[1].SystemID != 100 || got[1].Ganked {
+		t.Fatalf("got %+v", got)
+	}
+}
+
 func TestSystemKillsNewestFirst(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()

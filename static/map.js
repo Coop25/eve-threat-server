@@ -280,26 +280,60 @@ function ageOut(state, now, windowMs) {
 }
 
 /**
- * seedHeat replaces the counts with /api/map/heat. Known kill ids are kept
- * (pruned after 24 h) so a zKill redelivery after a refetch is still a repeat.
- * Rule: the seeded counts already include every retained kill that happened at
- * or after resp.since (marked counted); older ones are not in the counts
- * (counted=false), so ageOut and gank upgrades must not touch the counts for them.
+ * seedHeat replaces the counts with /api/map/heat. resp.recent lists the
+ * kills of the last hour with ids: they are in the counts, so they become
+ * known (counted) kills and a redelivery of one is a repeat. Previously known
+ * live kills missing from it either arrived after the server's query (time >=
+ * resp.recent_since: added to the counts) or are older: inside the window they
+ * are already counted, outside it (counted=false) ageOut and gank upgrades must
+ * not touch the counts. Known ids are pruned after 24 h.
  * @param {ReturnType<typeof newHeatState>} state
- * @param {{since?: string, systems?: {system_id:number,kills:number,ganks:number}[]}} resp
+ * @param {{since?: string, recent_since?: string, recent?: {killmail_id:number,system_id:number,time:string,ganked:boolean}[], systems?: {system_id:number,kills:number,ganks:number}[]}} resp
  * @param {number} [now]
  */
 function seedHeat(state, resp, now) {
   const t = now == null ? Date.now() : now;
   const since = resp.since ? Date.parse(resp.since) : NaN;
-  for (const [id, k] of state.kills) {
-    if (t - k.time > 24 * 3600 * 1000) state.kills.delete(id);
-    else k.counted = Number.isNaN(since) || k.time >= since;
-  }
+  const rs = resp.recent_since ? Date.parse(resp.recent_since) : since;
+  const recentSince = Number.isNaN(rs) ? since : rs;
+  const recent = new Map();
+  for (const r of resp.recent || []) recent.set(r.killmail_id, r);
   state.counts.clear();
   for (const s of resp.systems || []) {
     state.counts.set(s.system_id, { kills: s.kills, ganks: s.ganks });
   }
+  /** @type {typeof state.kills} */
+  const next = new Map();
+  // Kills the server lists are in its counts.
+  for (const [id, r] of recent) {
+    const known = state.kills.get(id);
+    const rt = Date.parse(r.time);
+    const ganked = !!r.ganked || !!(known && known.ganked);
+    if (known && known.ganked && !r.ganked) heatCount(state, r.system_id).ganks++;
+    next.set(id, {
+      system_id: r.system_id,
+      value: known ? known.value : 0,
+      time: Number.isNaN(rt) ? (known ? known.time : t) : rt,
+      ganked,
+      counted: true,
+    });
+  }
+  // Live kills the server does not list: newer than its recent list means
+  // they arrived after its query (add them); older ones are in the counts
+  // already when inside the window, and outside it they are not counted.
+  for (const [id, k] of state.kills) {
+    if (next.has(id) || t - k.time > 24 * 3600 * 1000) continue;
+    if (!Number.isNaN(recentSince) && k.time >= recentSince) {
+      const c = heatCount(state, k.system_id);
+      c.kills++;
+      if (k.ganked) c.ganks++;
+      k.counted = true;
+    } else {
+      k.counted = Number.isNaN(since) || k.time >= since;
+    }
+    next.set(id, k);
+  }
+  state.kills = next;
 }
 
 /**
@@ -416,6 +450,7 @@ function saveSettings(storage, settings) {
 // ---------- page (DOM from here on; runs only on the map page) ----------
 
 const MAP_RETRY_MS = 30 * 1000;
+const MAP_STREAM_RETRY_MS = 5000;
 const HEAT_REFRESH_MS = 5 * 60 * 1000;
 const AGE_OUT_EVERY_MS = 30 * 1000;
 const PING_MS = 2000;
@@ -901,8 +936,16 @@ async function loadMapHeat() {
   }
 }
 
+/** @type {EventSource | null} */
+let mapStream = null;
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let mapStreamRetry;
+
 function openMapStream() {
+  if (mapStream) mapStream.close();
+  clearTimeout(mapStreamRetry);
   const es = new EventSource("/api/map/stream");
+  mapStream = es;
   es.addEventListener("kill", (e) => {
     let kill;
     try {
@@ -913,7 +956,26 @@ function openMapStream() {
     if (kill && typeof kill === "object") onMapKill(kill);
   });
   es.addEventListener("open", () => setMapLive(true));
-  es.addEventListener("error", () => setMapLive(false));
+  es.addEventListener("error", () => {
+    if (mapStream !== es) return;
+    setMapLive(false);
+    if (es.readyState !== EventSource.CLOSED) return;
+    // The browser gave up (a bad status such as a 502 behind the proxy, or
+    // access revoked): check who we are (api() sends a 401 to the login
+    // page), then reopen the stream and reseed the heat.
+    mapStreamRetry = setTimeout(async () => {
+      try {
+        await api("/api/me");
+      } catch (err) {
+        if (/** @type {any} */ (err).status === 403) {
+          window.location.href = "/access-needed";
+          return;
+        }
+      }
+      openMapStream();
+      void loadMapHeat();
+    }, MAP_STREAM_RETRY_MS);
+  });
 }
 
 function recomputeNear() {

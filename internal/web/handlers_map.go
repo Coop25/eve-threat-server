@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killfeed"
@@ -44,6 +45,25 @@ type mapHeatSystemJSON struct {
 	Ganks    int   `json:"ganks"`
 }
 
+type mapRecentJSON struct {
+	ID       int64  `json:"killmail_id"`
+	SystemID int32  `json:"system_id"`
+	Time     string `json:"time"`
+	Ganked   bool   `json:"ganked"`
+}
+
+// etagMatches reports whether an If-None-Match header matches etag: a list of
+// entity tags (weak ones compared weakly) or "*".
+func etagMatches(header, etag string) bool {
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
 // handleMapSystems serves the map's systems, regions and gates, cached by the
 // static data build. 503 until the coordinates have been loaded.
 func (s *Server) handleMapSystems(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +72,13 @@ func (s *Server) handleMapSystems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("map: static build: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to load map")
+		return
+	}
+	etag := `"` + build + `"`
+	if build != "" && etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	systems, regions, gates, err := s.deps.Map.MapData(ctx)
@@ -64,13 +91,8 @@ func (s *Server) handleMapSystems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "map data loading")
 		return
 	}
-	etag := `"` + build + `"`
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
 	out := struct {
 		Systems []mapSystemJSON `json:"systems"`
 		Regions []mapRegionJSON `json:"regions"`
@@ -105,6 +127,22 @@ func (s *Server) handleMapHeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load heat")
 		return
 	}
+	// The live feed never publishes kills older than an hour, so only these
+	// can be redelivered; the page uses them to dedupe against the counts.
+	recentSince := s.deps.Now().Add(-time.Hour)
+	if recentSince.Before(since) {
+		recentSince = since
+	}
+	rk, err := s.deps.Map.MapRecent(r.Context(), recentSince)
+	if err != nil {
+		log.Printf("map: recent kills: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to load heat")
+		return
+	}
+	recent := make([]mapRecentJSON, 0, len(rk))
+	for _, k := range rk {
+		recent = append(recent, mapRecentJSON{k.ID, k.SystemID, k.Time.UTC().Format(time.RFC3339), k.Ganked})
+	}
 	systems := make([]mapHeatSystemJSON, 0, len(heat))
 	for _, h := range heat {
 		systems = append(systems, mapHeatSystemJSON{h.SystemID, h.Kills, h.Ganks})
@@ -113,6 +151,10 @@ func (s *Server) handleMapHeat(w http.ResponseWriter, r *http.Request) {
 		"window":  window,
 		"since":   since.UTC().Format(time.RFC3339),
 		"systems": systems,
+		// recent_since is when "recent" starts; kills newer than it that are
+		// missing from it arrived after the query ran.
+		"recent_since": recentSince.UTC().Format(time.RFC3339),
+		"recent":       recent,
 	})
 }
 

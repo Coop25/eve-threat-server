@@ -38,6 +38,35 @@ func (s *Store) MapHeat(ctx context.Context, since time.Time) ([]SystemHeat, err
 	return out, rows.Err()
 }
 
+// RecentKill is a map-counting kill identified for the live map's dedupe.
+type RecentKill struct {
+	ID       int64
+	SystemID int32
+	Time     time.Time
+	Ganked   bool
+}
+
+// MapRecent lists the map-counting kills since the given time, oldest first.
+func (s *Store) MapRecent(ctx context.Context, since time.Time) ([]RecentKill, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT killmail_id, solar_system_id, killmail_time, 'ganked' = ANY(labels)
+		  FROM killmails WHERE killmail_time >= $1 AND `+mapKillFilter+`
+		 ORDER BY killmail_time, killmail_id`, since)
+	if err != nil {
+		return nil, fmt.Errorf("map recent: %w", err)
+	}
+	defer rows.Close()
+	var out []RecentKill
+	for rows.Next() {
+		var k RecentKill
+		if err := rows.Scan(&k.ID, &k.SystemID, &k.Time, &k.Ganked); err != nil {
+			return nil, fmt.Errorf("scan map recent: %w", err)
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
 // SystemKills returns the newest map-counting kills in a system since the
 // given time, at most limit. Attackers are not populated.
 func (s *Store) SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error) {

@@ -103,6 +103,27 @@ func TestMapSystemsETag(t *testing.T) {
 	}
 }
 
+func TestEtagMatches(t *testing.T) {
+	cases := []struct {
+		header string
+		want   bool
+	}{
+		{`"b"`, true},
+		{`W/"b"`, true},
+		{`"a", "b"`, true},
+		{`"a",W/"b"`, true},
+		{`*`, true},
+		{`"a"`, false},
+		{`"bb"`, false},
+		{``, false},
+	}
+	for _, c := range cases {
+		if got := etagMatches(c.header, `"b"`); got != c.want {
+			t.Errorf("etagMatches(%q) = %v, want %v", c.header, got, c.want)
+		}
+	}
+}
+
 func TestMapHeatWindow(t *testing.T) {
 	e := newEnv(t)
 	c := e.signedIn(e.newClient(), adminID)
@@ -114,8 +135,15 @@ func TestMapHeatWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out struct {
-		Window  string    `json:"window"`
-		Since   time.Time `json:"since"`
+		Window      string    `json:"window"`
+		Since       time.Time `json:"since"`
+		RecentSince time.Time `json:"recent_since"`
+		Recent      []struct {
+			KillmailID int64     `json:"killmail_id"`
+			SystemID   int32     `json:"system_id"`
+			Time       time.Time `json:"time"`
+			Ganked     bool      `json:"ganked"`
+		} `json:"recent"`
 		Systems []struct {
 			SystemID int32 `json:"system_id"`
 			Kills    int   `json:"kills"`
@@ -127,6 +155,9 @@ func TestMapHeatWindow(t *testing.T) {
 	}
 	if out.Window != "1h" || len(out.Systems) != 1 || out.Systems[0].Kills != 1 || out.Systems[0].Ganks != 1 {
 		t.Fatalf("out = %+v", out)
+	}
+	if len(out.Recent) != 1 || out.Recent[0].KillmailID != 1 || out.Recent[0].SystemID != 30000001 || !out.Recent[0].Ganked || out.Recent[0].Time.IsZero() || out.RecentSince.IsZero() {
+		t.Fatalf("recent = %+v since %v", out.Recent, out.RecentSince)
 	}
 	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/heat?window=6h", "")), &out); err != nil {
 		t.Fatal(err)
