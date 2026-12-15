@@ -159,6 +159,17 @@ function systemName(card) {
 }
 
 /**
+ * How many capsuleers are in local: the scan's distinct names while it is
+ * still being scored (not all have rows yet), else the rows.
+ * @param {any} card
+ * @returns {number}
+ */
+function inLocal(card) {
+  const rows = (card.rows || []).length;
+  return card.scanning ? Math.max(rows, Number(card.total) || 0) : rows;
+}
+
+/**
  * Rows per level.
  * @param {any[]} rows
  */
@@ -274,7 +285,7 @@ function renderTile(card, opts) {
     '<span class="t-drv">' + drv + "</span>" +
     mixBar(counts, "mix", "span") +
     (opts.progress ? progressBar(opts.progress, "t-prog") : card.failed ? stoppedLine(card.failed, "t-prog") : "") +
-    '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(rows.length, "capsuleer") + "</span></span>" +
+    '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(inLocal(card), "capsuleer") + "</span></span>" +
     "</button></li>";
 }
 
@@ -565,7 +576,8 @@ function renderDetail(card, opts) {
   if (by || scan.created_at) {
     meta.push("<span>" + [by ? "scanned by <b>" + escapeHtml(by) + "</b>" : "", scan.created_at ? ageTime(scan.created_at, now) : ""].filter(Boolean).join(" · ") + "</span>");
   }
-  meta.push("<span><b>" + thousands(total) + "</b> " + (total === 1 ? "capsuleer" : "capsuleers") + "</span>");
+  const local = inLocal(card);
+  meta.push("<span><b>" + thousands(local) + "</b> " + (local === 1 ? "capsuleer" : "capsuleers") + "</span>");
   if (settings.window) meta.push("<span>window " + escapeHtml(settings.window) + "</span>");
   if (scan.expires_at) {
     meta.push('<span>expires in <time class="exp" data-expires="' + escapeHtml(scan.expires_at) + '">' + escapeHtml(expiresIn(scan.expires_at, now)) + "</time></span>");
@@ -617,12 +629,13 @@ function renderDetail(card, opts) {
   }
 
   // table
-  h += '<div class="tbl-bar"><h3>Capsuleers<span>' + thousands(total) + " in local, worst first</span></h3>" +
+  h += '<div class="tbl-bar"><h3>Capsuleers<span>' + thousands(local) + " in local, worst first</span></h3>" +
     '<label class="switch"><input type="checkbox" id="low-tg"' + (opts.showLow ? " checked" : "") + '><span class="tr" aria-hidden="true"></span>Show low threat (' + counts.low + ")</label></div>";
   h += '<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap"><table><thead><tr><th>Capsuleer</th><th>Corp / Alliance</th><th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-  if (!total) {
-    if (!card.scanning) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
-  } else if (!visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
+  // While a scan runs, the to-go line stands in: nobody is called all clear
+  // before every name is scored.
+  if (!card.scanning && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
+  else if (!card.scanning && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
   const extra = { systemName: sysName, now, arrived };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
   if (!opts.showLow && counts.low) {

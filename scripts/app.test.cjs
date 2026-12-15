@@ -975,6 +975,31 @@ test("a reconnect snapshot of a card still scanning shows its progress; a finish
   assert.ok(!state.progress.has(SYS), "a finished snapshot clears the progress");
 });
 
+test("a scan in progress counts everyone in local and never calls them all low threat", () => {
+  const lows = Array.from({ length: 620 }, (_, i) => row({ character_id: i + 1, name: "L" + i, level: "low", hunter: false }));
+  const c = withVerdict("quiet", { scanning: true, scored: 620, total: 1738, rows: lows });
+  const html = app.renderDetail(c, detailOpts({ showLow: false }));
+  assert.ok(html.includes("<b>1,738</b> capsuleers") && html.includes("1,738 in local, worst first"), "header counts the scan's names");
+  assert.ok(!html.includes("low threat.</td>"), "no all-clear line while names are still to score");
+  assert.ok(html.includes("… 620 scored, 1,118 to go"));
+  assert.ok(app.renderTile(c, { selected: false }).includes("1,738 capsuleers</span></span>"), "the tile counts them too");
+  const done = app.renderDetail({ ...c, scanning: false }, detailOpts({ showLow: false }));
+  assert.ok(done.includes("620 in local") && done.includes("All 620 capsuleers are low threat."), "a finished card is as before");
+});
+
+test("a system that did not come back after a reopen is new again: its danger alerts", () => {
+  const { ctx, state, beeps } = soundApp();
+  ctx.onCardStartEvent(startEv());
+  ctx.onCardDoneEvent(doneEv("quiet"));
+  ctx.onStreamOpen(); // e.g. the card expired while the stream was down
+  ctx.onSettled();
+  assert.ok(!state.scanAlerts.has(SYS), "its alert memory goes with it");
+  state.settleUntil = 0;
+  ctx.onCardStartEvent(startEv({}, { id: 12, created_at: "2026-12-15T10:20:00Z" }));
+  ctx.onCardRowsEvent(rowsEv([keyed()], "danger", 1));
+  assert.strictEqual(beeps(), 1, "a fresh hunter system alerts");
+});
+
 test("tabTitle and the danger corner cope with a floored danger verdict that names nobody", () => {
   const floored = withVerdict("danger", { rows: [row({ level: "low", hunter: false })] });
   assert.strictEqual(app.tabTitle([floored]), "⚠ DANGER · Tama");

@@ -1462,6 +1462,9 @@ function onStreamOpen() {
 function onSettled() {
   if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
   for (const id of [...state.alerts.keys()]) if (!state.cards.has(id)) state.alerts.delete(id);
+  // A system that did not come back (it expired meanwhile, or another
+  // session) is new again the next time it is scanned.
+  for (const id of [...state.scanAlerts.keys()]) if (!state.cards.has(id)) state.scanAlerts.delete(id);
   if (state.cards.size === 0) renderAll();
 }
 
