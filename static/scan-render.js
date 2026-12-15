@@ -20,7 +20,7 @@ const LEVEL_INFO = {
 };
 /** A last kill newer than this shows red. */
 const RECENT_KILL_MS = 24 * 60 * 60 * 1000;
-const MIX_ORDER = ["high", "caution", "unknown", "low", "pending"];
+const MIX_ORDER = ["high", "caution", "unknown", "low"];
 /** Highsec attack battlecruiser kills that flag a ganker on their own (threat.gankHullKillsForGanker). */
 const GANK_HULL_KILLS_FOR_GANKER = 2;
 
@@ -47,13 +47,12 @@ function scannedBy(scan, meId) {
 
 /**
  * Worst level first, then (with arrived) capsuleers new since the previous
- * scan, then highest score; names still being looked up last.
+ * scan, then highest score.
  * @param {any} a
  * @param {any} b
  * @param {Set<string>} [arrived] lower-case names from arrivedSet
  */
 function compareRows(a, b, arrived) {
-  if (Boolean(a.pending) !== Boolean(b.pending)) return a.pending ? 1 : -1;
   // Blue capsuleers (standings.js) sink below everyone still scored.
   if (isBlueRow(a) !== isBlueRow(b)) return isBlueRow(a) ? 1 : -1;
   const la = LEVEL_RANK[a.level] ?? 1;
@@ -160,14 +159,24 @@ function systemName(card) {
 }
 
 /**
- * Rows per level; rows still being looked up (partial cards) count as
- * "pending", not as unknown.
+ * How many capsuleers are in local: the scan's distinct names while it is
+ * still being scored or after it stopped (not all have rows), else the rows.
+ * @param {any} card
+ * @returns {number}
+ */
+function inLocal(card) {
+  const rows = (card.rows || []).length;
+  return card.scanning || card.failed ? Math.max(rows, Number(card.total) || 0) : rows;
+}
+
+/**
+ * Rows per level.
  * @param {any[]} rows
  */
 function levelCounts(rows) {
   /** @type {Record<string, number>} */
-  const c = { high: 0, caution: 0, unknown: 0, low: 0, pending: 0 };
-  for (const r of rows) c[r.pending ? "pending" : levelKey(r.level)]++;
+  const c = { high: 0, caution: 0, unknown: 0, low: 0 };
+  for (const r of rows) c[levelKey(r.level)]++;
   return c;
 }
 
@@ -177,24 +186,37 @@ function thousands(n) {
 }
 
 /**
- * What a scan in progress is doing, from a scan_progress event.
+ * What a scan in progress is doing: looking up names (scan_progress) or
+ * scoring capsuleers (the card's scored / total).
  * @param {{stage: string, done: number, total: number}} p
  * @returns {string}
  */
 function progressText(p) {
   if (p && p.stage === "names") return "Looking up names " + thousands(p.done) + " / " + thousands(p.total);
-  return "Checking kill history";
+  return "Scoring " + thousands(p ? p.done : 0) + " / " + thousands(p ? p.total : 0);
 }
 
 /**
- * A slim progress bar with its text. Looking up names fills by done/total;
- * any other stage is a busy (striped) bar. Spans only, so it fits in a tile.
+ * Why a scan stopped, in place of its progress bar; with dot, a mark that
+ * stays when a collapsed tile column hides the words.
+ * @param {any} reason
+ * @param {string} cls wrapper class
+ * @param {boolean} [dot]
+ */
+function stoppedLine(reason, cls, dot) {
+  return '<span class="' + cls + '">' + (dot ? '<span class="stop-dot" title="Scan stopped" aria-hidden="true"></span>' : "") +
+    '<span class="stop-l">Scan stopped: ' + escapeHtml(reason) + "</span></span>";
+}
+
+/**
+ * A slim progress bar with its text, filled by done/total; a busy (striped)
+ * bar while the total is not known. Spans only, so it fits in a tile.
  * @param {{stage: string, done: number, total: number}} p
  * @param {string} cls wrapper class
  */
 function progressBar(p, cls) {
   const text = progressText(p);
-  const sized = p.stage === "names" && p.total > 0;
+  const sized = p.total > 0;
   const pct = sized ? Math.max(0, Math.min(100, Math.round((p.done / p.total) * 100))) : 100;
   return '<span class="' + cls + '"><span class="' + (sized ? "prog" : "prog prog-busy") + '" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' +
     '<span class="prog-l">' + escapeHtml(text) + "</span></span>";
@@ -231,7 +253,7 @@ function drivingRows(card) {
 
 /**
  * One live-system tile; with opts.progress (a scan of it is being scored) it
- * carries a progress bar.
+ * carries a progress bar, and a scan that stopped says so in its place.
  * @param {any} card
  * @param {{selected: boolean, meId?: string, now?: number, progress?: any, alerting?: boolean}} opts
  * @returns {string}
@@ -245,7 +267,9 @@ function renderTile(card, opts) {
   const drivers = drivingRows(card);
   let drv;
   if (drivers.length) drv = "<span>Driving </span>" + drivers.map((r) => escapeHtml(r.name)).join(", ");
-  else if (counts.pending) drv = "<span>" + plural(rows.length, "capsuleer") + ", " + thousands(counts.pending) + " looking up</span>";
+  else if (card.scanning) drv = "<span>" + plural(Number(card.scored) || 0, "capsuleer") + " so far</span>";
+  // A stopped scan left names unscored: never "all low threat".
+  else if (card.failed) drv = "<span>" + plural(Number(card.scored) || 0, "capsuleer") + " scored</span>";
   else if (counts.unknown) drv = "<span>" + plural(rows.length, "capsuleer") + ", " + counts.unknown + " unknown</span>";
   else drv = "<span>" + plural(rows.length, "capsuleer") + ", all low threat</span>";
   const by = scannedBy(card.scan, opts.meId);
@@ -265,8 +289,8 @@ function renderTile(card, opts) {
     '<span class="t-head">' + escapeHtml(v.headline) + "</span>" +
     '<span class="t-drv">' + drv + "</span>" +
     mixBar(counts, "mix", "span") +
-    (opts.progress ? progressBar(opts.progress, "t-prog") : "") +
-    '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(rows.length, "capsuleer") + "</span></span>" +
+    (opts.progress ? progressBar(opts.progress, "t-prog") : card.failed ? stoppedLine(card.failed, "t-prog", true) : "") +
+    '<span class="t-meta"><span>' + who + "</span><span>" + churn + plural(inLocal(card), "capsuleer") + "</span></span>" +
     "</button></li>";
 }
 
@@ -435,7 +459,6 @@ function raisedTip(row, from, sysName, now) {
  */
 function renderRow(row, raisedFrom, settings, extra) {
   const now = extra && extra.now;
-  if (row.pending) return renderPendingRow(row, extra && extra.arrived);
   const level = levelKey(row.level);
   const unknown = level === "unknown" || row.resolved === false;
 
@@ -500,25 +523,6 @@ function levelBadge(row, level, unknown) {
 }
 
 /**
- * A capsuleer whose name is still being looked up (partial cards): dim, no
- * threat badge, no data yet; tagged NEW when they arrived.
- * @param {any} row
- * @param {Set<string>} [arrived] lower-case names from arrivedSet
- * @returns {string}
- */
-function renderPendingRow(row, arrived) {
-  const tag = arrived && arrived.has(String(row.name).toLowerCase())
-    ? '<span class="tag tag-new" title="Not in the previous scan of this system">new</span>'
-    : "";
-  return '<tr class="row-pending" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
-    '<td class="c-name"><span class="p-name">' + escapeHtml(row.name) + "</span>" + tag + "</td>" +
-    '<td class="c-org"><div class="org">—</div></td>' +
-    '<td class="num zero">–</td><td class="num zero">–</td>' +
-    '<td><span class="last-none">no data yet</span></td>' +
-    '<td><span class="lvl-pending">looking up…</span></td></tr>';
-}
-
-/**
  * One count cell of the strip.
  * @param {number} n
  * @param {string} level
@@ -544,8 +548,9 @@ function reasonItem(reason, names) {
 
 /**
  * The detail area for one system: a progress line while a scan of it is
- * scored (opts.progress), header, verdict banner, count strip, notes, and
- * the capsuleer table.
+ * scored (opts.progress) or why it stopped, header, verdict banner, count
+ * strip, notes, and the capsuleer table, ending with how many names are
+ * still to score while the scan runs.
  * @param {any} card
  * @param {{meId?: string, now?: number, showLow: boolean, raised: Map<number,string>, settings: any, progress?: any}} opts
  * @returns {string}
@@ -576,12 +581,15 @@ function renderDetail(card, opts) {
   if (by || scan.created_at) {
     meta.push("<span>" + [by ? "scanned by <b>" + escapeHtml(by) + "</b>" : "", scan.created_at ? ageTime(scan.created_at, now) : ""].filter(Boolean).join(" · ") + "</span>");
   }
-  meta.push("<span><b>" + thousands(total) + "</b> " + (total === 1 ? "capsuleer" : "capsuleers") + "</span>");
+  const local = inLocal(card);
+  meta.push("<span><b>" + thousands(local) + "</b> " + (local === 1 ? "capsuleer" : "capsuleers") + "</span>");
   if (settings.window) meta.push("<span>window " + escapeHtml(settings.window) + "</span>");
   if (scan.expires_at) {
     meta.push('<span>expires in <time class="exp" data-expires="' + escapeHtml(scan.expires_at) + '">' + escapeHtml(expiresIn(scan.expires_at, now)) + "</time></span>");
   }
-  let h = opts.progress ? '<p class="d-prog" role="status">' + progressBar(opts.progress, "d-prog-in") + "</p>" : "";
+  let h = "";
+  if (opts.progress) h = '<p class="d-prog" role="status">' + progressBar(opts.progress, "d-prog-in") + "</p>";
+  else if (card.failed) h = '<p class="d-prog d-stopped" role="status">' + stoppedLine(card.failed, "d-prog-in") + "</p>";
   h += '<header class="d-head"><h1>' + title + "</h1>" +
     (sec ? '<span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") +
     '<div class="d-meta">' + meta.join('<span class="sep">|</span>') + "</div></header>";
@@ -610,10 +618,9 @@ function renderDetail(card, opts) {
     "</section>";
 
   // count strip
-  h += '<div class="strip' + (counts.pending ? " strip-5" : "") + '">' +
+  h += '<div class="strip">' +
     stat(counts.high, "high", "High") + stat(counts.caution, "caution", "Caution") +
     stat(counts.unknown, "unknown", "Unknown") + stat(counts.low, "low", "Low") +
-    (counts.pending ? stat(counts.pending, "pending", "Looking up") : "") +
     mixBar(counts, "mixbar") + "</div>";
 
   // notes
@@ -627,16 +634,24 @@ function renderDetail(card, opts) {
   }
 
   // table
-  h += '<div class="tbl-bar"><h3>Capsuleers<span>' + thousands(total) + " in local, worst first</span></h3>" +
+  h += '<div class="tbl-bar"><h3>Capsuleers<span>' + thousands(local) + " in local, worst first</span></h3>" +
     '<label class="switch"><input type="checkbox" id="low-tg"' + (opts.showLow ? " checked" : "") + '><span class="tr" aria-hidden="true"></span>Show low threat (' + counts.low + ")</label></div>";
   h += '<div class="tbl-frame"><div class="tbl-wrap" id="tbl-wrap"><table><thead><tr><th>Capsuleer</th><th>Corp / Alliance</th><th class="num">Kills</th><th class="num">Ganks</th><th>Last kill</th><th>Threat</th></tr></thead><tbody>';
-  if (!total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
-  else if (!visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
+  // While a scan runs, or after it stopped, the to-go (not scored) line
+  // stands in: nobody is called all clear before every name is scored.
+  const partial = card.scanning || card.failed;
+  if (!partial && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
+  else if (!partial && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
   const extra = { systemName: sysName, now, arrived };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
   if (!opts.showLow && counts.low) {
     h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +
       (counts.low === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
+  }
+  if (partial) {
+    const scored = Number(card.scored) || 0;
+    const toGo = Math.max(0, (Number(card.total) || 0) - scored);
+    h += '<tr class="to-go"><td colspan="6">… ' + thousands(scored) + " scored, " + thousands(toGo) + (card.scanning ? " to go" : " not scored") + "</td></tr>";
   }
   h += '</tbody></table></div><button type="button" class="below" id="below" hidden tabindex="-1"></button></div>';
   h += renderLeft(card);

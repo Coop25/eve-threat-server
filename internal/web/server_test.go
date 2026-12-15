@@ -72,3 +72,22 @@ func TestStaticServesFonts(t *testing.T) {
 		t.Errorf("nope.woff2 status = %d, want 404", rec.Code)
 	}
 }
+
+// TestStaticServesFavicon checks the radar favicon is served as SVG.
+func TestStaticServesFavicon(t *testing.T) {
+	s := &Server{deps: Deps{Static: static.FS}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /static/{name}", s.handleStaticAsset)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static/favicon.svg", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/svg+xml" {
+		t.Errorf("Content-Type = %q, want image/svg+xml", got)
+	}
+	if !strings.HasPrefix(rec.Body.String(), "<svg ") {
+		t.Errorf("body does not start with <svg")
+	}
+}

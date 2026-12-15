@@ -20,9 +20,6 @@ test("blue sorts last among scored rows", () => {
   const rows = [row({ character_id: 1, level: "low", score: 5, standing: { standing: "blue", scope: "server", kind: "character" } }), row({ character_id: 2, level: "low", score: 1 })];
   rows.sort(app.compareRows);
   assert.deepStrictEqual(rows.map((r) => r.character_id), [2, 1]);
-  const withPending = [row({ character_id: 1, standing: { standing: "blue" } }), row({ character_id: 3, pending: true })];
-  withPending.sort(app.compareRows);
-  assert.deepStrictEqual(withPending.map((r) => r.character_id), [1, 3]);
 });
 
 test("blue badge replaces level", () => {

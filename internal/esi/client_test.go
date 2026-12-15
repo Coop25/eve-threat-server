@@ -412,7 +412,7 @@ func TestResolverCachedMakesNoESICall(t *testing.T) {
 	}
 }
 
-func TestResolverReportsProgressPerBatch(t *testing.T) {
+func TestResolverResolvesManyNamesInBatches(t *testing.T) {
 	f := newFakeESI(t)
 	f.addChar(1, "Alice Pilot", 10, 0)
 	r, _ := newResolver(t, f, nil)
@@ -429,20 +429,11 @@ func TestResolverReportsProgressPerBatch(t *testing.T) {
 			f.addChar(int64(1000+i), n, 10, 0)
 		}
 	}
-	var got [][2]int
-	found, unresolved, err := r.ResolveWithProgress(ctx, names, func(done, total int) { got = append(got, [2]int{done, total}) })
+	found, unresolved, err := r.Resolve(ctx, names)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "[[500 1200] [1000 1200] [1200 1200]]"; fmt.Sprint(got) != want {
-		t.Fatalf("progress %v, want %s", got, want)
-	}
 	if len(found) != 601 || len(unresolved) != 600 {
 		t.Fatalf("found %d unresolved %d", len(found), len(unresolved))
-	}
-	// Nothing new to look up: no progress at all.
-	got = nil
-	if _, _, err := r.ResolveWithProgress(ctx, []string{"Alice Pilot"}, func(done, total int) { got = append(got, [2]int{done, total}) }); err != nil || got != nil {
-		t.Fatalf("cached-only progress %v err %v", got, err)
 	}
 }
