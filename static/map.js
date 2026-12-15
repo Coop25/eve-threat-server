@@ -213,7 +213,7 @@ function jumpsWithin(adj, from, max) {
 /**
  * Heat state: live kills seen by id plus per-system counts. Seeded counts
  * have no ids.
- * @returns {{kills: Map<number,{system_id:number,time:number,ganked:boolean,counted:boolean}>, counts: Map<number,{kills:number,ganks:number}>}}
+ * @returns {{kills: Map<number,{system_id:number,value:number,time:number,ganked:boolean,counted:boolean}>, counts: Map<number,{kills:number,ganks:number}>}}
  */
 function newHeatState() {
   return { kills: new Map(), counts: new Map() };
@@ -245,7 +245,7 @@ function mergeKill(state, kill, now) {
   const ganked = !!kill.ganked;
   if (!seen) {
     const t = Date.parse(kill.time);
-    state.kills.set(kill.killmail_id, { system_id: kill.system_id, time: Number.isNaN(t) ? (now == null ? Date.now() : now) : t, ganked, counted: true });
+    state.kills.set(kill.killmail_id, { system_id: kill.system_id, value: kill.total_value, time: Number.isNaN(t) ? (now == null ? Date.now() : now) : t, ganked, counted: true });
     const c = heatCount(state, kill.system_id);
     c.kills++;
     if (ganked) c.ganks++;
@@ -311,6 +311,21 @@ function isNotable(kill, settings, nearJumps) {
   if (settings.mode === "all") return true;
   if (settings.mode === "off") return false;
   return !!kill.ganked || kill.total_value >= settings.minValue || !!(nearJumps && nearJumps.has(kill.system_id));
+}
+
+/**
+ * shouldPop says whether a live kill earns a popup: when it is new and notable,
+ * or when a repeat just became a gank and was not notable before that.
+ * @param {any|null} prev the kill as first seen (null if unseen)
+ * @param {any} kill
+ * @param {{mode:string,minValue:number}} settings
+ * @param {Map<number, number>|null} nearJumps
+ * @param {{isNew: boolean, becameGank: boolean}} merge
+ */
+function shouldPop(prev, kill, settings, nearJumps, merge) {
+  if (!isNotable(kill, settings, nearJumps)) return false;
+  if (merge.isNew) return true;
+  return merge.becameGank && !(prev && isNotable(prev, settings, nearJumps));
 }
 
 /** @param {number} v */
@@ -444,9 +459,19 @@ const mapState = {
   panelSeq: 0,
   heatSeq: 0,
   frame: 0,
+  /** @type {HTMLCanvasElement|null} the gates, glows, dots and labels, redrawn only when layerDirty */
+  layer: null,
+  layerDirty: true,
 };
 
+/** Asks for a redraw of everything: the static layer is rebuilt first. */
 function scheduleMapDraw() {
+  mapState.layerDirty = true;
+  scheduleMapFrame();
+}
+
+/** Asks for a frame that only needs the ping rings redrawn over the cached layer. */
+function scheduleMapFrame() {
   if (!mapState.frame) mapState.frame = requestAnimationFrame(drawMap);
 }
 
@@ -490,18 +515,17 @@ function initMapData(data) {
   mapState.fit = mapState.view.scale;
 }
 
-/** @param {number} now */
-function drawMap(now) {
-  mapState.frame = 0;
-  const ctx = mapState.ctx;
-  const view = mapState.view;
-  if (!ctx) return;
-  const w = mapState.width;
-  const h = mapState.height;
-  const dpr = window.devicePixelRatio || 1;
+/**
+ * Draws the static layer (everything but the ping rings) into ctx, a context of
+ * the layer canvas, and caches each system's screen position on the system.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {{scale:number,ox:number,oy:number,flipY:boolean}} view
+ * @param {number} w @param {number} h CSS pixels
+ * @param {number} dpr
+ */
+function drawMapLayer(ctx, view, w, h, dpr) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  if (!view) return;
   const zoom = view.scale / mapState.fit;
 
   for (const s of mapState.systems) {
@@ -597,6 +621,34 @@ function drawMap(now) {
     }
   }
 
+}
+
+/** @param {number} now */
+function drawMap(now) {
+  mapState.frame = 0;
+  const ctx = mapState.ctx;
+  const view = mapState.view;
+  if (!ctx) return;
+  const w = mapState.width;
+  const h = mapState.height;
+  const dpr = window.devicePixelRatio || 1;
+  const canvas = ctx.canvas;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!view) return;
+  let layer = mapState.layer;
+  if (!layer) layer = mapState.layer = document.createElement("canvas");
+  if (mapState.layerDirty || layer.width !== canvas.width || layer.height !== canvas.height) {
+    layer.width = canvas.width;
+    layer.height = canvas.height;
+    const lctx = layer.getContext("2d");
+    if (!lctx) return;
+    drawMapLayer(lctx, view, w, h, dpr);
+    mapState.layerDirty = false;
+  }
+  ctx.drawImage(layer, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
   // pings: an expanding ring per live kill, red for a gank
   mapState.pings = mapState.pings.filter((p) => now - p.start < PING_MS);
   ctx.lineWidth = 2;
@@ -609,7 +661,7 @@ function drawMap(now) {
     ctx.arc(s.sx, s.sy, 4 + 26 * t, 0, 2 * Math.PI);
     ctx.stroke();
   }
-  if (mapState.pings.length) scheduleMapDraw();
+  if (mapState.pings.length) scheduleMapFrame();
 }
 
 /** Sizes the canvas to its box at the device pixel ratio, keeping the view centred. */
@@ -715,7 +767,7 @@ function wireMapCanvas(canvas) {
 /** @param {number} systemId @param {boolean} red */
 function addMapPing(systemId, red) {
   mapState.pings.push({ systemId, start: performance.now(), red });
-  scheduleMapDraw();
+  scheduleMapFrame();
 }
 
 /** Centres the map on a system, zoomed in far enough to show its name. @param {number} systemId */
@@ -771,10 +823,12 @@ function showKillPopup(kill) {
 /** @param {any} kill a live kill from /api/map/stream */
 function onMapKill(kill) {
   if (!mapState.sysById.has(kill.system_id)) return;
-  const { isNew, becameGank } = mergeKill(mapState.heat, kill);
-  if (!isNew && !becameGank) return;
+  const seen = mapState.heat.kills.get(kill.killmail_id);
+  const prev = seen ? { system_id: seen.system_id, ganked: seen.ganked, total_value: seen.value } : null;
+  const merge = mergeKill(mapState.heat, kill);
+  if (!merge.isNew && !merge.becameGank) return;
   addMapPing(kill.system_id, !!kill.ganked);
-  if (isNotable(kill, mapState.settings, mapState.nearJumps)) showKillPopup(kill);
+  if (shouldPop(prev, kill, mapState.settings, mapState.nearJumps, merge)) showKillPopup(kill);
   if (mapState.selected && mapState.selected.id === kill.system_id) {
     const list = mapState.panelKills.filter((k) => k.killmail_id !== kill.killmail_id);
     list.unshift(kill);

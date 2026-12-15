@@ -247,3 +247,25 @@ test("heatWindowMs", () => {
   assert.strictEqual(m.heatWindowMs("24h"), 24 * HOUR);
   assert.strictEqual(m.heatWindowMs("bogus"), HOUR, "unknown falls back to 1h");
 });
+
+test("shouldPop: new notable pops, repeats pop only on a first-time upgrade", () => {
+  const base = { mode: "notable", minValue: 100000000 };
+  const k = (o) => kill({ ganked: false, total_value: 1000, ...o });
+  const pop = (prev, cur, merge, settings = base, near = null) => m.shouldPop(prev, cur, settings, near, merge);
+  const NEW = { isNew: true, becameGank: false };
+  const REPEAT = { isNew: false, becameGank: false };
+  const GANK = { isNew: false, becameGank: true };
+  assert.strictEqual(pop(null, k({ total_value: 2e8 }), NEW), true, "new notable");
+  assert.strictEqual(pop(null, k({}), NEW), false, "new non-notable");
+  assert.strictEqual(pop(k({ total_value: 2e8 }), k({ total_value: 2e8 }), REPEAT), false, "repeat");
+  assert.strictEqual(pop(k({}), k({ ganked: true }), GANK), true, "became gank, was not notable");
+  assert.strictEqual(pop(k({ total_value: 2e8 }), k({ total_value: 2e8, ganked: true }), GANK), false, "became gank, was already notable");
+  assert.strictEqual(pop(k({}), k({ ganked: true }), GANK, { ...base, mode: "off" }), false, "off");
+  assert.strictEqual(pop(k({ system_id: 5 }), k({ system_id: 5, ganked: true }), GANK, base, new Map([[5, 1]])), false, "was near");
+});
+
+test("mergeKill remembers the first-seen value for shouldPop", () => {
+  const st = m.newHeatState();
+  m.mergeKill(st, kill({ killmail_id: 9, ganked: false, total_value: 77 }), NOW);
+  assert.strictEqual(st.kills.get(9).value, 77);
+});
