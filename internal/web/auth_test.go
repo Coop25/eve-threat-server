@@ -15,6 +15,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/standings"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
@@ -113,11 +115,17 @@ func newEnv(t *testing.T) *env {
 	e.breakdowns = &fakeBreakdowns{}
 	e.hub = live.NewHub(e.cards, 2*time.Second, 15*time.Minute, live.Clock{})
 	t.Cleanup(e.hub.Close)
+	namer := fromKillmailNamer{}
+	feed := killfeed.New(namer, func(int32) bool { return true }, time.Now)
+	feedCtx, stopFeed := context.WithCancel(context.Background())
+	t.Cleanup(stopFeed)
+	go func() { _ = feed.Run(feedCtx) }()
 	e.deps = Deps{
 		DB: e.st, Users: e.st,
 		Static: fstest.MapFS{
 			"access-needed.html": {Data: []byte(pageHTML)},
 			"index.html":         {Data: []byte("<title>index</title>")},
+			"map.html":           {Data: []byte("<title>map</title>")},
 			"app.js":             {Data: []byte("// app")},
 			"styles.css":         {Data: []byte("/* css */")},
 		},
@@ -150,6 +158,9 @@ func newEnv(t *testing.T) *env {
 			return 0, "", false, nil
 		},
 		Systems:       func() SystemIndex { return snap },
+		Map:           e.st,
+		KillFeed:      feed,
+		KillNamer:     namer,
 		PublicBaseURL: "https://ets.example",
 		CardTTL:       15 * time.Minute,
 		Now: func() time.Time {
@@ -176,7 +187,7 @@ func testSnapshot(t *testing.T, st *store.Store) *staticdata.Snapshot {
 		{ID: sysTama, Name: "Tama", Security: 0.3},
 		{ID: sysJita, Name: "Jita", Security: 0.9},
 		{ID: 30000001, Name: "Tanoo", Security: 0.8},
-	}, nil, nil); err != nil {
+	}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := staticdata.NewSnapshot(ctx, st)
@@ -617,4 +628,15 @@ func TestRejectedSessionCookieIsCleared(t *testing.T) {
 	if !cleared {
 		t.Fatal("rejected session cookie was not cleared")
 	}
+}
+
+// fromKillmailNamer names kills without any names (IDs only).
+type fromKillmailNamer struct{}
+
+func (fromKillmailNamer) Name(_ context.Context, kms []killmail.Killmail) []killfeed.Kill {
+	out := make([]killfeed.Kill, len(kms))
+	for i, km := range kms {
+		out[i] = killfeed.FromKillmail(km)
+	}
+	return out
 }

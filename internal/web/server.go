@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
@@ -70,8 +72,25 @@ type Deps struct {
 	// Lists returns a user's blue and watch lists for scoring their stream;
 	// nil means streams are scored without lists.
 	Lists func(ctx context.Context, userID string) (*threat.Lists, error)
+	// KillFeed streams live kills to map pages; Map serves map data and
+	// KillNamer names stored kills for it. Nil when the map is not wired (e.g. minimal or test setups).
+	KillFeed  *killfeed.Feed
+	Map       MapStore
+	KillNamer killfeed.Namer
+	// StreamPing is how often an open map stream pings and re-checks its
+	// caller's access; zero means pingInterval.
+	StreamPing time.Duration
 	// Now defaults to time.Now.
 	Now func() time.Time
+}
+
+// MapStore is the slice of the store the galaxy map routes need.
+type MapStore interface {
+	MapData(ctx context.Context) ([]store.MapSystem, []store.StaticRegion, [][2]int32, error)
+	MapHeat(ctx context.Context, since time.Time) ([]store.SystemHeat, error)
+	MapRecent(ctx context.Context, since time.Time) ([]store.RecentKill, error)
+	SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error)
+	StaticBuild(ctx context.Context) (string, error)
 }
 
 // NameSource is the server's stored names by kind and ID; *store.Store
@@ -197,6 +216,13 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /s/{token}", s.requirePage(http.HandlerFunc(s.handleJoinLink)))
 	if s.deps.Tokens != nil {
 		s.routeTokens(lookup)
+	}
+	if s.deps.Map != nil && s.deps.KillFeed != nil && s.deps.KillNamer != nil {
+		s.mux.Handle("GET /map", s.requirePage(http.HandlerFunc(s.handleMapPage)))
+		s.mux.Handle("GET /api/map/systems", lookup(s.handleMapSystems))
+		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
+		s.mux.Handle("GET /api/map/systems/{id}/kills", lookup(s.handleMapSystemKills))
+		s.mux.Handle("GET /api/map/stream", lookup(s.handleMapStream))
 	}
 	if s.deps.Standings != nil {
 		s.mux.Handle("GET /api/standings", lookup(s.handleListStandings))

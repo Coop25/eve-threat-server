@@ -69,3 +69,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleProfilePage(w http.ResponseWriter, r *http.Request) {
 	s.serveStatic(w, "profile.html", "text/html; charset=utf-8")
 }
+
+func (s *Server) handleMapPage(w http.ResponseWriter, r *http.Request) {
+	s.serveStatic(w, "map.html", "text/html; charset=utf-8")
+}

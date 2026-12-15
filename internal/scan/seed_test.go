@@ -45,7 +45,7 @@ func seedYear(tb testing.TB) (*store.Store, *staticdata.Snapshot, []string, map[
 		}
 	}
 	links = append(links, store.StaticNeighbour{From: sysNeigh, To: 30100000}, store.StaticNeighbour{From: 30100000, To: sysNeigh})
-	if err := st.ReplaceStatic(ctx, "seed", systems, links, []store.StaticType{
+	if err := st.ReplaceStatic(ctx, "seed", systems, nil, links, []store.StaticType{
 		{ID: 100, Name: "Hauler", GroupID: 28, CategoryID: 6}, {ID: 200, Name: "Stealth Bomber", GroupID: 834, CategoryID: 6},
 		{ID: typeTornado, Name: "Tornado", GroupID: 1201, CategoryID: 6}, {ID: typeCapsule, Name: "Capsule", GroupID: 29, CategoryID: 6},
 		{ID: typeVexor, Name: "Vexor Navy Issue", GroupID: 26, CategoryID: 6}, {ID: typeRifter, Name: "Rifter", GroupID: 25, CategoryID: 6},

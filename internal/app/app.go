@@ -16,6 +16,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/config"
 	"github.com/Coop25/eve-threat-server/internal/esi"
 	"github.com/Coop25/eve-threat-server/internal/ingest"
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/standings"
@@ -98,8 +99,19 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 
 	g, gctx := errgroup.WithContext(ctx)
 	w := workers{g: g, ctx: gctx}
+	mapSet := &mapSystemSet{}
+	if err := mapSet.rebuild(ctx, st); err != nil {
+		log.Printf("map systems not loaded yet: %v", err)
+	}
+	feed := killfeed.New(newKillNamer(st, static.Load), mapSet.has, time.Now)
+	w.start("kill feed", feed.Run)
 	w.start("static data", func(ctx context.Context) error {
-		return refreshStatic(ctx, st, cfg.StaticDataURL, static, cards.SetSnapshot)
+		return refreshStatic(ctx, st, cfg.StaticDataURL, static, func(snap *staticdata.Snapshot) {
+			cards.SetSnapshot(snap)
+			if err := mapSet.rebuild(ctx, st); err != nil {
+				log.Printf("map systems reload failed: %v", err)
+			}
+		})
 	})
 	w.every("retention", retentionEvery, func(ctx context.Context) error {
 		n, err := ingest.RunRetention(ctx, st, cfg.RetentionDays, time.Now())
@@ -122,7 +134,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		})
 		w.start("affiliation refresh", refresher.Run)
 	}
-	enr, err := startIngest(ctx, w, cfg, st, zc, hub, static)
+	enr, err := startIngest(ctx, w, cfg, st, zc, hub, static, feed)
 	if err != nil {
 		return stopAll(w, err)
 	}
@@ -144,6 +156,9 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.OnUserRemoved = hub.CloseUser
 	deps.OnUserAccessChanged = hub.CloseUser
 	deps.ZKill = zc
+	deps.KillFeed = feed
+	deps.Map = st
+	deps.KillNamer = newKillNamer(st, static.Load)
 	if refresher != nil {
 		deps.Affiliations = refresher
 	}

@@ -67,7 +67,7 @@ func loadFiles(t *testing.T, files map[string]string, metaLast bool) (*store.Sto
 			list = append(list, tarFile{"meta.json", m})
 		}
 	}
-	for _, n := range []string{"solar_systems.json", "groups.json", "types.json"} {
+	for _, n := range []string{"solar_systems.json", "regions.json", "groups.json", "types.json"} {
 		if b, ok := files[n]; ok {
 			list = append(list, tarFile{n, b})
 		}
@@ -207,5 +207,41 @@ func TestLoadToleratesFewOrphanTypes(t *testing.T) {
 	snap, _ := NewSnapshot(context.Background(), st)
 	if _, ok := snap.ShipGroup(500); ok {
 		t.Fatal("orphan type should be skipped")
+	}
+}
+
+func TestLoadReadsPositionsAndRegions(t *testing.T) {
+	f := okFiles()
+	f["solar_systems.json"] = `{"1":{"solar_system_id":1,"name":{"en":"A"},"security_status":0.9,"region_id":10000001,"position2_d":{"x":1.5,"y":-2},"stargates_to_system_ids":[2]},
+"2":{"solar_system_id":2,"name":{"en":"B"},"security_status":0.1,"region_id":10000001,"stargates_to_system_ids":[1]}}`
+	f["regions.json"] = `{"10000001":{"region_id":10000001,"name":{"en":"Derelik"},"description":{"en":"long text"}},
+"10000002":{"region_id":10000002,"name":{}}}`
+	st, err := loadFiles(t, f, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systems, regions, _, err := st.MapData(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(systems) != 1 || systems[0].ID != 1 || systems[0].X != 1.5 || systems[0].Y != -2 || systems[0].RegionID != 10000001 {
+		t.Fatalf("systems = %+v", systems)
+	}
+	if len(regions) != 1 || regions[0] != (store.StaticRegion{ID: 10000001, Name: "Derelik"}) {
+		t.Fatalf("regions = %+v", regions)
+	}
+}
+
+func TestLoadWithoutRegionsFile(t *testing.T) {
+	st, err := loadFiles(t, okFiles(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, regions, _, err := st.MapData(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(regions) != 0 {
+		t.Fatalf("regions = %+v, want none", regions)
 	}
 }

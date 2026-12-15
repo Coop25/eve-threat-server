@@ -217,3 +217,26 @@ func (s *Store) AffiliationAges(ctx context.Context, before time.Time) (total, s
 	}
 	return total, stale, oldest, ok, nil
 }
+
+// CharacterNames returns the cached names for the given character IDs;
+// unknown IDs are absent.
+func (s *Store) CharacterNames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM characters WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("query character names: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan character name: %w", err)
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}

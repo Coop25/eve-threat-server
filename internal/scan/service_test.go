@@ -50,6 +50,7 @@ func newEnv(t testing.TB) (*store.Store, *staticdata.Snapshot) {
 	ctx := context.Background()
 	err := st.ReplaceStatic(ctx, "test",
 		[]store.StaticSystem{{ID: sysJita, Name: "Jita", Security: 0.9}, {ID: sysNeigh, Name: "Perimeter", Security: 0.9}, {ID: sysFar, Name: "Faraway", Security: -0.5}},
+		nil,
 		[]store.StaticNeighbour{{From: sysJita, To: sysNeigh}, {From: sysNeigh, To: sysJita}},
 		[]store.StaticType{{ID: 100, Name: "Hauler", GroupID: 28, CategoryID: 6}, {ID: 200, Name: "Stealth Bomber", GroupID: 834, CategoryID: 6},
 			{ID: typeTornado, Name: "Tornado", GroupID: 1201, CategoryID: 6}, {ID: typeCapsule, Name: "Capsule", GroupID: 29, CategoryID: 6},

@@ -523,7 +523,7 @@ func TestArchiveMonthsForCharacters(t *testing.T) {
 func TestLabelMatchRate(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	if err := s.ReplaceStatic(ctx, "b", nil, nil, []StaticType{
+	if err := s.ReplaceStatic(ctx, "b", nil, nil, nil, []StaticType{
 		{ID: 587, Name: "Rifter", GroupID: 25, CategoryID: 6},
 		{ID: 670, Name: "Capsule", GroupID: 29, CategoryID: 6},
 		{ID: 588, Name: "Reaper", GroupID: 31, CategoryID: 6},

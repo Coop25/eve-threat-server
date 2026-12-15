@@ -13,6 +13,8 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/config"
 	"github.com/Coop25/eve-threat-server/internal/ingest"
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
@@ -132,11 +134,24 @@ func (h *staticHolder) SystemSecurity(id int32) (float64, bool) { return h.Load(
 func (h *staticHolder) ShipGroup(typeID int32) (int32, bool)    { return h.Load().ShipGroup(typeID) }
 func (h *staticHolder) ShipCategory(typeID int32) (int32, bool) { return h.Load().ShipCategory(typeID) }
 
+// staticWait is how long refreshStatic sleeps before the next attempt: the
+// short retry while there is no static data, or the map lacks system
+// coordinates and the last load failed; otherwise the daily reload. Missing
+// coordinates after a successful load mean the archive has none, which a
+// retry will not fix.
+func staticWait(hasData, coordsMissing, loadFailed bool) time.Duration {
+	if !hasData || (coordsMissing && loadFailed) {
+		return staticRetry
+	}
+	return staticEvery
+}
+
 // refreshStatic loads EVE Ref static data now and then daily, swapping the
 // new snapshot into the holder and setSnap after each successful load. While
 // the database has no static data at all it retries every few minutes.
 func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHolder, setSnap func(*staticdata.Snapshot)) error {
 	httpc := externalClient(staticHTTPTimeout)
+	warnedNoCoords := false
 	for {
 		err := staticdata.Load(ctx, httpc, url, st)
 		if err == nil {
@@ -152,9 +167,19 @@ func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHo
 		default:
 			log.Printf("ERROR: no static data loaded (systems, ship types); scans cannot name systems and backfill is waiting. Retrying in %s: %v", staticRetry, err)
 		}
-		wait := staticEvery
-		if !h.hasData() {
-			wait = staticRetry
+		missing, merr := st.MapCoordsMissing(ctx)
+		if merr != nil {
+			log.Printf("could not check map coordinates, treating them as missing: %v", merr)
+			missing = true
+		}
+		wait := staticWait(h.hasData(), missing, err != nil)
+		if h.hasData() && missing {
+			if err != nil {
+				log.Printf("map coordinates not loaded yet; retrying static data in %s", wait)
+			} else if !warnedNoCoords {
+				warnedNoCoords = true
+				log.Printf("WARN: the static archive has no 2D system positions; the galaxy map stays unavailable. Retrying with the daily reload")
+			}
 		}
 		if err := sleep(ctx, wait); err != nil {
 			return err
@@ -165,7 +190,7 @@ func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHo
 // startIngest starts live ingest, backfill and enrichment as configured,
 // sharing one zKill client. None start while a zKillboard ban is recorded.
 // It returns the enricher, or nil when enrichment is off.
-func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.Store, zc *zkill.Client, hub *live.Hub, static *staticHolder) (*ingest.Enricher, error) {
+func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.Store, zc *zkill.Client, hub *live.Hub, static *staticHolder, feed *killfeed.Feed) (*ingest.Enricher, error) {
 	status, err := st.IngestStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read ingest status: %w", err)
@@ -176,7 +201,10 @@ func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.St
 	}
 	clock := ingest.Clock{Now: time.Now, Sleep: sleep}
 	if cfg.IngestLive {
-		l := ingest.NewLive(zc, st, hub.KillCommitted, clock)
+		l := ingest.NewLive(zc, st, func(km killmail.Killmail) {
+			hub.KillCommitted(km)
+			feed.Publish(km)
+		}, clock)
 		w.start("live ingest", l.Run)
 	}
 	if cfg.IngestBackfill {
