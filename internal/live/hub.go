@@ -386,6 +386,9 @@ type Hub struct {
 	allChanged uint64
 	subs       map[string]map[*Subscription]struct{} // by session
 	cards      map[cardKey]*entry
+	// removed remembers, for one TTL, the systems an owner removed: a scan
+	// of one at or below upTo is ignored, so it cannot come back.
+	removed map[cardKey]removal
 
 	onCardBuilt func(scan.Card) // see SetOnCardBuilt
 }
@@ -404,7 +407,7 @@ func NewHub(src Scorer, debounce, cardTTL time.Duration, clock Clock) *Hub {
 	h := &Hub{
 		src: src, debounce: debounce, ttl: cardTTL, clock: clock, ctx: ctx, cancel: cancel,
 		subs: map[string]map[*Subscription]struct{}{}, cards: map[cardKey]*entry{},
-		changed: map[string]uint64{},
+		changed: map[string]uint64{}, removed: map[cardKey]removal{},
 	}
 	h.wg.Add(1)
 	go h.expireLoop()
@@ -466,6 +469,9 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	latest := map[int32]store.Scan{}
 	for _, sc := range initial {
 		sc.SessionID = sessionID
+		if h.removedLocked(sc) {
+			continue
+		}
 		if cur, ok := latest[sc.SystemID]; !h.expired(sc, now) && (!ok || newer(sc, cur)) {
 			latest[sc.SystemID] = sc
 		}
@@ -681,10 +687,50 @@ func (h *Hub) Seed(sc store.Scan) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	k := cardKey{sc.SessionID, sc.SystemID}
-	if h.stopped || h.cards[k] != nil || h.expired(sc, h.clock.Now()) {
+	if h.stopped || h.cards[k] != nil || h.expired(sc, h.clock.Now()) || h.removedLocked(sc) {
 		return
 	}
 	h.putLocked(k, sc)
+}
+
+// removal is a system an owner removed: the highest scan ID removed and when.
+type removal struct {
+	upTo int64
+	at   time.Time
+}
+
+// removedLocked reports whether sc is a scan of a removed system that is not
+// newer than the removal. Call with mu held.
+func (h *Hub) removedLocked(sc store.Scan) bool {
+	r, ok := h.removed[cardKey{sc.SessionID, sc.SystemID}]
+	return ok && sc.ID <= r.upTo
+}
+
+// RemoveSystem takes the system off the session's board: its card leaves
+// the index, its scan stops, the session's pages get "card_expired", and
+// scans with an ID up to upTo (the highest the store removed) are ignored
+// for one TTL, so a page that read the store just before cannot bring it
+// back. A newer scan brings it back as a fresh card.
+func (h *Hub) RemoveSystem(sessionID string, systemID int32, upTo int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped {
+		return
+	}
+	k := cardKey{sessionID, systemID}
+	if r, ok := h.removed[k]; !ok || upTo > r.upTo {
+		h.removed[k] = removal{upTo: upTo, at: h.clock.Now()}
+	}
+	e := h.cards[k]
+	if e == nil {
+		return
+	}
+	delete(h.cards, k)
+	e.cancel()
+	for s := range h.subs[sessionID] {
+		delete(s.shown, systemID)
+		h.sendLocked(s, Event{Type: EventCardExpired, SystemID: systemID})
+	}
 }
 
 // fillLeftIDs looks up, in the name cache, the IDs of capsuleers on the
@@ -839,6 +885,9 @@ func (h *Hub) BeginScan(sc store.Scan) (publish func(ctx context.Context)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopped {
+		return func(context.Context) {}
+	}
+	if h.removedLocked(sc) {
 		return func(context.Context) {}
 	}
 	k := cardKey{sc.SessionID, sc.SystemID}
@@ -1412,6 +1461,11 @@ func (h *Hub) expireLoop() {
 func (h *Hub) expire(now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for k, r := range h.removed {
+		if now.Sub(r.at) >= h.ttl {
+			delete(h.removed, k)
+		}
+	}
 	for k, e := range h.cards {
 		if !h.expired(e.scan, now) {
 			continue
