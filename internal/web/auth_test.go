@@ -28,7 +28,7 @@ const (
 	adminID  = "100000000000000001"
 	userID   = "200000000000000002"
 	otherID  = "300000000000000003"
-	pageHTML = `<code id="uid">{{USER_ID}}</code>`
+	pageHTML = `<p>{{ID_KIND}}</p><code id="uid">{{USER_ID}}</code>`
 )
 
 type env struct {
@@ -357,8 +357,8 @@ func TestLoginUnknownUserGetsAccessNeeded(t *testing.T) {
 	if cb.StatusCode != http.StatusFound || cb.Header.Get("Location") != "/access-needed" {
 		t.Fatalf("callback = %d -> %q", cb.StatusCode, cb.Header.Get("Location"))
 	}
-	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, userID) {
-		t.Fatalf("access-needed page lacks the Discord ID: %s", page)
+	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, userID) || !strings.Contains(page, "Discord user ID") {
+		t.Fatalf("access-needed page lacks the Discord ID or its kind: %s", page)
 	}
 	if lookup, manage, _ := c.me(); lookup || manage {
 		t.Fatal("unknown user must have no permissions")

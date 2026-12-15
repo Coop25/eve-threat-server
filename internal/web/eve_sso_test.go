@@ -73,7 +73,7 @@ func TestEVELoginUnknownCharacterGetsAccessNeeded(t *testing.T) {
 	if cb.StatusCode != http.StatusFound || cb.Header.Get("Location") != "/access-needed" {
 		t.Fatalf("callback = %d -> %q", cb.StatusCode, cb.Header.Get("Location"))
 	}
-	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, "eve:2117654321") {
+	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, "eve:2117654321") || !strings.Contains(page, "EVE character ID") {
 		t.Fatalf("access-needed page lacks the EVE ID: %s", page)
 	}
 	if lookup, manage, _ := c.me(); lookup || manage {
@@ -201,5 +201,19 @@ func TestLoginChooser(t *testing.T) {
 	e.rebuild()
 	if code, _ := c.do("GET", "/auth/login", ""); code != 503 {
 		t.Fatalf("no providers = %d, want 503", code)
+	}
+}
+
+func TestMeReportsProvider(t *testing.T) {
+	e := newEnvWithEVE(t)
+	ev := e.newClient()
+	ev.loginEVE("2117654321")
+	if out := ev.mustStatus(200, "GET", "/api/me", ""); !strings.Contains(out, `"provider":"eve"`) {
+		t.Fatalf("eve me = %s, want provider eve", out)
+	}
+	dc := newEnv(t).newClient()
+	dc.login(userID)
+	if out := dc.mustStatus(200, "GET", "/api/me", ""); !strings.Contains(out, `"provider":"discord"`) {
+		t.Fatalf("discord me = %s, want provider discord", out)
 	}
 }
