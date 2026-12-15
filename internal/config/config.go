@@ -33,6 +33,10 @@ type Config struct {
 	DiscordClientSecret string `envconfig:"DISCORD_CLIENT_SECRET"`
 	DiscordRedirectURL  string `envconfig:"DISCORD_REDIRECT_URL"`
 
+	EVEClientID     string `envconfig:"EVE_CLIENT_ID"`
+	EVEClientSecret string `envconfig:"EVE_CLIENT_SECRET"`
+	EVERedirectURL  string `envconfig:"EVE_REDIRECT_URL"`
+
 	SessionSecret     string   `envconfig:"SESSION_SECRET" required:"true"`
 	SuperAdminUserIDs []string `envconfig:"SUPER_ADMIN_USER_IDS"`
 	CookieSecure      bool     `envconfig:"COOKIE_SECURE"`

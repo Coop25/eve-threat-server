@@ -214,18 +214,38 @@ function confirmButton(btn, confirmLabel, onConfirm) {
 }
 
 const DISCORD_CDN = "https://cdn.discordapp.com/";
+const EVE_IMAGES = "https://images.evetech.net/characters/";
+const EVE_IMAGE_SIZES = [32, 64, 128, 256, 512];
 
 /**
- * A Discord profile picture to put inside an initials avatar (`.av`), or ""
- * when there is none. Only Discord's CDN is accepted. If the image fails to
+ * The zKillboard page of an EVE user (`eve:<characterID>`), or "" for anyone
+ * else (Discord users have no character).
+ * @param {unknown} id
+ * @returns {string}
+ */
+function zkillCharacterURL(id) {
+  const m = typeof id === "string" ? /^eve:([1-9][0-9]{7,9})$/.exec(id) : null;
+  return m ? "https://zkillboard.com/character/" + m[1] + "/" : "";
+}
+
+/**
+ * A Discord or EVE profile picture to put inside an initials avatar (`.av`), or ""
+ * when there is none. Only Discord's CDN and EVE's image server are accepted. If the image fails to
  * load it is removed (see the error listener below), so the initials show.
  * @param {unknown} url
- * @param {number} [size] pixels requested from Discord
+ * @param {number} [size] pixels wanted; EVE rounds up to a size it serves
  * @returns {string}
  */
 function avatarImg(url, size) {
-  if (typeof url !== "string" || !url.startsWith(DISCORD_CDN)) return "";
-  const src = url + (url.includes("?") ? "&" : "?") + "size=" + (size || 64);
+  if (typeof url !== "string") return "";
+  let px = size || 64;
+  if (url.startsWith(EVE_IMAGES)) {
+    // EVE's image server only serves these sizes.
+    px = EVE_IMAGE_SIZES.find((s) => s >= px) || 512;
+  } else if (!url.startsWith(DISCORD_CDN)) {
+    return "";
+  }
+  const src = url + (url.includes("?") ? "&" : "?") + "size=" + px;
   return '<img class="av-img" src="' + escapeHtml(src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">';
 }
 

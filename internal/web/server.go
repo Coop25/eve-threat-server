@@ -174,7 +174,10 @@ func NewServer(deps Deps) *Server {
 
 func (s *Server) routeAuth() {
 	s.mux.Handle("GET /auth/login", s.rateLimitByIP(s.handleLogin))
+	s.mux.Handle("GET /auth/discord", s.rateLimitByIP(s.handleDiscordLogin))
 	s.mux.Handle("GET /auth/callback", s.rateLimitByIP(s.handleCallback))
+	s.mux.Handle("GET /auth/eve", s.rateLimitByIP(s.handleEVELogin))
+	s.mux.Handle("GET /auth/eve/callback", s.rateLimitByIP(s.handleEVECallback))
 	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /access-needed", s.handleAccessNeeded)
 	s.mux.Handle("GET /api/me", s.requireSession(http.HandlerFunc(s.handleMe)))

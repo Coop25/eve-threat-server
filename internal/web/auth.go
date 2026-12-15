@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,6 +56,14 @@ type AuthConfig struct {
 	UserURL      string
 	HTTPClient   *http.Client
 
+	// EVE Online SSO, the second login. The two URLs default to the real
+	// endpoints and are overridden in tests. No scopes are requested.
+	EVEClientID     string
+	EVEClientSecret string
+	EVERedirectURL  string
+	EVEAuthorizeURL string
+	EVETokenURL     string
+
 	// TrustedProxies are the peers whose ClientIPHeader (default
 	// CF-Connecting-IP) is believed when rate limiting auth routes.
 	TrustedProxies *trustedproxy.Set
@@ -84,6 +93,12 @@ type discordProfile struct {
 	Username   string `json:"username"`
 	GlobalName string `json:"global_name"`
 	Avatar     string `json:"avatar"`
+}
+
+// loginProfile is who a provider says just signed in. ID is the app's user ID
+// (a Discord snowflake or eve:<characterID>).
+type loginProfile struct {
+	ID, Name, AvatarURL string
 }
 
 type sessionClaims struct {
@@ -129,6 +144,12 @@ func newAuthService(cfg AuthConfig, users UserStore) *authService {
 	if cfg.UserURL == "" {
 		cfg.UserURL = defaultUserURL
 	}
+	if cfg.EVEAuthorizeURL == "" {
+		cfg.EVEAuthorizeURL = defaultEVEAuthorizeURL
+	}
+	if cfg.EVETokenURL == "" {
+		cfg.EVETokenURL = defaultEVETokenURL
+	}
 	if cfg.SessionDuration <= 0 {
 		cfg.SessionDuration = defaultSessionDuration
 	}
@@ -139,6 +160,9 @@ func newAuthService(cfg AuthConfig, users UserStore) *authService {
 	admins := map[string]bool{}
 	for _, id := range cfg.SuperAdminUserIDs {
 		if id = strings.TrimSpace(id); id != "" {
+			if !validUserID(id) {
+				log.Printf("auth: ETS_SUPER_ADMIN_USER_IDS entry %q is not a valid user ID (EVE characters must be written as eve:<characterID>)", id)
+			}
 			admins[id] = true
 		}
 	}
@@ -332,27 +356,20 @@ func (a *authService) parseToken(token string) (sessionClaims, bool) {
 	return c, true
 }
 
-// completeLogin records the Discord profile and returns the session cookie
+// completeLogin records the profile and returns the session cookie
 // token plus whether the user has access. An unknown user still gets a
 // session (version 0) so the access-needed page can show their ID, but no
 // permissions.
-func (a *authService) completeLogin(ctx context.Context, d discordProfile) (token string, expires time.Time, u store.User, known bool, err error) {
-	name := strings.TrimSpace(d.GlobalName)
-	if name == "" {
-		name = d.Username
-	}
-	avatar := ""
-	if d.Avatar != "" {
-		avatar = "https://cdn.discordapp.com/avatars/" + d.ID + "/" + d.Avatar + ".png"
-	}
+func (a *authService) completeLogin(ctx context.Context, p loginProfile) (token string, expires time.Time, u store.User, known bool, err error) {
+	name, avatar := p.Name, p.AvatarURL
 	// Super-admin permissions come from configuration, but a version-tracking
 	// row (no permissions of its own) lets logout and bumps revoke sessions.
-	if a.isSuperAdmin(d.ID) {
-		if err = a.users.EnsureUser(ctx, d.ID); err != nil {
+	if a.isSuperAdmin(p.ID) {
+		if err = a.users.EnsureUser(ctx, p.ID); err != nil {
 			return "", time.Time{}, u, false, err
 		}
 	}
-	u, known, err = a.users.TouchUser(ctx, store.DiscordUser{ID: d.ID, Username: name, AvatarURL: avatar})
+	u, known, err = a.users.TouchUser(ctx, store.DiscordUser{ID: p.ID, Username: name, AvatarURL: avatar})
 	if err != nil {
 		return "", time.Time{}, u, false, err
 	}
@@ -362,10 +379,23 @@ func (a *authService) completeLogin(ctx context.Context, d discordProfile) (toke
 	}
 	expires = time.Now().Add(a.cfg.SessionDuration)
 	token, err = a.issueToken(sessionClaims{
-		Subject: d.ID, Username: name, AvatarURL: avatar, SessionVersion: sv,
+		Subject: p.ID, Username: name, AvatarURL: avatar, SessionVersion: sv,
 		IssuedAt: time.Now().Unix(), ExpiresAt: expires.Unix(),
 	})
 	return token, expires, u, known, err
+}
+
+// profile is the login identity for this Discord user.
+func (d discordProfile) profile() loginProfile {
+	name := strings.TrimSpace(d.GlobalName)
+	if name == "" {
+		name = d.Username
+	}
+	avatar := ""
+	if d.Avatar != "" {
+		avatar = "https://cdn.discordapp.com/avatars/" + d.ID + "/" + d.Avatar + ".png"
+	}
+	return loginProfile{ID: d.ID, Name: name, AvatarURL: avatar}
 }
 
 // resolveSession validates the session cookie against the database on every

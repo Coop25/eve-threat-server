@@ -116,7 +116,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": map[string]string{"id": sess.UserID, "username": sess.Username, "avatar_url": sess.AvatarURL},
+		"user": map[string]string{"id": sess.UserID, "username": sess.Username, "avatar_url": sess.AvatarURL, "provider": userProvider(sess.UserID)},
 		"permissions": map[string]bool{
 			"can_lookup":       sess.CanLookup,
 			"can_manage_users": sess.CanManageUsers,
@@ -125,7 +125,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAccessNeeded shows the signed-in user's Discord ID with a copy
+// handleAccessNeeded shows the signed-in user's Discord or EVE ID with a copy
 // button. Users who already have access are sent to the app.
 func (s *Server) handleAccessNeeded(w http.ResponseWriter, r *http.Request) {
 	sess, ok, err := s.session(w, r)
@@ -149,7 +149,12 @@ func (s *Server) handleAccessNeeded(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "page unavailable", http.StatusInternalServerError)
 		return
 	}
-	body := strings.ReplaceAll(string(page), "{{USER_ID}}", html.EscapeString(sess.UserID))
+	idKind := "Discord user ID"
+	if userProvider(sess.UserID) == "eve" {
+		idKind = "EVE character ID"
+	}
+	body := strings.ReplaceAll(string(page), "{{ID_KIND}}", idKind)
+	body = strings.ReplaceAll(body, "{{USER_ID}}", html.EscapeString(sess.UserID))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(body))

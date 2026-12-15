@@ -102,15 +102,16 @@ func (s *Server) handleAddUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &body) {
 		return
 	}
-	if !validSnowflake(body.UserID) {
-		writeError(w, http.StatusBadRequest, "user_id must be a Discord user ID (17-20 digits)")
+	id, ok := normalizeUserID(body.UserID)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "user_id must be a Discord user ID (17-20 digits) or an EVE character ID")
 		return
 	}
-	if s.auth.isSuperAdmin(body.UserID) {
+	if s.auth.isSuperAdmin(id) {
 		writeError(w, http.StatusBadRequest, errSuperAdmin)
 		return
 	}
-	u, err := s.auth.users.AddUser(r.Context(), body.UserID, body.CanLookup, body.CanManageUsers)
+	u, err := s.auth.users.AddUser(r.Context(), id, body.CanLookup, body.CanManageUsers)
 	if err != nil {
 		log.Printf("add user: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to add user")
@@ -128,7 +129,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &body) {
 		return
 	}
-	if !validSnowflake(id) {
+	if !validUserID(id) {
 		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
@@ -160,7 +161,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !validSnowflake(id) {
+	if !validUserID(id) {
 		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}

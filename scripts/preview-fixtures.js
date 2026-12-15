@@ -608,7 +608,7 @@
   function route(method, path, query, body) {
     let m;
     if (method === "GET" && path === "/api/me") {
-      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url }, permissions: { can_lookup: true, can_manage_users: true, is_super_admin: true } });
+      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url, provider: "discord" }, permissions: { can_lookup: true, can_manage_users: true, is_super_admin: true } });
     }
     if (path === "/api/me/settings") {
       if (method === "PUT") settings = Object.assign({}, settings, body);
@@ -675,7 +675,7 @@
     if (path === "/api/admin/users") {
       if (method === "GET") return json(200, { users: adminUsers });
       if (method === "POST") {
-        if (!/^\d{17,20}$/.test(String(body.user_id || ""))) return json(400, { error: "user_id must be a Discord user ID (17 to 20 digits)" });
+        if (!/^(?:\d{17,20}|(?:eve:)?[1-9]\d{7,9})$/.test(String(body.user_id || ""))) return json(400, { error: "user_id must be a Discord user ID (17 to 20 digits) or an EVE character ID" });
         if (adminUsers.some((u) => u.user_id === body.user_id)) return json(409, { error: "user already exists" });
         const u = { user_id: body.user_id, username: "", avatar_url: "", can_lookup: Boolean(body.can_lookup), can_manage_users: Boolean(body.can_manage_users), is_super_admin: false };
         adminUsers.push(u);

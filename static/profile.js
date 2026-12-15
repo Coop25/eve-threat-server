@@ -165,6 +165,11 @@ async function startProfile() {
     const name = String(me.user.username || "");
     byId("who").textContent = name;
     byId("acct-name").textContent = name;
+    if (me.user.provider === "eve") {
+      byId("acct-via").textContent = "Signed in with EVE Online";
+      byId("acct-via-icon").hidden = true;
+      byId("acct-provider").textContent = "EVE Online";
+    }
     const initial = escapeHtml(name.slice(0, 1).toUpperCase());
     byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);
     byId("top-av").innerHTML = initial + avatarImg(me.user.avatar_url, 64);

@@ -28,7 +28,7 @@ const (
 	adminID  = "100000000000000001"
 	userID   = "200000000000000002"
 	otherID  = "300000000000000003"
-	pageHTML = `<code id="uid">{{USER_ID}}</code>`
+	pageHTML = `<p>{{ID_KIND}}</p><code id="uid">{{USER_ID}}</code>`
 )
 
 type env struct {
@@ -49,6 +49,8 @@ type env struct {
 	// frozen, when set (see freeze), is the server's clock; otherwise it is
 	// the wall clock. Guarded by mu.
 	frozen *time.Time
+	// eveURL is the fake EVE SSO server's base URL.
+	eveURL string
 }
 
 // freeze stops the server's clock at at, for tests that must not depend on
@@ -110,6 +112,30 @@ func newEnv(t *testing.T) *env {
 		}
 	}))
 	t.Cleanup(discord.Close)
+	eve := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		if u, p, ok := r.BasicAuth(); !ok || u != "cid-eve" || p != "secret-eve" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = r.ParseForm()
+		code := r.PostForm.Get("code")
+		aud := []string{"cid-eve", "EVE Online"}
+		if code == "badaud" {
+			aud = []string{"other"}
+			code = "90000009"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": fakeEVEJWT(map[string]any{
+			"sub": "CHARACTER:EVE:" + code, "name": "Char " + code[:3],
+			"iss": "https://login.eveonline.com", "aud": aud,
+			"exp": time.Now().Add(10 * time.Minute).Unix(),
+		})})
+	}))
+	t.Cleanup(eve.Close)
+	e.eveURL = eve.URL
 	snap := testSnapshot(t, e.st)
 	e.cards = &fakeCards{}
 	e.breakdowns = &fakeBreakdowns{}
@@ -126,6 +152,7 @@ func newEnv(t *testing.T) *env {
 			"access-needed.html": {Data: []byte(pageHTML)},
 			"index.html":         {Data: []byte("<title>index</title>")},
 			"map.html":           {Data: []byte("<title>map</title>")},
+			"login.html":         {Data: []byte(`<a href="/auth/discord"></a><a href="/auth/eve"></a>`)},
 			"app.js":             {Data: []byte("// app")},
 			"styles.css":         {Data: []byte("/* css */")},
 		},
@@ -176,6 +203,27 @@ func newEnv(t *testing.T) *env {
 	e.srv = srv
 	e.app = httptest.NewServer(srv)
 	t.Cleanup(e.app.Close)
+	return e
+}
+
+// rebuild restarts the app from e.deps, which tests may have changed.
+func (e *env) rebuild() {
+	e.t.Helper()
+	e.srv = NewServer(e.deps)
+	e.app = httptest.NewServer(e.srv)
+	e.t.Cleanup(e.app.Close)
+}
+
+// newEnvWithEVE is newEnv with EVE login configured next to Discord.
+func newEnvWithEVE(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.deps.Auth.EVEClientID = "cid-eve"
+	e.deps.Auth.EVEClientSecret = "secret-eve"
+	e.deps.Auth.EVERedirectURL = "http://app.test/auth/eve/callback"
+	e.deps.Auth.EVEAuthorizeURL = e.eveURL + "/authorize"
+	e.deps.Auth.EVETokenURL = e.eveURL + "/token"
+	e.rebuild()
 	return e
 }
 
@@ -244,6 +292,28 @@ func (c *client) login(id string) *http.Response {
 	return cb
 }
 
+// loginEVE runs the EVE OAuth dance as character charID (the fake token
+// endpoint treats the code as the character ID) and returns the callback
+// response.
+func (c *client) loginEVE(charID string) *http.Response {
+	c.e.t.Helper()
+	resp, err := c.Get(c.e.app.URL + "/auth/eve")
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil || loc.Query().Get("state") == "" {
+		c.e.t.Fatalf("eve login redirect = %q", resp.Header.Get("Location"))
+	}
+	cb, err := c.Get(c.e.app.URL + "/auth/eve/callback?code=" + charID + "&state=" + loc.Query().Get("state"))
+	if err != nil {
+		c.e.t.Fatal(err)
+	}
+	_ = cb.Body.Close()
+	return cb
+}
+
 func (c *client) do(method, path, body string) (int, string) {
 	c.e.t.Helper()
 	req, _ := http.NewRequest(method, c.e.app.URL+path, strings.NewReader(body))
@@ -287,8 +357,8 @@ func TestLoginUnknownUserGetsAccessNeeded(t *testing.T) {
 	if cb.StatusCode != http.StatusFound || cb.Header.Get("Location") != "/access-needed" {
 		t.Fatalf("callback = %d -> %q", cb.StatusCode, cb.Header.Get("Location"))
 	}
-	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, userID) {
-		t.Fatalf("access-needed page lacks the Discord ID: %s", page)
+	if page := c.mustStatus(200, "GET", "/access-needed", ""); !strings.Contains(page, userID) || !strings.Contains(page, "Discord user ID") {
+		t.Fatalf("access-needed page lacks the Discord ID or its kind: %s", page)
 	}
 	if lookup, manage, _ := c.me(); lookup || manage {
 		t.Fatal("unknown user must have no permissions")
@@ -319,11 +389,11 @@ func TestAdminAddsUserByIDThenLoginHasAccess(t *testing.T) {
 	}
 }
 
-func TestAddUserRejectsNonSnowflake(t *testing.T) {
+func TestAddUserRejectsInvalidID(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
 	admin.login(adminID)
-	for _, id := range []string{"", "123", "1234567890123456", "123456789012345678901", "12345678901234567x", " 12345678901234567", "../etc/passwd"} {
+	for _, id := range []string{"", "123", "1234567890123456", "123456789012345678901", "12345678901234567x", " 12345678901234567", "../etc/passwd", "eve:123", " 2117654321"} {
 		body, _ := json.Marshal(map[string]any{"user_id": id, "can_lookup": true})
 		if code, out := admin.do("POST", "/api/admin/users", string(body)); code != 400 {
 			t.Errorf("user_id %q = %d (%s), want 400", id, code, out)
@@ -332,6 +402,19 @@ func TestAddUserRejectsNonSnowflake(t *testing.T) {
 	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567","can_lookup":true}`)
 	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"12345678901234567890","can_lookup":true}`)
 	admin.mustStatus(415, "POST", "/api/admin/users", "") // no body, no content type
+}
+
+func TestAdminAddsEVECharacter(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	code, out := admin.do("POST", "/api/admin/users", `{"user_id":"2117654321","can_lookup":true}`)
+	if code != 201 || !strings.Contains(out, `"user_id":"eve:2117654321"`) {
+		t.Fatalf("add = %d %s", code, out)
+	}
+	admin.mustStatus(200, "PATCH", "/api/admin/users/eve:2117654321", `{"can_manage_users":true}`)
+	admin.mustStatus(204, "DELETE", "/api/admin/users/eve%3A2117654321", "")
+	admin.mustStatus(400, "DELETE", "/api/admin/users/2117654321", "")
 }
 
 func TestRemovedUserCannotSelfReturn(t *testing.T) {

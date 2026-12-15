@@ -256,6 +256,10 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 	if redirect == "" && cfg.PublicBaseURL != "" {
 		redirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/callback"
 	}
+	eveRedirect := cfg.EVERedirectURL
+	if eveRedirect == "" && cfg.PublicBaseURL != "" {
+		eveRedirect = strings.TrimRight(cfg.PublicBaseURL, "/") + "/auth/eve/callback"
+	}
 	return web.Deps{
 		DB:            st,
 		Users:         st,
@@ -272,6 +276,9 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 			ClientID:          cfg.DiscordClientID,
 			ClientSecret:      cfg.DiscordClientSecret,
 			RedirectURL:       redirect,
+			EVEClientID:       cfg.EVEClientID,
+			EVEClientSecret:   cfg.EVEClientSecret,
+			EVERedirectURL:    eveRedirect,
 			SessionSecret:     cfg.SessionSecret,
 			SuperAdminUserIDs: cfg.SuperAdminUserIDs,
 			CookieSecure:      cfg.CookieSecure,

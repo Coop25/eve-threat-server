@@ -56,6 +56,30 @@ Login is Discord OAuth (scope `identify` only).
 
 Behind HTTPS (the tunnel) set `ETS_COOKIE_SECURE=true`.
 
+### EVE Online application (optional)
+
+EVE Online login (SSO) is a second way in, next to Discord. It asks for no
+scopes: it only learns which capsuleer signed in.
+
+1. Create an application at <https://developers.eveonline.com> with the
+   connection type **Authentication Only**.
+2. Copy the client ID and secret into `ETS_EVE_CLIENT_ID` and
+   `ETS_EVE_CLIENT_SECRET`.
+3. Add the callback `<ETS_PUBLIC_BASE_URL>/auth/eve/callback`. That is the
+   default; set `ETS_EVE_REDIRECT_URL` only if it must be something else, and
+   then register exactly that value.
+4. EVE accepts plain `http` callbacks only for `localhost`, so the LAN
+   listener (below) offers EVE login only when opened as
+   `http://localhost:8081`, and then only with a second EVE application whose
+   callback is `http://localhost:8081/auth/eve/callback`. Opened by any other
+   address it offers Discord alone.
+
+With both Discord and EVE configured, `/auth/login` shows a choice of the two;
+with only one, it goes straight to it. EVE capsuleers are identified as
+`eve:<characterID>` and are added by an admin like Discord users: a capsuleer
+who signs in before being added sees their `eve:<characterID>` on the
+access-needed page to send to an admin.
+
 ### 2. Cloudflare Tunnel
 
 1. In Cloudflare Zero Trust, **Networks → Tunnels**, create a tunnel
@@ -86,7 +110,8 @@ such as your LAN or the Docker gateway.
 own network. Publish it with `docker-compose.ports.yml` (host port
 `ETS_LOCAL_HOST_PORT`, default 8081). Only on that listener are cookies sent without `Secure`, is the Discord
 redirect built from the address you browsed to, and are proxy headers
-ignored. It speaks plain HTTP: never port-forward it or put it behind a
+ignored. EVE login appears there only when you browse to it as `localhost`
+(see above). It speaks plain HTTP: never port-forward it or put it behind a
 proxy.
 
 ### 3. First start: backfill
@@ -132,8 +157,9 @@ submitted scans after 24 hours.
 Nobody gets in without being added (super-admins from
 `ETS_SUPER_ADMIN_USER_IDS` always have access).
 
-1. The new user signs in with Discord. They land on the **access needed**
-   page, which shows their Discord user ID.
+1. The new user signs in with Discord or EVE Online. They land on the
+   **access needed** page, which shows their Discord user ID, or
+   `eve:<characterID>` for an EVE capsuleer.
 2. They send you that ID (or you copy it in Discord with developer mode on:
    right-click the user, **Copy User ID**).
 3. On the **Admin** page, under **Add a user**, enter the ID with **Can look
