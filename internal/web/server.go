@@ -178,6 +178,8 @@ func (s *Server) routeAuth() {
 	s.mux.Handle("GET /auth/callback", s.rateLimitByIP(s.handleCallback))
 	s.mux.Handle("GET /auth/eve", s.rateLimitByIP(s.handleEVELogin))
 	s.mux.Handle("GET /auth/eve/callback", s.rateLimitByIP(s.handleEVECallback))
+	s.mux.Handle("POST /auth/link/{provider}", s.rateLimitByIP(s.handleLinkStart))
+	s.mux.Handle("DELETE /api/me/logins/{id}", s.requireSession(http.HandlerFunc(s.handleUnlinkMine)))
 	s.mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /access-needed", s.handleAccessNeeded)
 	s.mux.Handle("GET /api/me", s.requireSession(http.HandlerFunc(s.handleMe)))
@@ -189,6 +191,7 @@ func (s *Server) routeAuth() {
 	s.mux.Handle("POST /api/admin/users", admin(s.handleAddUser))
 	s.mux.Handle("PATCH /api/admin/users/{id}", admin(s.handleUpdateUser))
 	s.mux.Handle("DELETE /api/admin/users/{id}", admin(s.handleRemoveUser))
+	s.mux.Handle("DELETE /api/admin/users/{id}/logins/{login}", admin(s.handleAdminUnlink))
 	s.mux.Handle("GET /api/admin/access-requests", admin(s.handleListAccessRequests))
 	s.mux.Handle("DELETE /api/admin/access-requests/{id}", admin(s.handleDismissAccessRequest))
 }

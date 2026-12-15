@@ -13,25 +13,27 @@ import (
 )
 
 type userJSON struct {
-	UserID         string     `json:"user_id"`
-	Username       string     `json:"username"`
-	AvatarURL      string     `json:"avatar_url"`
-	CanLookup      bool       `json:"can_lookup"`
-	CanManageUsers bool       `json:"can_manage_users"`
-	IsSuperAdmin   bool       `json:"is_super_admin"`
-	LastActiveAt   *time.Time `json:"last_active_at,omitempty"`
+	UserID         string      `json:"user_id"`
+	Username       string      `json:"username"`
+	AvatarURL      string      `json:"avatar_url"`
+	CanLookup      bool        `json:"can_lookup"`
+	CanManageUsers bool        `json:"can_manage_users"`
+	IsSuperAdmin   bool        `json:"is_super_admin"`
+	LastActiveAt   *time.Time  `json:"last_active_at,omitempty"`
+	Logins         []loginJSON `json:"logins"`
 }
 
-func (s *Server) userView(u store.User) userJSON {
+func (s *Server) userView(u store.User, linked []store.Login) userJSON {
 	v := userJSON{
 		UserID: u.UserID, Username: u.Username, AvatarURL: u.AvatarURL,
 		CanLookup: u.CanLookup, CanManageUsers: u.CanManageUsers,
+		Logins: accountLogins(u, linked, ""),
 	}
 	if !u.LastActiveAt.IsZero() {
 		t := u.LastActiveAt
 		v.LastActiveAt = &t
 	}
-	if s.auth.isSuperAdmin(u.UserID) {
+	if s.auth.anySuperAdmin(u.UserID, linked) {
 		v.IsSuperAdmin, v.CanLookup, v.CanManageUsers = true, true, true
 	}
 	return v
@@ -46,11 +48,20 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list users")
 		return
 	}
+	logins, err := s.auth.users.AllLogins(r.Context())
+	if err != nil {
+		log.Printf("list logins: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to list users")
+		return
+	}
 	out := make([]userJSON, 0, len(users))
 	seen := map[string]bool{}
 	for _, u := range users {
 		seen[u.UserID] = true
-		out = append(out, s.userView(u))
+		for _, l := range logins[u.UserID] {
+			seen[l.LoginID] = true
+		}
+		out = append(out, s.userView(u, logins[u.UserID]))
 	}
 	var missing []string
 	for id := range s.auth.admins {
@@ -60,7 +71,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(missing)
 	for _, id := range missing {
-		out = append(out, s.userView(store.User{UserID: id}))
+		out = append(out, s.userView(store.User{UserID: id}, nil))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
@@ -112,12 +123,20 @@ func (s *Server) handleAddUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.auth.users.AddUser(r.Context(), id, body.CanLookup, body.CanManageUsers)
+	if errors.Is(err, store.ErrLoginLinked) {
+		msg := "that login is linked to another account"
+		if acct, ok, _ := s.auth.users.AccountForLogin(r.Context(), id); ok {
+			msg = "that login is linked to account " + acct
+		}
+		writeError(w, http.StatusConflict, msg)
+		return
+	}
 	if err != nil {
 		log.Printf("add user: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to add user")
 		return
 	}
-	writeJSON(w, http.StatusCreated, s.userView(u))
+	writeJSON(w, http.StatusCreated, s.userView(u, nil))
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
@@ -133,8 +152,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	if s.auth.isSuperAdmin(id) {
-		writeError(w, http.StatusForbidden, errSuperAdmin)
+	if !s.notSuperAdmin(w, r, id) {
 		return
 	}
 	if body.CanLookup == nil && body.CanManageUsers == nil {
@@ -156,7 +174,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if s.deps.OnUserAccessChanged != nil {
 		s.deps.OnUserAccessChanged(id)
 	}
-	writeJSON(w, http.StatusOK, s.userView(u))
+	linked, err := s.auth.users.ListLogins(r.Context(), id)
+	if err != nil {
+		log.Printf("update user: list logins: %v", err)
+	}
+	writeJSON(w, http.StatusOK, s.userView(u, linked))
 }
 
 func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
@@ -165,8 +187,7 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid user id")
 		return
 	}
-	if s.auth.isSuperAdmin(id) {
-		writeError(w, http.StatusForbidden, errSuperAdmin)
+	if !s.notSuperAdmin(w, r, id) {
 		return
 	}
 	// Collect who must be told before RemoveUser ends the user's channels.
@@ -196,4 +217,20 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request) {
 		s.deps.OnUserRemoved(id)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// notSuperAdmin writes 403 (or 500) and returns false when the account or one
+// of its linked logins is a configured super-admin.
+func (s *Server) notSuperAdmin(w http.ResponseWriter, r *http.Request, id string) bool {
+	super, err := s.auth.accountSuperAdmin(r.Context(), id)
+	if err != nil {
+		log.Printf("check super-admin %s: %v", id, err)
+		writeError(w, http.StatusInternalServerError, "failed to check user")
+		return false
+	}
+	if super {
+		writeError(w, http.StatusForbidden, errSuperAdmin)
+		return false
+	}
+	return true
 }

@@ -68,6 +68,7 @@ func (s *Server) oauthCallbackPrelude(w http.ResponseWriter, r *http.Request) (c
 	// Set before any error or redirect commits the response.
 	s.auth.clearCookie(w, r, stateCookieName)
 	s.auth.clearCookie(w, r, returnCookieName)
+	s.auth.clearCookie(w, r, linkCookieName)
 
 	if !s.auth.checkState(r) {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
@@ -133,6 +134,10 @@ func (s *Server) handleEVECallback(w http.ResponseWriter, r *http.Request) {
 // redirects: to the wanted page, or to /access-needed for a user an admin has
 // not added (super-admins excepted).
 func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, provider string, profile loginProfile) {
+	if acct, ok := s.linkTarget(r); ok {
+		s.finishLink(w, r, provider, acct, profile)
+		return
+	}
 	token, expires, _, known, err := s.auth.completeLogin(r.Context(), profile)
 	if err != nil {
 		if r.Context().Err() != nil {

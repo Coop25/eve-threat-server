@@ -445,3 +445,19 @@ test("renderAccessRequests lists Discord and EVE sign-ins with Add and Dismiss",
   assert.ok(html.includes('data-grant="eve:2117654321"') && html.includes('data-dismiss="200000000000000002"'), html);
   assert.strictEqual(ctx.renderAccessRequests([], now), "");
 });
+
+test("renderUsers lists linked logins with unlink buttons, escaped", () => {
+  const { ctx } = page(["common.js", "admin.js"], {}, () => json(200, {}));
+  const out = ctx.renderUsers([{
+    user_id: "200000000000000002", username: "Main", can_lookup: true,
+    logins: [
+      { id: "200000000000000002", provider: "discord", username: "Main", primary: true },
+      { id: "eve:90000001", provider: "eve", username: "<i>Alt</i>" },
+    ],
+  }], {}, "", NOW);
+  assert.ok(out.includes("also signs in as"), out);
+  assert.ok(out.includes('data-unlink-login="eve:90000001" data-account="200000000000000002"'), out);
+  assert.ok(!out.includes("<i>Alt"), out);
+  assert.ok(out.includes("https://zkillboard.com/character/90000001/"), out);
+  assert.ok(!out.includes('data-unlink-login="200000000000000002"'), out);
+});

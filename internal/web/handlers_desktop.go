@@ -121,7 +121,7 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, store.ErrNoAccess):
 		// Configured super-admins always have access.
-		if !s.auth.isSuperAdmin(userID) {
+		if super, err := s.auth.accountSuperAdmin(ctx, userID); err != nil || !super {
 			writeError(w, http.StatusForbidden, "this account no longer has access")
 			return
 		}

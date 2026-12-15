@@ -81,3 +81,33 @@ test("readSettingsForm no longer falls back to select fields", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "static", "common.js"), "utf8");
   assert.ok(!/byId\(name\)/.test(src), "choiceValue/setChoice keep only the radio path");
 });
+
+test("renderLogins lists the main login first, links EVE to zKill and offers Unlink only on other linked logins", () => {
+  const ctx = loadPage(["common.js", "profile.js"]);
+  const out = ctx.renderLogins([
+    { id: "200000000000000002", provider: "discord", username: "<b>Me</b>", primary: true },
+    { id: "eve:90000001", provider: "eve", username: "Alt One", current: true },
+    { id: "eve:90000002", provider: "eve", username: "Alt Two" },
+  ]);
+  assert.ok(!out.includes("<b>Me"), out);
+  assert.ok(out.indexOf("Me") < out.indexOf("Alt One"), out);
+  assert.ok(out.includes('href="https://zkillboard.com/character/90000001/" target="_blank"'), out);
+  assert.ok(out.includes("Signed in now"), out);
+  assert.ok(!out.includes('data-unlink="200000000000000002"'), out);
+  assert.ok(!out.includes('data-unlink="eve:90000001"'), out);
+  assert.ok(out.includes('data-unlink="eve:90000002"'), out);
+});
+
+test("linkNotice explains each link outcome", () => {
+  const ctx = loadPage(["common.js", "profile.js"], { URLSearchParams });
+  assert.strictEqual(ctx.linkNotice(""), null);
+  assert.match(ctx.linkNotice("?linked=eve").msg, /EVE character linked\./);
+  assert.match(ctx.linkNotice("?linked=discord&merged=1").msg, /merged/);
+  assert.strictEqual(ctx.linkNotice("?link_error=removed").error, true);
+  assert.match(ctx.linkNotice("?link_error=session").msg, /someone else/);
+});
+
+test("the profile page links logins with same-origin POST forms", () => {
+  assert.ok(/<form method="post" action="\/auth\/link\/discord"/.test(html));
+  assert.ok(/<form method="post" action="\/auth\/link\/eve"/.test(html));
+});

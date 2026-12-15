@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 // Perm is a permission a route can require.
@@ -115,8 +117,16 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
+	linked, err := s.auth.users.ListLogins(r.Context(), sess.UserID)
+	if err != nil {
+		log.Printf("list logins for %s: %v", sess.UserID, err)
+		writeError(w, http.StatusInternalServerError, "failed to load account")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": map[string]string{"id": sess.UserID, "username": sess.Username, "avatar_url": sess.AvatarURL, "provider": userProvider(sess.UserID)},
+		"user":           map[string]string{"id": sess.UserID, "username": sess.Username, "avatar_url": sess.AvatarURL, "provider": userProvider(sess.UserID)},
+		"logins":         accountLogins(store.User{UserID: sess.UserID, Username: sess.Username, AvatarURL: sess.AvatarURL}, linked, sess.LoginID),
+		"link_providers": map[string]bool{"discord": s.auth.enabled(r), "eve": s.auth.eveEnabled(r)},
 		"permissions": map[string]bool{
 			"can_lookup":       sess.CanLookup,
 			"can_manage_users": sess.CanManageUsers,
