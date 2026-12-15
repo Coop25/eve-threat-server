@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/Coop25/eve-threat-server/internal/trustedproxy"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -159,6 +160,9 @@ func newAuthService(cfg AuthConfig, users UserStore) *authService {
 	admins := map[string]bool{}
 	for _, id := range cfg.SuperAdminUserIDs {
 		if id = strings.TrimSpace(id); id != "" {
+			if !validUserID(id) {
+				log.Printf("auth: ETS_SUPER_ADMIN_USER_IDS entry %q is not a valid user ID (EVE characters must be written as eve:<characterID>)", id)
+			}
 			admins[id] = true
 		}
 	}

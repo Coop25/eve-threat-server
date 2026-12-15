@@ -68,8 +68,10 @@ scopes: it only learns which capsuleer signed in.
 3. Add the callback `<ETS_PUBLIC_BASE_URL>/auth/eve/callback`. That is the
    default; set `ETS_EVE_REDIRECT_URL` only if it must be something else, and
    then register exactly that value.
-4. If you use the LAN listener (below), also register
-   `http://<lan-ip>:8081/auth/eve/callback` for each address you browse to.
+4. An EVE application has a single callback URL. To sign in with EVE over the
+   LAN listener (below), register a second EVE application whose callback is
+   `http://<lan-ip>:8081/auth/eve/callback`. Discord login works on the LAN as
+   before.
 
 With both Discord and EVE configured, `/auth/login` shows a choice of the two;
 with only one, it goes straight to it. EVE capsuleers are identified as
@@ -105,8 +107,8 @@ such as your LAN or the Docker gateway.
 
 `ETS_LOCAL_ADDR=:8081` adds a second listener for direct access from your
 own network. Publish it with `docker-compose.ports.yml` (host port
-`ETS_LOCAL_HOST_PORT`, default 8081). Only on that listener are cookies sent without `Secure`, is the Discord
-redirect built from the address you browsed to, and are proxy headers
+`ETS_LOCAL_HOST_PORT`, default 8081). Only on that listener are cookies sent without `Secure`, are the Discord
+and EVE redirects built from the address you browsed to, and are proxy headers
 ignored. It speaks plain HTTP: never port-forward it or put it behind a
 proxy.
 

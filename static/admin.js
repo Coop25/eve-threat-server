@@ -83,7 +83,7 @@ function ageSeconds(iso, now) {
  * @param {string} id
  * @param {string} name
  * @param {string} [size] extra class
- * @param {string} [url] Discord avatar URL, shown over the initials
+ * @param {string} [url] profile picture URL (Discord or EVE portrait), shown over the initials
  * @returns {string}
  */
 function avatar(id, name, size, url) {
