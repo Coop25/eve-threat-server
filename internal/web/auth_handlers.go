@@ -61,22 +61,33 @@ func (s *Server) handleEVELogin(w http.ResponseWriter, r *http.Request) {
 	s.startOAuth(w, r, s.auth.eveLoginURL)
 }
 
-func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
-	if !s.auth.enabled(r) {
-		writeError(w, http.StatusServiceUnavailable, "discord login is not configured")
-		return
-	}
+// oauthCallbackPrelude is the start of every OAuth callback: it clears the
+// state and return cookies, checks the state, and returns the code. On
+// failure it has already written the 400 response.
+func (s *Server) oauthCallbackPrelude(w http.ResponseWriter, r *http.Request) (code string, ok bool) {
 	// Set before any error or redirect commits the response.
 	s.auth.clearCookie(w, r, stateCookieName)
 	s.auth.clearCookie(w, r, returnCookieName)
 
 	if !s.auth.checkState(r) {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
-		return
+		return "", false
 	}
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	code = strings.TrimSpace(r.URL.Query().Get("code"))
 	if code == "" {
 		writeError(w, http.StatusBadRequest, "missing oauth code")
+		return "", false
+	}
+	return code, true
+}
+
+func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.enabled(r) {
+		writeError(w, http.StatusServiceUnavailable, "discord login is not configured")
+		return
+	}
+	code, ok := s.oauthCallbackPrelude(w, r)
+	if !ok {
 		return
 	}
 	accessToken, err := s.auth.exchangeCode(r.Context(), code, s.auth.redirectURL(r))
@@ -99,17 +110,8 @@ func (s *Server) handleEVECallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "eve login is not configured")
 		return
 	}
-	// Set before any error or redirect commits the response.
-	s.auth.clearCookie(w, r, stateCookieName)
-	s.auth.clearCookie(w, r, returnCookieName)
-
-	if !s.auth.checkState(r) {
-		writeError(w, http.StatusBadRequest, "invalid oauth state")
-		return
-	}
-	code := strings.TrimSpace(r.URL.Query().Get("code"))
-	if code == "" {
-		writeError(w, http.StatusBadRequest, "missing oauth code")
+	code, ok := s.oauthCallbackPrelude(w, r)
+	if !ok {
 		return
 	}
 	accessToken, err := s.auth.eveExchangeCode(r.Context(), code)
