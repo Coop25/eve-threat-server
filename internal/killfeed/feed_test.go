@@ -179,3 +179,10 @@ func TestRunCancelClosesSubs(t *testing.T) {
 		t.Fatal("subscribe after Run should be closed")
 	}
 }
+
+func TestFromKillmailEmptyLabelsNotNil(t *testing.T) {
+	k := FromKillmail(killmail.Killmail{ID: 1})
+	if k.Labels == nil || len(k.Labels) != 0 {
+		t.Fatalf("Labels = %#v, want empty non-nil", k.Labels)
+	}
+}

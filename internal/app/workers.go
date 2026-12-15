@@ -13,6 +13,8 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/config"
 	"github.com/Coop25/eve-threat-server/internal/ingest"
+	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
@@ -180,7 +182,7 @@ func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHo
 // startIngest starts live ingest, backfill and enrichment as configured,
 // sharing one zKill client. None start while a zKillboard ban is recorded.
 // It returns the enricher, or nil when enrichment is off.
-func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.Store, zc *zkill.Client, hub *live.Hub, static *staticHolder) (*ingest.Enricher, error) {
+func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.Store, zc *zkill.Client, hub *live.Hub, static *staticHolder, feed *killfeed.Feed) (*ingest.Enricher, error) {
 	status, err := st.IngestStatus(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read ingest status: %w", err)
@@ -191,7 +193,10 @@ func startIngest(ctx context.Context, w workers, cfg config.Config, st *store.St
 	}
 	clock := ingest.Clock{Now: time.Now, Sleep: sleep}
 	if cfg.IngestLive {
-		l := ingest.NewLive(zc, st, hub.KillCommitted, clock)
+		l := ingest.NewLive(zc, st, func(km killmail.Killmail) {
+			hub.KillCommitted(km)
+			feed.Publish(km)
+		}, clock)
 		w.start("live ingest", l.Run)
 	}
 	if cfg.IngestBackfill {

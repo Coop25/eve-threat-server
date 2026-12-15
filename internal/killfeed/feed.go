@@ -57,6 +57,10 @@ type Namer interface {
 
 // FromKillmail converts a killmail to a Kill with IDs and no names.
 func FromKillmail(km killmail.Killmail) Kill {
+	labels := km.Labels
+	if labels == nil {
+		labels = []string{} // JSON [] not null
+	}
 	return Kill{
 		KillmailID: km.ID, Time: km.Time, SystemID: km.SystemID,
 		Victim: Party{
@@ -64,7 +68,7 @@ func FromKillmail(km killmail.Killmail) Kill {
 			AllianceID: km.Victim.AllianceID, ShipTypeID: km.Victim.ShipTypeID,
 		},
 		TotalValue: km.TotalValue, AttackerCount: km.AttackerCount,
-		Labels: km.Labels, Ganked: slices.Contains(km.Labels, "ganked"),
+		Labels: labels, Ganked: slices.Contains(km.Labels, "ganked"),
 	}
 }
 
