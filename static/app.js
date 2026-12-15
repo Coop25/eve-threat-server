@@ -1770,6 +1770,7 @@ async function start() {
   try {
     state.me = await api("/api/me");
     byId("who").textContent = state.me.user.username;
+    if (state.me.user.provider === "eve") byId("who-via").textContent = "EVE";
     byId("admin-link").hidden = !state.me.permissions.can_manage_users;
     state.settings = await api("/api/me/settings");
     fillSettingsForm(state.settings);

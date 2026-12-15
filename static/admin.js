@@ -7,15 +7,15 @@
 const HEALTH_REFRESH_MS = 30000;
 /** Live feed lag above this is shown as a problem. */
 const LAG_WARN_SECONDS = 600;
-const DISCORD_ID_RE = /^[0-9]{17,20}$/;
+const DISCORD_ID_RE = /^(?:[0-9]{17,20}|(?:eve:)?[1-9][0-9]{7,9})$/;
 
 /**
- * Client-side check of the add-user form's Discord ID; "" when valid.
+ * Client-side check of the add-user form's Discord or EVE ID; "" when valid.
  * @param {string} id
  * @returns {string}
  */
 function addUserError(id) {
-  if (!DISCORD_ID_RE.test(String(id).trim())) return "Discord user IDs are 17 to 20 digits (numbers only).";
+  if (!DISCORD_ID_RE.test(String(id).trim())) return "Enter a Discord user ID (17 to 20 digits) or an EVE character ID.";
   return "";
 }
 
@@ -119,9 +119,12 @@ function renderUsers(users, tokensByUser, meId, now) {
       const name = u.username || "";
       const label = name || u.user_id;
       const you = u.user_id === meId;
+      const zk = zkillCharacterURL(u.user_id);
+      const nameHtml = name ? escapeHtml(name) : '<span class="adm-pending">not signed in yet</span>';
       const who =
         '<div class="adm-user">' + avatar(u.user_id, name, "", u.avatar_url) + "<div>" +
-        '<div class="adm-uname">' + (name ? escapeHtml(name) : '<span class="adm-pending">not signed in yet</span>') +
+        '<div class="adm-uname">' + (zk && name ? '<a href="' + escapeHtml(zk) + '" target="_blank" rel="noopener">' + nameHtml + "</a>" : nameHtml) +
+        (zk ? ' <span class="adm-badge-you adm-badge-eve">EVE</span>' : "") +
         (u.is_super_admin ? ' <span class="adm-badge-super">super-admin</span>' : "") +
         (you ? ' <span class="adm-badge-you">you</span>' : "") +
         (!u.can_lookup && !u.is_super_admin ? ' <span class="adm-badge-you">no lookup</span>' : "") +

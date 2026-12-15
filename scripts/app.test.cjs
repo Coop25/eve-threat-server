@@ -1228,3 +1228,22 @@ test("the first names report does not take the bar back from scoring", () => {
   ctx.onProgressEvent(JSON.stringify({ system_id: SYS, stage: "names", done: 250, total: 1738 }));
   assert.strictEqual(state.progress.get(SYS).stage, "names", "a real lookup report shows");
 });
+
+test("avatarImg accepts EVE portraits and rounds the size up to a size EVE serves", () => {
+  const url = "https://images.evetech.net/characters/2117654321/portrait";
+  assert.ok(app.avatarImg(url, 48).includes("portrait?size=64"));
+  assert.ok(app.avatarImg(url, 128).includes("size=128"));
+  assert.ok(app.avatarImg(url, 32).includes("size=32"));
+  assert.ok(app.avatarImg(url, 33).includes("size=64"));
+  assert.ok(app.avatarImg(url, 1000).includes("size=512"));
+  assert.ok(app.avatarImg(url).includes("size=64"));
+  assert.strictEqual(app.avatarImg("https://images.evetech.net/types/1/icon", 48), "");
+  assert.ok(app.avatarImg("https://cdn.discordapp.com/avatars/1/abc.png", 48).includes("abc.png?size=48"));
+});
+
+test("zkillCharacterURL links EVE users only", () => {
+  assert.strictEqual(app.zkillCharacterURL("eve:2117654321"), "https://zkillboard.com/character/2117654321/");
+  assert.strictEqual(app.zkillCharacterURL("200000000000000002"), "");
+  assert.strictEqual(app.zkillCharacterURL("eve:abc"), "");
+  assert.strictEqual(app.zkillCharacterURL(undefined), "");
+});
