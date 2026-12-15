@@ -57,6 +57,18 @@
           </div>
         </section>
 
+        <section class="block" aria-labelledby="lg-h">
+          <div class="block-h"><h2 id="lg-h">Linked logins</h2><span>any of these opens this account</span></div>
+          <div class="block-b">
+            <ul class="logins" id="logins" aria-label="Linked logins"></ul>
+            <div class="link-actions">
+              <form method="post" action="/auth/link/discord" class="inline" id="link-discord" hidden><button type="submit" class="btn">Link Discord</button></form>
+              <form method="post" action="/auth/link/eve" class="inline" id="link-eve" hidden><button type="submit" class="btn">Link EVE character</button></form>
+            </div>
+            <p class="hint">You sign in to the other login to prove it's yours. If that login already has its own account here, that account is merged into this one: its permissions, blue and watch list, desktop tokens and intel move here, and your settings here are kept.</p>
+          </div>
+        </section>
+
         <section class="block" aria-labelledby="ep-h">
           <div class="block-h"><h2 id="ep-h">Desktop app endpoint</h2><span>Read only</span></div>
           <div class="block-b">

@@ -72,6 +72,74 @@ function renderPermissions(perms) {
 }
 
 /**
+ * Rows of the linked logins list: the account's own login first. EVE names
+ * link to zKillboard; linked logins other than the current one get Unlink.
+ * @param {any[]} logins
+ * @returns {string}
+ */
+function renderLogins(logins) {
+  return (logins || [])
+    .map((l) => {
+      const eve = l.provider === "eve";
+      const name = escapeHtml(l.username || l.id);
+      const zk = eve ? zkillCharacterURL(l.id) : "";
+      const label = zk ? '<a href="' + escapeHtml(zk) + '" target="_blank" rel="noopener">' + name + "</a>" : name;
+      const tags =
+        '<span class="login-kind">' + (eve ? "EVE" : "Discord") + "</span>" +
+        (l.primary ? '<span class="login-tag">Main</span>' : "") +
+        (l.current ? '<span class="login-tag login-now">Signed in now</span>' : "");
+      const act = !l.primary && !l.current
+        ? '<button type="button" class="btn btn-ghost btn-sm" data-unlink="' + escapeHtml(l.id) + '">Unlink</button>'
+        : "";
+      return '<li class="login"><span class="login-name">' + label + "</span>" + tags + '<span class="login-act">' + act + "</span></li>";
+    })
+    .join("");
+}
+
+/**
+ * The notice for a ?linked= / ?link_error= return from a link round trip, or "".
+ * @param {string} search location.search
+ * @returns {{msg: string, error: boolean} | null}
+ */
+function linkNotice(search) {
+  const q = new URLSearchParams(search || "");
+  const linked = q.get("linked");
+  if (linked === "already") return { msg: "That login is already part of this account.", error: false };
+  if (linked) {
+    const what = linked === "eve" ? "EVE character" : "Discord account";
+    return { msg: q.get("merged") ? what + " linked, and its account merged into this one." : what + " linked.", error: false };
+  }
+  const err = q.get("link_error");
+  if (err === "removed") return { msg: "That login was removed by an admin and can't be linked. Ask an admin to add it again.", error: true };
+  if (err === "session") return { msg: "Linking stopped: you were signed in as someone else when it finished. Try again.", error: true };
+  if (err) return { msg: "Could not link that login. Try again.", error: true };
+  return null;
+}
+
+/** @param {any} me */
+function showLogins(me) {
+  byId("logins").innerHTML = renderLogins(me.logins);
+  for (const btn of Array.from(byId("logins").querySelectorAll("[data-unlink]"))) {
+    const id = btn.getAttribute("data-unlink") || "";
+    confirmButton(btn, "Click again to unlink", () => void unlinkLogin(id));
+  }
+  const p = me.link_providers || {};
+  byId("link-discord").hidden = !p.discord;
+  byId("link-eve").hidden = !p.eve;
+}
+
+/** @param {string} id */
+async function unlinkLogin(id) {
+  try {
+    await api("/api/me/logins/" + encodeURIComponent(id), { method: "DELETE" });
+    notify("Login unlinked.");
+    showLogins(await api("/api/me"));
+  } catch (e) {
+    notify("Could not unlink the login: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/**
  * @param {string} token
  * @param {string} name the name the token was created with
  */
@@ -165,17 +233,26 @@ async function startProfile() {
     const name = String(me.user.username || "");
     byId("who").textContent = name;
     byId("acct-name").textContent = name;
-    if (me.user.provider === "eve") {
+    const current = (me.logins || []).find((/** @type {any} */ l) => l.current);
+    if (current && current.provider === "eve") {
       byId("acct-via").textContent = "Signed in with EVE Online";
       // SVG elements have no .hidden property: set the attribute itself.
       byId("acct-via-icon").setAttribute("hidden", "");
       byId("acct-via-eve").removeAttribute("hidden");
+    }
+    if (me.user.provider === "eve") {
       byId("acct-provider").textContent = "EVE Online";
     }
     const initial = escapeHtml(name.slice(0, 1).toUpperCase());
     byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);
     byId("top-av").innerHTML = initial + avatarImg(me.user.avatar_url, 64);
     byId("perms").innerHTML = renderPermissions(me.permissions);
+    showLogins(me);
+    const ln = linkNotice(window.location.search);
+    if (ln) {
+      notify(ln.msg, ln.error);
+      history.replaceState(null, "", "/profile");
+    }
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
     byId("endpoint").value = (await api("/api/me/endpoint")).url;
     await loadTokens();

@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,7 +73,10 @@ type AuthConfig struct {
 
 // Session is the signed-in user for the current request.
 type Session struct {
+	// UserID is the account; LoginID is the login used to sign in (the
+	// account's own ID or one of its linked logins).
 	UserID         string
+	LoginID        string
 	Username       string
 	AvatarURL      string
 	CanLookup      bool
@@ -102,7 +106,9 @@ type loginProfile struct {
 }
 
 type sessionClaims struct {
-	Subject        string `json:"sub"`
+	Subject string `json:"sub"`
+	// Login is the login used, when it is not Subject itself (a linked login).
+	Login          string `json:"login,omitempty"`
 	Username       string `json:"username"`
 	AvatarURL      string `json:"avatar_url"`
 	SessionVersion int64  `json:"sv"`
@@ -135,6 +141,12 @@ type UserStore interface {
 	RecordAccessRequest(ctx context.Context, d store.DiscordUser) error
 	ListAccessRequests(ctx context.Context) ([]store.AccessRequest, error)
 	DismissAccessRequest(ctx context.Context, userID string) error
+	TouchLinkedLogin(ctx context.Context, d store.DiscordUser) (store.User, bool, error)
+	AccountForLogin(ctx context.Context, loginID string) (string, bool, error)
+	ListLogins(ctx context.Context, userID string) ([]store.Login, error)
+	AllLogins(ctx context.Context) (map[string][]store.Login, error)
+	LinkLogin(ctx context.Context, accountID string, d store.DiscordUser) (store.LinkResult, error)
+	UnlinkLogin(ctx context.Context, accountID, loginID string) error
 }
 
 func newAuthService(cfg AuthConfig, users UserStore) *authService {
@@ -195,6 +207,33 @@ func (a *authService) cookieSecure(r *http.Request) bool {
 }
 
 func (a *authService) isSuperAdmin(userID string) bool { return a.admins[userID] }
+
+// anySuperAdmin reports whether the account or any of its linked logins is a
+// configured super-admin.
+func (a *authService) anySuperAdmin(accountID string, logins []store.Login) bool {
+	if a.admins[accountID] {
+		return true
+	}
+	for _, l := range logins {
+		if a.admins[l.LoginID] {
+			return true
+		}
+	}
+	return false
+}
+
+// accountSuperAdmin is anySuperAdmin with the account's logins read from the
+// store (only when any super-admin is configured).
+func (a *authService) accountSuperAdmin(ctx context.Context, accountID string) (bool, error) {
+	if a.admins[accountID] || len(a.admins) == 0 {
+		return a.admins[accountID], nil
+	}
+	logins, err := a.users.ListLogins(ctx, accountID)
+	if err != nil {
+		return false, err
+	}
+	return a.anySuperAdmin(accountID, logins), nil
+}
 
 func (a *authService) loginURL(r *http.Request, state string) string {
 	v := url.Values{}
@@ -365,6 +404,19 @@ func (a *authService) parseToken(token string) (sessionClaims, bool) {
 // permissions.
 func (a *authService) completeLogin(ctx context.Context, p loginProfile) (token string, expires time.Time, u store.User, known bool, err error) {
 	name, avatar := p.Name, p.AvatarURL
+	// A linked login signs in as its account.
+	u, linked, err := a.users.TouchLinkedLogin(ctx, store.DiscordUser{ID: p.ID, Username: name, AvatarURL: avatar})
+	if err != nil {
+		return "", time.Time{}, u, false, err
+	}
+	if linked {
+		expires = time.Now().Add(a.cfg.SessionDuration)
+		token, err = a.issueToken(sessionClaims{
+			Subject: u.UserID, Login: p.ID, Username: u.Username, AvatarURL: u.AvatarURL,
+			SessionVersion: u.SessionVersion, IssuedAt: time.Now().Unix(), ExpiresAt: expires.Unix(),
+		})
+		return token, expires, u, true, err
+	}
 	// Super-admin permissions come from configuration, but a version-tracking
 	// row (no permissions of its own) lets logout and bumps revoke sessions.
 	if a.isSuperAdmin(p.ID) {
@@ -425,10 +477,26 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 	if err != nil {
 		return Session{}, false, fmt.Errorf("%w: %v", errSessionStore, err)
 	}
-	s := Session{UserID: c.Subject, Username: c.Username, AvatarURL: c.AvatarURL}
+	login := c.Login
+	if login == "" {
+		login = c.Subject
+	}
+	s := Session{UserID: c.Subject, LoginID: login, Username: c.Username, AvatarURL: c.AvatarURL}
+	superAdmin := a.isSuperAdmin(c.Subject)
 	if found {
 		if rec.SessionVersion <= 0 || rec.SessionVersion != c.SessionVersion {
 			return Session{}, false, nil
+		}
+		// A session through a linked login lasts only while the link does.
+		if login != c.Subject || len(a.admins) > 0 {
+			logins, err := a.users.ListLogins(r.Context(), c.Subject)
+			if err != nil {
+				return Session{}, false, fmt.Errorf("%w: %v", errSessionStore, err)
+			}
+			if login != c.Subject && !slices.ContainsFunc(logins, func(l store.Login) bool { return l.LoginID == login }) {
+				return Session{}, false, nil
+			}
+			superAdmin = a.anySuperAdmin(c.Subject, logins)
 		}
 		s.CanLookup, s.CanManageUsers = rec.CanLookup, rec.CanManageUsers
 		if rec.Username != "" {
@@ -440,7 +508,7 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 		// one holds a pre-row token that cannot be revoked.
 		return Session{}, false, nil
 	}
-	if a.isSuperAdmin(c.Subject) {
+	if superAdmin {
 		s.CanLookup, s.CanManageUsers, s.IsSuperAdmin = true, true, true
 	}
 	return s, true, nil

@@ -170,6 +170,26 @@ Removing a user signs them out everywhere, revokes their desktop tokens, ends
 channels they own and closes their open pages; they must be added again to
 return.
 
+#### Linked logins
+
+A user with access can tie their Discord account and any number of EVE
+characters to one account from **Profile → Linked logins**: **Link Discord**
+or **Link EVE character** runs that provider's sign-in, and the login is
+added to the account they are signed in to. After that, signing in with any
+of the account's logins opens the same account, with the same permissions,
+settings, blue and watch list, intel and desktop tokens. Linking uses the
+redirect URLs already registered with Discord and EVE; there is nothing new
+to set up.
+
+If the login being linked already has its own account here, that account is
+merged in: permissions are combined, the current account's settings are kept
+(the other's are used if it had none), lists, tokens, linked logins and
+personal intel move across, and an open channel moves too unless the
+current account already owns one (then it is ended). A login an admin
+removed cannot be linked; add it again first. Admins see each account's
+linked logins on the **Admin** page and can unlink them there.
+`ETS_SUPER_ADMIN_USER_IDS` may name any login of an account.
+
 ### 5. Desktop endpoint (eve-maj-preview)
 
 Each user sets up their own desktop app:

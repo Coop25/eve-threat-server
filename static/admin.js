@@ -138,7 +138,7 @@ function renderUsers(users, tokensByUser, meId, now) {
         (u.is_super_admin ? ' <span class="adm-badge-super">super-admin</span>' : "") +
         (you ? ' <span class="adm-badge-you">you</span>' : "") +
         (!u.can_lookup && !u.is_super_admin ? ' <span class="adm-badge-you">no lookup</span>' : "") +
-        '</div><div class="adm-uid">' + (zk && !name ? zkLink(zk, id) : id) + "</div></div></div>";
+        '</div><div class="adm-uid">' + (zk && !name ? zkLink(zk, id) : id) + "</div>" + renderLinkedLogins(u, label) + "</div></div>";
       const toks = (tokensByUser && tokensByUser[u.user_id]) || [];
       const tokenCell = toks.length
         ? '<div class="adm-tokens">' + toks.map((t) => {
@@ -168,6 +168,25 @@ function renderUsers(users, tokensByUser, meId, now) {
       );
     })
     .join("");
+}
+
+/**
+ * An account's linked logins (not its own), each with an unlink button.
+ * @param {any} u a user from /api/admin/users
+ * @param {string} label the account's display name
+ * @returns {string}
+ */
+function renderLinkedLogins(u, label) {
+  const linked = (u.logins || []).filter((/** @type {any} */ l) => !l.primary);
+  if (!linked.length) return "";
+  return '<div class="adm-logins"><span>also signs in as</span>' + linked.map((/** @type {any} */ l) => {
+    const eve = l.provider === "eve";
+    const name = escapeHtml(l.username || l.id);
+    const zk = eve ? zkillCharacterURL(l.id) : "";
+    return '<span class="adm-tok"><b>' + (zk ? zkLink(zk, name) : name) + "</b><span>" + (eve ? "EVE" : "Discord") + "</span>" +
+      '<button type="button" data-unlink-login="' + escapeHtml(l.id) + '" data-account="' + escapeHtml(u.user_id) +
+      '" aria-label="Unlink ' + name + " from " + escapeHtml(label) + '" title="Unlink">×</button></span>';
+  }).join("") + "</div>";
 }
 
 /**
@@ -689,6 +708,23 @@ function wireUserActions(root) {
   for (const btn of Array.from(root.querySelectorAll("[data-revoke-token]"))) {
     confirmButton(btn, "Click again to revoke", () => void revokeUserToken(btn.dataset.revokeToken || ""));
   }
+  for (const btn of Array.from(root.querySelectorAll("[data-unlink-login]"))) {
+    confirmButton(btn, "Click again to unlink", () => void unlinkUserLogin(btn.dataset.account || "", btn.dataset.unlinkLogin || ""));
+  }
+}
+
+/**
+ * @param {string} account
+ * @param {string} login
+ */
+async function unlinkUserLogin(account, login) {
+  try {
+    await api("/api/admin/users/" + encodeURIComponent(account) + "/logins/" + encodeURIComponent(login), { method: "DELETE" });
+    notify("Login unlinked.");
+  } catch (e) {
+    notify("Could not unlink the login: " + /** @type {Error} */ (e).message, true);
+  }
+  await loadUsers();
 }
 
 /** @param {{querySelectorAll: (sel: string) => ArrayLike<any>}} root */

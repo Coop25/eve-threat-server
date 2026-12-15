@@ -235,40 +235,48 @@ func (s *Store) LinkLogin(ctx context.Context, accountID string, d DiscordUser) 
 // mergeAccount moves account b into account a inside tx and deletes b. b's own
 // ID becomes a linked login of a. It returns the users of a channel it ended.
 func mergeAccount(ctx context.Context, tx pgx.Tx, a, b string) ([]string, error) {
-	steps := []struct{ what, sql string }{
+	// Each step takes $1 = a and $2 = b, except the onlyB ones ($1 = b).
+	steps := []struct {
+		what, sql string
+		onlyB     bool
+	}{
 		{"combine permissions", `
 			UPDATE app_users x SET can_lookup = x.can_lookup OR y.can_lookup,
 				can_manage_users = x.can_manage_users OR y.can_manage_users, updated_at = NOW()
-			FROM app_users y WHERE x.user_id = $1 AND y.user_id = $2`},
+			FROM app_users y WHERE x.user_id = $1 AND y.user_id = $2`, false},
 		{"move settings", `
 			UPDATE user_settings SET user_id = $1
-			WHERE user_id = $2 AND NOT EXISTS (SELECT 1 FROM user_settings WHERE user_id = $1)`},
-		{"drop settings", `DELETE FROM user_settings WHERE user_id = $2 AND $1::text IS NOT NULL`},
+			WHERE user_id = $2 AND NOT EXISTS (SELECT 1 FROM user_settings WHERE user_id = $1)`, false},
+		{"drop settings", `DELETE FROM user_settings WHERE user_id = $1`, true},
 		{"move standings", `
 			UPDATE standings s SET owner_user_id = $1
 			WHERE s.owner_user_id = $2 AND NOT EXISTS (
 				SELECT 1 FROM standings x
-				WHERE x.owner_user_id = $1 AND x.kind = s.kind AND x.entity_id = s.entity_id)`},
-		{"move tokens", `UPDATE api_tokens SET user_id = $1 WHERE user_id = $2`},
-		{"move logins", `UPDATE user_logins SET user_id = $1 WHERE user_id = $2`},
+				WHERE x.owner_user_id = $1 AND x.kind = s.kind AND x.entity_id = s.entity_id)`, false},
+		{"move tokens", `UPDATE api_tokens SET user_id = $1 WHERE user_id = $2`, false},
+		{"move logins", `UPDATE user_logins SET user_id = $1 WHERE user_id = $2`, false},
 		{"keep the absorbed ID as a login", `
 			INSERT INTO user_logins (login_id, user_id, username, avatar_url, linked_at, last_used_at)
 			SELECT user_id, $1, username, avatar_url, NOW(), last_active_at FROM app_users WHERE user_id = $2
-			ON CONFLICT (login_id) DO NOTHING`},
+			ON CONFLICT (login_id) DO NOTHING`, false},
 		{"move ended channels", `
 			UPDATE intel_sessions SET owner_user_id = $1
-			WHERE owner_user_id = $2 AND shared AND ended_at IS NOT NULL`},
+			WHERE owner_user_id = $2 AND shared AND ended_at IS NOT NULL`, false},
 		{"move open channel", `
 			UPDATE intel_sessions SET owner_user_id = $1
 			WHERE owner_user_id = $2 AND shared AND ended_at IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM intel_sessions WHERE owner_user_id = $1 AND shared AND ended_at IS NULL)`},
+			  AND NOT EXISTS (SELECT 1 FROM intel_sessions WHERE owner_user_id = $1 AND shared AND ended_at IS NULL)`, false},
 		{"move membership", `
 			UPDATE intel_session_members SET user_id = $1
-			WHERE user_id = $2 AND NOT EXISTS (SELECT 1 FROM intel_session_members WHERE user_id = $1)`},
-		{"drop membership", `DELETE FROM intel_session_members WHERE user_id = $2 AND $1::text IS NOT NULL`},
+			WHERE user_id = $2 AND NOT EXISTS (SELECT 1 FROM intel_session_members WHERE user_id = $1)`, false},
+		{"drop membership", `DELETE FROM intel_session_members WHERE user_id = $1`, true},
 	}
 	for _, st := range steps {
-		if _, err := tx.Exec(ctx, st.sql, a, b); err != nil {
+		args := []any{a, b}
+		if st.onlyB {
+			args = []any{b}
+		}
+		if _, err := tx.Exec(ctx, st.sql, args...); err != nil {
 			return nil, fmt.Errorf("merge account: %s: %w", st.what, err)
 		}
 	}
