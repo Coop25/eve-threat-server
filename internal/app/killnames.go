@@ -47,11 +47,11 @@ func (n *killNamer) Name(ctx context.Context, kms []killmail.Killmail) []killfee
 	}
 	charNames, err := n.names.CharacterNames(ctx, chars)
 	if err != nil {
-		log.Printf("kill feed: character names: %v", err)
+		log.Printf("kill names: character names: %v", err)
 	}
 	entityNames, err := n.names.EntityNames(ctx, entities)
 	if err != nil {
-		log.Printf("kill feed: corporation names: %v", err)
+		log.Printf("kill names: corporation/alliance names: %v", err)
 	}
 	snap := n.snap()
 	out := make([]killfeed.Kill, len(kms))

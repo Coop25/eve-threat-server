@@ -135,10 +135,12 @@ func (h *staticHolder) ShipGroup(typeID int32) (int32, bool)    { return h.Load(
 func (h *staticHolder) ShipCategory(typeID int32) (int32, bool) { return h.Load().ShipCategory(typeID) }
 
 // staticWait is how long refreshStatic sleeps before the next attempt: the
-// short retry while there is no static data or the map still lacks system
-// coordinates, otherwise the daily reload.
-func staticWait(hasData, coordsMissing bool) time.Duration {
-	if !hasData || coordsMissing {
+// short retry while there is no static data, or the map lacks system
+// coordinates and the last load failed; otherwise the daily reload. Missing
+// coordinates after a successful load mean the archive has none, which a
+// retry will not fix.
+func staticWait(hasData, coordsMissing, loadFailed bool) time.Duration {
+	if !hasData || (coordsMissing && loadFailed) {
 		return staticRetry
 	}
 	return staticEvery
@@ -149,6 +151,7 @@ func staticWait(hasData, coordsMissing bool) time.Duration {
 // the database has no static data at all it retries every few minutes.
 func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHolder, setSnap func(*staticdata.Snapshot)) error {
 	httpc := externalClient(staticHTTPTimeout)
+	warnedNoCoords := false
 	for {
 		err := staticdata.Load(ctx, httpc, url, st)
 		if err == nil {
@@ -169,9 +172,14 @@ func refreshStatic(ctx context.Context, st *store.Store, url string, h *staticHo
 			log.Printf("could not check map coordinates, treating them as missing: %v", merr)
 			missing = true
 		}
-		wait := staticWait(h.hasData(), missing)
+		wait := staticWait(h.hasData(), missing, err != nil)
 		if h.hasData() && missing {
-			log.Printf("map coordinates not loaded yet; retrying static data in %s", wait)
+			if err != nil {
+				log.Printf("map coordinates not loaded yet; retrying static data in %s", wait)
+			} else if !warnedNoCoords {
+				warnedNoCoords = true
+				log.Printf("WARN: the static archive has no 2D system positions; the galaxy map stays unavailable. Retrying with the daily reload")
+			}
 		}
 		if err := sleep(ctx, wait); err != nil {
 			return err

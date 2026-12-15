@@ -5,5 +5,7 @@ CREATE TABLE IF NOT EXISTS regions (
     name      TEXT NOT NULL
 );
 
--- Force a static-data reload so existing installs pick up positions and regions.
-DELETE FROM static_meta WHERE key = 'build';
+-- Force a static-data reload (the build no longer matches EVE Ref's) so
+-- existing installs pick up positions and regions, while the old data stays
+-- in use meanwhile.
+UPDATE static_meta SET value = value || '+map' WHERE key = 'build';
