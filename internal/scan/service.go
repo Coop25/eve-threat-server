@@ -24,8 +24,7 @@ const (
 	// unlimitedWindow stands in for a Window of zero (no limit): the retention.
 	unlimitedWindow = 365 * 24 * time.Hour
 	// LookupChunk is how many unknown names are looked up at ESI at a time
-	// (Stream.Run scores each chunk; CardWithProgress sends a partial card
-	// after each).
+	// (Stream.Run scores each chunk as it returns).
 	LookupChunk = 250
 	// BatchSize is how many capsuleers a Stream scores per batch.
 	BatchSize = 100
@@ -37,19 +36,11 @@ type NameResolver interface {
 	// Cached returns what the name cache knows, without calling ESI: the
 	// characters found and the names it has not seen.
 	Cached(ctx context.Context, names []string) ([]store.Character, []string, error)
-	// ResolveWithProgress is Resolve reporting names checked at ESI so far
-	// out of the names that needed it.
-	ResolveWithProgress(ctx context.Context, names []string, onProgress func(done, total int)) ([]store.Character, []string, error)
 }
 
-// Progress stages reported by CardWithProgress (StageNames also names
-// Stream.Run's onLookup progress).
-const (
-	// StageNames: looking up names the server has not seen (done/total).
-	StageNames = "names"
-	// StageHistory: loading and scoring the kill history (0/0).
-	StageHistory = "history"
-)
+// StageNames is the progress stage of Stream.Run's onLookup: looking up
+// names the server has not seen (done/total).
+const StageNames = "names"
 
 // CachedIDs returns the character IDs the name cache knows for names, by
 // lower-cased name, without calling ESI.
@@ -88,8 +79,8 @@ func NewService(r NameResolver, st *store.Store, snap *staticdata.Snapshot, now 
 	return s
 }
 
-// SetOnCardScored sets a function told how long each full card (Card or
-// CardWithProgress, not QuickCard) took, name lookup included.
+// SetOnCardScored sets a function told how long each scan scored to the end
+// (a Stream's Run) took, name lookup included.
 func (s *Service) SetOnCardScored(f func(d time.Duration)) { s.onScored.Store(&f) }
 
 // SetSnapshot swaps in a refreshed static data snapshot.
@@ -106,11 +97,6 @@ type Card struct {
 	Unresolved []string      `json:"unresolved"`
 	Watch      Watch         `json:"watch"` // IDs on this card, for live re-scoring
 	Hash       string        `json:"hash"`  // sha256 of verdict+rows, to detect changes
-	// Partial marks a card scored from the name cache only (QuickCard); the
-	// final card follows.
-	Partial bool `json:"partial"`
-	// Pending are the names still being looked up on a partial card.
-	Pending []string `json:"pending,omitempty"`
 	// Compared is set when the live hub compared this scan with the
 	// system's previous live scan; Arrived and Left are the difference
 	// (Arrived as pasted, in scan order). The service leaves them empty.
@@ -137,9 +123,6 @@ type Row struct {
 	// system by it.
 	Key string `json:"key"`
 	threat.PilotScore
-	// Pending marks a name still being looked up (partial cards only): it is
-	// neither resolved nor unresolved yet, and not scored.
-	Pending          bool   `json:"pending"`
 	CorpName         string `json:"corp_name"`
 	AllianceName     string `json:"alliance_name"`
 	ZkillURL         string `json:"zkill_url"`
@@ -165,20 +148,13 @@ type Watch struct {
 
 // Card resolves the names (cached affiliations as they are), loads their
 // kills and scores them: a Stream run to the end, one row per distinct name.
-// systemID 0 means the system is unknown. It logs its timings at debug level
-// (re-scores call it). An error is a *ScanError.
+// systemID 0 means the system is unknown. An error is a *ScanError.
 func (s *Service) Card(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
-	start := time.Now()
 	st := s.NewStream(names, systemID, set, nil)
 	if err := st.Run(ctx, nil, nil); err != nil {
 		return Card{}, err
 	}
-	card := st.Snapshot()
-	if f := s.onScored.Load(); f != nil && *f != nil {
-		(*f)(time.Since(start))
-	}
-	logScored(ctx, slog.LevelDebug, len(names), st.cachedN, st.esiFound, st.resolveTook, st.took)
-	return card, nil
+	return st.Snapshot(), nil
 }
 
 // logScored logs one line with a scored card's counts and timings (no names).
@@ -190,128 +166,8 @@ func logScored(ctx context.Context, level slog.Level, names, cached, esiResolved
 		"scoring", t.scoring.Round(time.Millisecond))
 }
 
-// CardWithProgress scores the names unstreamed (every name re-resolved, one
-// row per name as pasted), reporting its stages: StageNames with the names
-// looked up at ESI so far (only when some names needed ESI), then
-// StageHistory before the kill query. A nil onProgress is allowed. With
-// onPartial set, a big local's unknown names are looked up LookupChunk at a
-// time and onPartial gets a partial card (like QuickCard's) after each chunk
-// but the last, so the page fills in while the rest is looked up. It logs
-// one info line with the counts and timings (no names).
-func (s *Service) CardWithProgress(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card)) (Card, error) {
-	start := time.Now()
-	needESI := 0
-	var kc *killCache
-	var found []store.Character
-	var err error
-	if onPartial != nil {
-		kc = &killCache{have: map[int64]bool{}}
-		found, needESI, err = s.resolveInChunks(ctx, names, systemID, set, onProgress, onPartial, kc)
-	} else {
-		found, _, err = s.r.ResolveWithProgress(ctx, names, func(done, total int) {
-			needESI = total
-			if onProgress != nil {
-				onProgress(StageNames, done, total)
-			}
-		})
-	}
-	if err != nil {
-		return Card{}, fmt.Errorf("resolve names: %w", err)
-	}
-	resolveTook := time.Since(start)
-	if onProgress != nil {
-		onProgress(StageHistory, 0, 0)
-	}
-	card, t, err := s.build(ctx, names, systemID, set, found, nil, kc)
-	if err != nil {
-		return Card{}, err
-	}
-	if f := s.onScored.Load(); f != nil && *f != nil {
-		(*f)(time.Since(start))
-	}
-	cached := distinctNames(names) - needESI
-	logScored(ctx, slog.LevelInfo, len(names), cached, len(found)-cached, resolveTook, t)
-	return card, nil
-}
-
-// QuickCard is Card from the name cache alone, with no ESI call: names the
-// cache does not know are pending rows (listed in Pending, not in
-// Unresolved) and the verdict is built from the known capsuleers only. The
-// card is marked Partial.
-func (s *Service) QuickCard(ctx context.Context, names []string, systemID int32, set threat.Settings) (Card, error) {
-	found, missing, err := s.r.Cached(ctx, names)
-	if err != nil {
-		return Card{}, fmt.Errorf("cached names: %w", err)
-	}
-	pending := make(map[string]bool, len(missing))
-	for _, n := range missing {
-		pending[strings.ToLower(n)] = true
-	}
-	card, _, err := s.build(ctx, names, systemID, set, found, pending, nil)
-	if err != nil {
-		return Card{}, err
-	}
-	card.Partial = true
-	return card, nil
-}
-
-// resolveInChunks resolves names like ResolveWithProgress, but looks the
-// names the cache does not know up LookupChunk at a time, reporting
-// StageNames after each chunk and sending onPartial a partial card scored
-// with the names known so far (the rest pending). It returns the characters
-// found and how many names needed ESI.
-func (s *Service) resolveInChunks(ctx context.Context, names []string, systemID int32, set threat.Settings, onProgress func(stage string, done, total int), onPartial func(Card), kc *killCache) ([]store.Character, int, error) {
-	known, missing, err := s.r.Cached(ctx, names)
-	if err != nil {
-		return nil, 0, err
-	}
-	report := func(done, total int) {
-		if onProgress != nil {
-			onProgress(StageNames, done, total)
-		}
-	}
-	if len(missing) <= LookupChunk {
-		// One lookup is as fast as it gets: no partial cards.
-		found, _, err := s.r.ResolveWithProgress(ctx, names, report)
-		return found, len(missing), err
-	}
-	pending := make(map[string]bool, len(missing))
-	for _, n := range missing {
-		pending[strings.ToLower(n)] = true
-	}
-	for start := 0; start < len(missing); start += LookupChunk {
-		end := min(start+LookupChunk, len(missing))
-		got, _, err := s.r.Resolve(ctx, missing[start:end])
-		if err != nil {
-			return nil, 0, err
-		}
-		known = append(known, got...)
-		for _, n := range missing[start:end] {
-			delete(pending, strings.ToLower(n))
-		}
-		report(end, len(missing))
-		if end == len(missing) {
-			break
-		}
-		card, _, err := s.build(ctx, names, systemID, set, known, pending, kc)
-		if err != nil {
-			return nil, 0, err
-		}
-		card.Partial = true
-		onPartial(card)
-	}
-	// The names found so far again, to refresh the cached ones' stale
-	// corporations and alliances (the new ones are fresh: no ESI call).
-	knownNames := make([]string, len(known))
-	for i, c := range known {
-		knownNames[i] = c.Name
-	}
-	found, _, err := s.r.Resolve(ctx, knownNames)
-	return found, len(missing), err
-}
-
-// killCache keeps the kills already loaded for one card's characters, so the
-// partial cards of a chunked lookup only query the newly found ones.
+// killCache keeps the kills already loaded for one stream's characters, so
+// each batch only queries the newly found ones.
 type killCache struct {
 	have  map[int64]bool
 	kills []store.AttackerKill
@@ -350,14 +206,6 @@ func (s *Service) attackerKills(ctx context.Context, kc *killCache, ids []int64,
 		}
 	}
 	return out, nil
-}
-
-func distinctNames(names []string) int {
-	seen := make(map[string]bool, len(names))
-	for _, n := range names {
-		seen[strings.ToLower(n)] = true
-	}
-	return len(seen)
 }
 
 // buildTimings are how long build's main steps took.
@@ -503,7 +351,7 @@ func (e *scoreEnv) score(pilots []threat.PilotInput, isPending []bool, nPending 
 	res.Verdict.LabelWarning = labelWarning(e.labels, aks, e.spaceOf, e.set.IncludePadding)
 	rows := make([]Row, len(pilots))
 	for i, p := range pilots {
-		row := Row{Key: strings.ToLower(p.Name), PilotScore: res.Pilots[i], Pending: isPending[i]}
+		row := Row{Key: strings.ToLower(p.Name), PilotScore: res.Pilots[i]}
 		if p.Resolved {
 			row.ZkillURL = zkillURL("character", p.CharacterID)
 			row.CorporationID, row.AllianceID = p.CorporationID, p.AllianceID
@@ -544,10 +392,10 @@ func (w *watchList) add(p threat.PilotInput) {
 	}
 }
 
-// build scores the names given the resolved characters. Names in pending
-// (lowercased) become pending rows: not scored, not unresolved. kc, when
-// set, reuses kills already loaded for this card.
-func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, pending map[string]bool, kc *killCache) (Card, buildTimings, error) {
+// build scores the names given the resolved characters, unstreamed (one row
+// per name as pasted): the reference a streamed card is tested against. kc,
+// when set, reuses kills already loaded for this card.
+func (s *Service) build(ctx context.Context, names []string, systemID int32, set threat.Settings, found []store.Character, kc *killCache) (Card, buildTimings, error) {
 	var t buildTimings
 	card := s.header(systemID)
 	env := s.newScoreEnv(systemID, card.Space, set)
@@ -559,17 +407,10 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 
 	watch := newWatchList()
 	pilots := make([]threat.PilotInput, 0, len(names))
-	isPending := make([]bool, len(names))
-	for i, n := range names {
-		lower := strings.ToLower(n)
-		c, ok := byLower[lower]
+	for _, n := range names {
+		c, ok := byLower[strings.ToLower(n)]
 		if !ok {
-			if pending[lower] {
-				isPending[i] = true
-				card.Pending = append(card.Pending, n)
-			} else {
-				card.Unresolved = append(card.Unresolved, n)
-			}
+			card.Unresolved = append(card.Unresolved, n)
 			pilots = append(pilots, threat.PilotInput{Name: n})
 			continue
 		}
@@ -604,7 +445,7 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	if err := s.loadHoles(ctx, &env, &t); err != nil {
 		return Card{}, t, err
 	}
-	card.Result, card.Rows = env.score(pilots, isPending, len(card.Pending), aks, ent)
+	card.Result, card.Rows = env.score(pilots, make([]bool, len(pilots)), 0, aks, ent)
 	card.Hash, err = hashCard(card.Result.Verdict, card.Rows)
 	if err != nil {
 		return Card{}, t, err

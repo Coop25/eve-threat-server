@@ -300,8 +300,8 @@ func TestAppStartsAndServes(t *testing.T) {
 			switch {
 			case strings.HasPrefix(line, "event: "):
 				event = strings.TrimPrefix(line, "event: ")
-			case strings.HasPrefix(line, "data: ") && event == "card" && !strings.Contains(line, `"partial":true`):
-				// Final cards only: a new scan's partial card comes first.
+			case strings.HasPrefix(line, "data: ") && (event == "card_start" || event == "card_rows"):
+				// A new scan's card opens, then its rows come in batches.
 				cards <- strings.TrimPrefix(line, "data: ")
 			}
 		}
@@ -323,26 +323,32 @@ func TestAppStartsAndServes(t *testing.T) {
 		t.Fatalf("POST /api/scans = %d %s", presp.StatusCode, body)
 	}
 
-	select {
-	case data := <-cards:
-		var ev struct {
-			Card struct {
-				SystemName string `json:"system_name"`
-				Rows       []struct {
-					CharacterID int64 `json:"character_id"`
-					Kills       int   `json:"kills"`
-				} `json:"rows"`
-			} `json:"card"`
+	next := func(what string) string {
+		select {
+		case data := <-cards:
+			return data
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no %s on the stream", what)
 		}
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			t.Fatalf("card %s: %v", data, err)
-		}
-		if ev.Card.SystemName != "Beta" || len(ev.Card.Rows) != 1 ||
-			ev.Card.Rows[0].CharacterID != smokeAttacker || ev.Card.Rows[0].Kills != 1 {
-			t.Fatalf("card = %s, want Beta with %s (id %d) on 1 kill", data, smokePilot, smokeAttacker)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no card on the stream")
+		return ""
+	}
+	var start struct {
+		Card struct {
+			SystemName string `json:"system_name"`
+		} `json:"card"`
+	}
+	if data := next("card_start"); json.Unmarshal([]byte(data), &start) != nil || start.Card.SystemName != "Beta" {
+		t.Fatalf("card_start = %s, want Beta", data)
+	}
+	var rows struct {
+		Rows []struct {
+			CharacterID int64 `json:"character_id"`
+			Kills       int   `json:"kills"`
+		} `json:"rows"`
+	}
+	if data := next("card_rows"); json.Unmarshal([]byte(data), &rows) != nil || len(rows.Rows) != 1 ||
+		rows.Rows[0].CharacterID != smokeAttacker || rows.Rows[0].Kills != 1 {
+		t.Fatalf("card_rows = %s, want %s (id %d) on 1 kill", data, smokePilot, smokeAttacker)
 	}
 	closeStream()
 	stop()

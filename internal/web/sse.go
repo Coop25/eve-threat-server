@@ -10,6 +10,7 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/threat"
 )
 
 // pingInterval keeps idle streams (and proxies) alive.
@@ -26,13 +27,19 @@ type streamScanJSON struct {
 }
 
 // streamEventJSON is an event's data. "card" has system_id, raised, card
-// (scan.Card's snake_case JSON) and scan; "card_expired" has system_id;
-// "session_changed" carries nothing useful.
+// (scan.Card's snake_case JSON) and scan; "card_start", "card_rows",
+// "card_done" and "scan_failed" carry the live.Event fields they set;
+// "card_expired" has system_id; "session_changed" carries nothing useful.
 type streamEventJSON struct {
 	SystemID int32           `json:"system_id"`
 	Raised   bool            `json:"raised,omitempty"`
 	Card     *scan.Card      `json:"card,omitempty"`
 	Scan     *streamScanJSON `json:"scan,omitempty"`
+	Rows     []scan.Row      `json:"rows,omitempty"`
+	Result   *threat.Result  `json:"result,omitempty"`
+	Scored   int             `json:"scored,omitempty"`
+	Total    int             `json:"total,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
 }
 
 // streamProgressJSON is a "scan_progress" event's data: a new scan of the
@@ -146,7 +153,8 @@ func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]st
 	if ev.Type == live.EventScanProgress {
 		return streamProgressJSON{SystemID: ev.SystemID, Stage: ev.Stage, Done: ev.Done, Total: ev.Total}
 	}
-	out := streamEventJSON{SystemID: ev.SystemID, Raised: ev.Raised, Card: ev.Card}
+	out := streamEventJSON{SystemID: ev.SystemID, Raised: ev.Raised, Card: ev.Card,
+		Rows: ev.Rows, Result: ev.Result, Scored: ev.Scored, Total: ev.Total, Reason: ev.Reason}
 	if ev.Scan == nil {
 		return out
 	}

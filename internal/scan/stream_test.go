@@ -58,7 +58,7 @@ func unstreamedCard(t *testing.T, svc *Service, names []string, set threat.Setti
 	if err != nil {
 		t.Fatal(err)
 	}
-	card, _, err := svc.build(context.Background(), names, sysJita, set, found, nil, nil)
+	card, _, err := svc.build(context.Background(), names, sysJita, set, found, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,9 +283,9 @@ func TestStreamFloorNeverLowersVerdict(t *testing.T) {
 	}
 }
 
-// cachingResolver is progressResolver whose Resolve fails with err when set.
+// cachingResolver is partCachedResolver whose Resolve fails with err when set.
 type cachingResolver struct {
-	progressResolver
+	partCachedResolver
 	err error
 }
 
@@ -293,7 +293,7 @@ func (c cachingResolver) Resolve(ctx context.Context, names []string) ([]store.C
 	if c.err != nil {
 		return nil, nil, c.err
 	}
-	return c.progressResolver.Resolve(ctx, names)
+	return c.partCachedResolver.Resolve(ctx, names)
 }
 
 // newCachingStreamEnv is newStreamEnv with a name cache holding only cached.
@@ -304,7 +304,7 @@ func newCachingStreamEnv(t *testing.T, cached []string, resolveErr error) *Servi
 	for _, n := range cached {
 		c[strings.ToLower(n)] = true
 	}
-	svc.r = cachingResolver{progressResolver{streamResolver(), c}, resolveErr}
+	svc.r = cachingResolver{partCachedResolver{streamResolver(), c}, resolveErr}
 	return svc
 }
 
@@ -389,7 +389,7 @@ func TestStreamLooksUpInChunks(t *testing.T) {
 			chars[strings.ToLower(n)] = store.Character{ID: int64(20000 + i), Name: n}
 		}
 	}
-	svc.r = cachingResolver{progressResolver{fakeResolver{chars}, map[string]bool{}}, nil}
+	svc.r = cachingResolver{partCachedResolver{fakeResolver{chars}, map[string]bool{}}, nil}
 	stream := svc.NewStream(names, sysJita, threat.DefaultSettings(), nil)
 	var lookups []string
 	if err := stream.Run(context.Background(), nil, func(done, total int) {

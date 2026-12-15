@@ -134,23 +134,15 @@ func TestLateSubscriberGetsDiff(t *testing.T) {
 	}
 }
 
-func TestPartialCardCarriesDiff(t *testing.T) {
+func TestCardStartCarriesDiff(t *testing.T) {
 	h, _, _ := newTestHub(t)
 	s := h.Subscribe("S", viewer("ua"), nil)
 	h.PublishScan(context.Background(), scanOf("S", sysTama, t0, "Bob"))
 	next(t, s)
 	h.PublishScan(context.Background(), scanOf("S", sysTama, t0.Add(time.Minute), "Alice"))
-	for {
-		ev := nextAny(t, s)
-		if ev.Card != nil && ev.Card.Partial {
-			if fmt.Sprint(ev.Card.Arrived) != "[Alice]" {
-				t.Fatalf("partial: %v", ev.Card.Arrived)
-			}
-			return
-		}
-		if ev.Card != nil {
-			t.Fatal("no partial card sent for this scan")
-		}
+	ev := nextAny(t, s)
+	if ev.Type != EventCardStart || !ev.Card.Compared || fmt.Sprint(ev.Card.Arrived) != "[Alice]" || leftNames(ev.Card) != "[Bob:1]" {
+		t.Fatalf("card_start = %+v", ev)
 	}
 }
 

@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
 	"strings"
@@ -24,8 +25,9 @@ const (
 	subscriptionBuffer = 64
 	// expiryInterval is how often faded cards are removed.
 	expiryInterval = 30 * time.Second
-	// scoreTimeout bounds a background re-score.
-	scoreTimeout = 30 * time.Second
+	// scoreTimeout bounds a background re-score, and a page's own run of a
+	// card no view had for its settings.
+	scoreTimeout = 2 * time.Minute
 	// progressInterval is the least time between a scan's progress events
 	// within one stage; a stage's last report and a new stage always go out.
 	progressInterval = 250 * time.Millisecond
@@ -33,7 +35,20 @@ const (
 
 // Event types.
 const (
-	EventCard           = "card"
+	// EventCard is a whole card: the snapshot a page gets when it connects.
+	EventCard = "card"
+	// EventCardStart opens a new scan's card: Card is the header with the
+	// scan difference and Total, Scan the scan.
+	EventCardStart = "card_start"
+	// EventCardRows is a batch: Rows new or changed since the last batch,
+	// Result the verdict and groups so far, Scored of Total; Raised.
+	EventCardRows = "card_rows"
+	// EventCardDone finishes a card (or a re-score that changed it): Result,
+	// and Card without rows (Unresolved, Watch, Hash); Raised.
+	EventCardDone = "card_done"
+	// EventScanFailed: the scan stopped (Reason); the card keeps its rows.
+	EventScanFailed = "scan_failed"
+
 	EventCardExpired    = "card_expired"
 	EventSessionChanged = "session_changed"
 	EventMembersChanged = "members_changed"
@@ -43,15 +58,22 @@ const (
 	EventListsChanged = "lists_changed"
 )
 
-// CardSource scores a card; *scan.Service satisfies it.
-type CardSource interface {
-	Card(ctx context.Context, names []string, systemID int32, s threat.Settings) (scan.Card, error)
-	// QuickCard scores a partial card from the name cache alone.
-	QuickCard(ctx context.Context, names []string, systemID int32, s threat.Settings) (scan.Card, error)
-	// CardWithProgress is Card reporting its stages (scan.StageNames,
-	// scan.StageHistory) and, with onPartial set, partial cards while a big
-	// local's names are looked up.
-	CardWithProgress(ctx context.Context, names []string, systemID int32, s threat.Settings, onProgress func(stage string, done, total int), onPartial func(scan.Card)) (scan.Card, error)
+// Scorer makes the streams that score cards; *scan.Service does, through
+// an adapter (NewStream returns a *scan.Stream).
+type Scorer interface {
+	NewStream(names []string, systemID int32, set threat.Settings, base *scan.Card) CardStream
+	// CachedIDs returns the character IDs the name cache knows, by
+	// lower-cased name.
+	CachedIDs(ctx context.Context, names []string) (map[string]int64, error)
+}
+
+// CardStream scores one scan for one settings; *scan.Stream satisfies it.
+type CardStream interface {
+	Header() scan.Card
+	Run(ctx context.Context, emit func(scan.Update), onLookup func(done, total int)) error
+	Refresh(ctx context.Context, chars, corps, allies []int64, all bool) (scan.Update, bool, error)
+	Snapshot() scan.Card
+	Watch() scan.Watch
 }
 
 // Clock makes time and waiting injectable (same shape as ingest.Clock).
@@ -69,18 +91,22 @@ type Viewer struct {
 	Epoch    uint64
 }
 
-// Event is pushed to a subscription. Card and Scan are set for "card"
-// events; Scan is the scan the card was built from. Stage, Done and Total
-// are set for "scan_progress" events.
+// Event is pushed to a subscription; see the event types for what each
+// carries. Scan is the scan the card was built from. Stage, Done and Total
+// are set for "scan_progress" events (Total also counts a card's names).
 type Event struct {
-	Type     string      `json:"type"` // "card", "card_expired", "session_changed", "scan_progress"
-	SystemID int32       `json:"system_id"`
-	Card     *scan.Card  `json:"card,omitempty"`
-	Scan     *store.Scan `json:"scan,omitempty"`
-	Raised   bool        `json:"raised"` // the viewer's verdict level for this system went up
-	Stage    string      `json:"stage,omitempty"`
-	Done     int         `json:"done,omitempty"`
-	Total    int         `json:"total,omitempty"`
+	Type     string         `json:"type"`
+	SystemID int32          `json:"system_id"`
+	Card     *scan.Card     `json:"card,omitempty"`
+	Scan     *store.Scan    `json:"scan,omitempty"`
+	Raised   bool           `json:"raised"` // the viewer's verdict level for this system went up
+	Stage    string         `json:"stage,omitempty"`
+	Done     int            `json:"done,omitempty"`
+	Total    int            `json:"total,omitempty"`
+	Rows     []scan.Row     `json:"rows,omitempty"`
+	Result   *threat.Result `json:"result,omitempty"`
+	Scored   int            `json:"scored,omitempty"`
+	Reason   string         `json:"reason,omitempty"`
 }
 
 // Subscription is one open page. Read Events until it is closed.
@@ -95,13 +121,24 @@ type Subscription struct {
 }
 
 type shown struct {
-	gen  uint64
-	seq  uint64 // entry.seq of the scoring that produced it
-	hash string
-	// level is the verdict of the last final (not partial) card sent, which
-	// "raised" compares against; final is false until one was sent.
+	gen uint64
+	// done: the page has this generation's finished card (or its failure).
+	done bool
+	// level is the verdict "raised" compares against: the last finished
+	// card's, or a higher one a scan already raised to; final is false until
+	// the page got a finished card of the system.
 	level threat.VerdictLevel
 	final bool
+}
+
+// raise reports whether a verdict of level raises the page's card of the
+// system and, if so, takes it as the level to compare against.
+func (sh *shown) raise(level threat.VerdictLevel) bool {
+	if !sh.final || threat.Rank(level) <= threat.Rank(sh.level) {
+		return false
+	}
+	sh.level = level
+	return true
 }
 
 // Events returns the event channel. It is closed when the subscription ends
@@ -120,16 +157,20 @@ type cardKey struct {
 	system  int32
 }
 
-// entry is one live card: the latest scan for a (session, system) and the
-// IDs on its most recent card.
+// entry is one live card: the latest scan for a (session, system), its
+// scoring per viewer settings and the IDs on its most recent card.
 type entry struct {
 	scan    store.Scan
 	gen     uint64 // changes whenever the scan is replaced
 	chars   map[int64]struct{}
 	corps   map[int64]struct{}
 	allies  map[int64]struct{}
-	pending bool   // a re-score is scheduled
-	seq     uint64 // scorings started for this generation
+	pending bool // a re-score is scheduled
+	// ctx ends when the scan is replaced or expires (or the hub closes): it
+	// stops the scan's streams.
+	ctx    context.Context
+	cancel context.CancelFunc
+	views  map[threat.Settings]*view
 
 	// The difference from the previous live scan of this system, stamped
 	// on every card of this scan; ids maps lower-case names on the latest
@@ -147,6 +188,18 @@ type entry struct {
 	baseAt    time.Time
 	hasBase   bool
 	delivered bool // a final card of this scan was sent to a page
+}
+
+// view is a card scored for one settings: its stream and how far it got.
+// Guarded by hub.mu (the stream itself is not).
+type view struct {
+	stream  CardStream
+	running bool // Run or Refresh is in progress
+	done    bool // Run finished
+	failed  bool // Run failed (reason says why)
+	reason  string
+	stale   bool            // a re-score was asked for while running
+	waiters []*Subscription // pages to send the card to once Run ends
 }
 
 // sameScan reports whether a and b are the same stored scan.
@@ -216,7 +269,7 @@ func (e *entry) matches(chars, corps, allies []int64) bool {
 // guards the index and subscriptions; scoring always runs without it and
 // sends never block.
 type Hub struct {
-	src      CardSource
+	src      Scorer
 	debounce time.Duration
 	ttl      time.Duration
 	clock    Clock
@@ -241,7 +294,7 @@ type Hub struct {
 // NewHub starts a hub. Re-scores of one card run at most once per debounce
 // (trailing: the first matching kill schedules one at the window's end), and
 // cards older than cardTTL since their scan expire. Call Close to stop it.
-func NewHub(src CardSource, debounce, cardTTL time.Duration, clock Clock) *Hub {
+func NewHub(src Scorer, debounce, cardTTL time.Duration, clock Clock) *Hub {
 	if clock.Now == nil {
 		clock.Now = time.Now
 	}
@@ -286,7 +339,8 @@ func (h *Hub) Close() {
 
 // Subscribe opens a page on the session. initial are the latest scans per
 // system (from the store); they are merged with newer scans already in the
-// index, scored for this viewer and sent as "card" events.
+// index and sent as "card" events: the card of the view for this viewer's
+// settings, once it is scored (a run of its own if no view has them).
 func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subscription {
 	s := &Subscription{hub: h, session: sessionID, viewer: v, ch: make(chan Event, subscriptionBuffer), shown: map[int32]shown{}}
 	h.mu.Lock()
@@ -347,18 +401,48 @@ func (h *Hub) Subscribe(sessionID string, v Viewer, initial []store.Scan) *Subsc
 	go func() {
 		defer h.wg.Done()
 		for _, j := range jobs {
-			h.mu.Lock()
-			gone := s.closed
-			h.mu.Unlock()
-			if gone {
+			if !h.subscribeCard(s, cardKey{sessionID, j.sc.SystemID}, j.gen) {
 				return
 			}
-			ctx, cancel := context.WithTimeout(h.ctx, scoreTimeout)
-			h.scoreAndDeliver(ctx, cardKey{sessionID, j.sc.SystemID}, j.gen, j.sc, []*Subscription{s}, false, nil)
-			cancel()
 		}
 	}()
 	return s
+}
+
+// subscribeCard gets a new page the card of generation gen for its
+// settings: the finished card at once, or once the run in progress ends; with
+// no view for the settings (or a failed one) it runs one. It returns false
+// once the page is gone.
+func (h *Hub) subscribeCard(s *Subscription, k cardKey, gen uint64) bool {
+	h.mu.Lock()
+	if s.closed {
+		h.mu.Unlock()
+		return false
+	}
+	e := h.cards[k]
+	if e == nil || e.gen != gen {
+		h.mu.Unlock()
+		return true // replaced or expired meanwhile
+	}
+	set := s.viewer.Settings
+	v := e.views[set]
+	switch {
+	case v != nil && v.done:
+		h.sendSnapshotLocked(s, k, e, v)
+		h.mu.Unlock()
+		return true
+	case v != nil && !v.failed:
+		v.waiters = append(v.waiters, s) // its Run is in progress
+		h.mu.Unlock()
+		return true
+	}
+	v = &view{stream: h.src.NewStream(e.scan.PilotNames, k.system, set, nil), running: true, waiters: []*Subscription{s}}
+	e.views[set] = v
+	ctx, cancel := context.WithTimeout(e.ctx, scoreTimeout)
+	defer cancel()
+	h.mu.Unlock()
+	h.runView(ctx, k, gen, set, v, nil, nil)
+	return true
 }
 
 // HasCard reports whether the hub has a live card for the system in the
@@ -403,16 +487,10 @@ func (h *Hub) fillLeftIDs(ctx context.Context, k cardKey, gen uint64) {
 	if len(missing) == 0 {
 		return
 	}
-	c, err := h.src.QuickCard(ctx, missing, k.system, threat.DefaultSettings())
+	ids, err := h.src.CachedIDs(ctx, missing)
 	if err != nil {
 		log.Printf("live: left IDs (session %s, system %d): %v", k.session, k.system, err)
 		return
-	}
-	ids := make(map[string]int64, len(c.Rows))
-	for _, r := range c.Rows {
-		if r.Resolved && r.CharacterID != 0 {
-			ids[strings.ToLower(r.Name)] = r.CharacterID
-		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -439,11 +517,14 @@ func newer(a, b store.Scan) bool {
 
 func (h *Hub) expired(sc store.Scan, now time.Time) bool { return now.Sub(sc.CreatedAt) >= h.ttl }
 
-// putLocked replaces the (session, system) card with a new scan.
+// putLocked replaces the (session, system) card with a new scan, stopping
+// the old scan's streams.
 func (h *Hub) putLocked(k cardKey, sc store.Scan) *entry {
 	h.gen++
-	e := &entry{scan: sc, gen: h.gen}
+	ctx, cancel := context.WithCancel(h.ctx)
+	e := &entry{scan: sc, gen: h.gen, ctx: ctx, cancel: cancel, views: map[threat.Settings]*view{}}
 	if old := h.cards[k]; old != nil {
+		old.cancel()
 		// Keep the old IDs until the new card is scored.
 		e.chars, e.corps, e.allies = old.chars, old.corps, old.allies
 		switch {
@@ -510,9 +591,10 @@ func (h *Hub) HasUserPage(sessionID, userID string) bool {
 }
 
 // SetOnCardBuilt sets a callback run exactly once for each published scan,
-// with the first card scored for it (or one scored with default settings when
-// no page produced one); never for re-scores or once per viewer. Call it
-// before the hub is in use.
+// with the card of its first view once that view's run ends (with no page, a
+// view scored with default settings for the hook alone); never for re-scores
+// or once per viewer. A run stopped or failed part-way gives the card so far.
+// Call it before the hub is in use.
 func (h *Hub) SetOnCardBuilt(f func(card scan.Card)) {
 	h.mu.Lock()
 	h.onCardBuilt = f
@@ -520,11 +602,11 @@ func (h *Hub) SetOnCardBuilt(f func(card scan.Card)) {
 }
 
 // PublishScan makes a new scan the session's card for its system, then
-// scores it for each page on the session and sends the cards: first a
-// "scan_progress" event, a partial card from the name cache (never raised)
-// and further progress while the names are looked up and the kills scored,
-// then the final card. A newer scan of the same system stops the older
-// one's events.
+// streams it to each page on the session, scored for the page's settings
+// (once per distinct settings): "card_start" and a "scan_progress" at once,
+// a "card_rows" per scored batch and further progress while names are looked
+// up, then "card_done" (or "scan_failed"). A newer scan of the same system
+// stops the older one's events.
 func (h *Hub) PublishScan(ctx context.Context, sc store.Scan) {
 	h.BeginScan(sc)(ctx)
 }
@@ -540,42 +622,252 @@ func (h *Hub) BeginScan(sc store.Scan) (publish func(ctx context.Context)) {
 		return func(context.Context) {}
 	}
 	k := cardKey{sc.SessionID, sc.SystemID}
-	gen := h.putLocked(k, sc).gen
+	old := h.cards[k]
+	e := h.putLocked(k, sc)
 	targets := h.subsLocked(sc.SessionID)
 	cb := h.onCardBuilt
-	return func(ctx context.Context) { h.publish(ctx, k, gen, sc, targets, cb) }
+	var sets []threat.Settings
+	for _, s := range targets {
+		if !slices.Contains(sets, s.viewer.Settings) {
+			sets = append(sets, s.viewer.Settings)
+		}
+	}
+	if len(sets) == 0 && cb != nil {
+		// No page: one view just for the hook, sent to nobody.
+		sets = []threat.Settings{threat.DefaultSettings()}
+	}
+	views := make([]*view, len(sets))
+	for i, set := range sets {
+		var base *scan.Card
+		if old != nil {
+			if ov := old.views[set]; ov != nil && ov.done {
+				c := ov.stream.Snapshot()
+				base = &c
+			}
+		}
+		views[i] = &view{stream: h.src.NewStream(sc.PilotNames, sc.SystemID, set, base), running: true}
+		e.views[set] = views[i]
+	}
+	return func(ctx context.Context) { h.publish(ctx, k, e, targets, sets, views, cb) }
 }
 
-func (h *Hub) publish(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, cb func(scan.Card)) {
-	// Closing the hub stops the scoring.
+func (h *Hub) publish(ctx context.Context, k cardKey, e *entry, targets []*Subscription, sets []threat.Settings, views []*view, cb func(scan.Card)) {
+	// A newer scan of the system, its expiry or closing the hub stops it.
 	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(h.ctx, cancel)
+	stop := context.AfterFunc(e.ctx, cancel)
 	defer stop()
 	defer cancel()
+	gen, sc := e.gen, e.scan
 	h.fillLeftIDs(ctx, k, gen)
-	var card scan.Card
-	var ok bool
-	if len(targets) > 0 {
-		p := &progress{h: h, k: k, gen: gen, targets: targets}
-		p.report(scan.StageNames, 0, len(sc.PilotNames))
-		h.deliverPartial(ctx, k, gen, sc, targets)
-		card, ok = h.scoreAndDeliver(ctx, k, gen, sc, targets, false, p.report)
-	}
-	if cb == nil {
+	if len(views) == 0 {
 		return
 	}
-	if !ok {
-		// No page produced a card (none open, or the scan was replaced
-		// meanwhile): score one just for the hook. Watch IDs do not depend on
-		// the settings, and nobody is sent this card.
-		c, err := h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, threat.DefaultSettings(), nil, nil)
-		if err != nil {
-			log.Printf("live: score card for hook (session %s, system %d): %v", sc.SessionID, sc.SystemID, err)
+	total := distinct(sc.PilotNames)
+	h.mu.Lock()
+	if h.live(k, gen) {
+		for _, s := range targets {
+			card, scn := views[0].stream.Header(), sc
+			e.stamp(&card)
+			card.Scanning, card.Total = total > 0, total
+			sh := s.shown[k.system]
+			s.shown[k.system] = shown{gen: gen, level: sh.level, final: sh.final}
+			h.sendLocked(s, Event{Type: EventCardStart, SystemID: k.system, Card: &card, Scan: &scn, Total: total})
+		}
+	}
+	h.mu.Unlock()
+	p := &progress{h: h, k: k, gen: gen, targets: targets}
+	if len(targets) > 0 {
+		p.report(scan.StageNames, 0, total)
+	}
+	for i, set := range sets {
+		h.runView(ctx, k, gen, set, views[i], targets, p)
+	}
+	if cb != nil {
+		cb(views[0].stream.Snapshot())
+	}
+}
+
+// distinct counts the names, case-insensitively.
+func distinct(names []string) int {
+	seen := make(map[string]bool, len(names))
+	for _, n := range names {
+		seen[strings.ToLower(n)] = true
+	}
+	return len(seen)
+}
+
+// live reports whether the (session, system) card is still generation gen
+// and its streams have not been stopped. Call with mu held.
+func (h *Hub) live(k cardKey, gen uint64) bool {
+	e := h.cards[k]
+	return !h.stopped && e != nil && e.gen == gen && e.ctx.Err() == nil
+}
+
+// runView runs v's stream (scored for set) to the end: each batch goes to the
+// targets with set as "card_rows", lookups to p, and the end as "card_done"
+// or "scan_failed"; pages waiting for the card get it whole. Nothing is sent
+// once generation gen was stopped. A re-score asked for meanwhile runs after.
+func (h *Hub) runView(ctx context.Context, k cardKey, gen uint64, set threat.Settings, v *view, targets []*Subscription, p *progress) {
+	var onLookup func(done, total int)
+	if p != nil {
+		onLookup = func(done, total int) { p.report(scan.StageNames, done, total) }
+	}
+	err := v.stream.Run(ctx, func(u scan.Update) { h.sendRows(k, gen, set, targets, u) }, onLookup)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	v.running = false
+	if !h.live(k, gen) {
+		return // stopped: not a failure
+	}
+	e := h.cards[k]
+	waiters := v.waiters
+	v.waiters = nil
+	if err != nil {
+		reason := scan.ReasonScoring
+		if se := (*scan.ScanError)(nil); errors.As(err, &se) {
+			reason = se.Reason
+		}
+		v.failed, v.reason = true, reason
+		log.Printf("live: score card (session %s, system %d): %v", k.session, k.system, err)
+		for _, s := range targets {
+			if s.viewer.Settings == set {
+				h.sendFailedLocked(s, k, gen, reason)
+			}
+		}
+		for _, s := range waiters {
+			h.sendSnapshotLocked(s, k, e, v)
+			h.sendFailedLocked(s, k, gen, reason)
+		}
+		return
+	}
+	v.done = true
+	card := v.stream.Snapshot()
+	e.setWatch(card.Watch)
+	e.ids = make(map[string]int64, len(card.Rows))
+	for _, row := range card.Rows {
+		if row.Resolved && row.CharacterID != 0 {
+			e.ids[strings.ToLower(row.Name)] = row.CharacterID
+		}
+	}
+	for _, s := range targets {
+		if s.viewer.Settings == set {
+			h.sendDoneLocked(s, k, e, card)
+		}
+	}
+	for _, s := range waiters {
+		h.sendSnapshotLocked(s, k, e, v)
+	}
+	if v.stale {
+		v.stale, v.running = false, true
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			ctx, cancel := context.WithTimeout(e.ctx, scoreTimeout)
+			defer cancel()
+			h.refreshView(ctx, k, gen, set, v)
+		}()
+	}
+}
+
+// sendRows sends a batch to the targets scored with set, while the card is
+// still generation gen.
+func (h *Hub) sendRows(k cardKey, gen uint64, set threat.Settings, targets []*Subscription, u scan.Update) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.live(k, gen) {
+		return
+	}
+	for _, s := range targets {
+		if s.viewer.Settings == set {
+			h.sendRowsLocked(s, k, u)
+		}
+	}
+}
+
+func (h *Hub) sendRowsLocked(s *Subscription, k cardKey, u scan.Update) {
+	sh := s.shown[k.system]
+	raised := sh.raise(u.Result.Verdict.Level)
+	s.shown[k.system] = sh
+	res := u.Result
+	h.sendLocked(s, Event{Type: EventCardRows, SystemID: k.system, Rows: u.Rows, Result: &res, Scored: u.Scored, Total: u.Total, Raised: raised})
+}
+
+// sendDoneLocked finishes the page's card with card (a snapshot), sent
+// without its rows.
+func (h *Hub) sendDoneLocked(s *Subscription, k cardKey, e *entry, card scan.Card) {
+	sh := s.shown[k.system]
+	raised := sh.raise(card.Result.Verdict.Level)
+	sh.gen, sh.done, sh.level, sh.final = e.gen, true, card.Result.Verdict.Level, true
+	s.shown[k.system] = sh
+	e.delivered = true
+	card.Rows = nil
+	e.stamp(&card)
+	res, scn := card.Result, e.scan
+	h.sendLocked(s, Event{Type: EventCardDone, SystemID: k.system, Card: &card, Scan: &scn, Result: &res,
+		Scored: card.Scored, Total: card.Total, Raised: raised})
+}
+
+// sendSnapshotLocked sends the page v's card whole.
+func (h *Hub) sendSnapshotLocked(s *Subscription, k cardKey, e *entry, v *view) {
+	card := v.stream.Snapshot()
+	sh := s.shown[k.system]
+	raised := sh.raise(card.Result.Verdict.Level)
+	sh.gen, sh.done = e.gen, true
+	if v.done {
+		sh.level, sh.final = card.Result.Verdict.Level, true
+	}
+	s.shown[k.system] = sh
+	e.delivered = true
+	e.stamp(&card)
+	scn := e.scan
+	h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn, Raised: raised})
+}
+
+func (h *Hub) sendFailedLocked(s *Subscription, k cardKey, gen uint64, reason string) {
+	sh := s.shown[k.system]
+	sh.gen, sh.done = gen, true
+	s.shown[k.system] = sh
+	h.sendLocked(s, Event{Type: EventScanFailed, SystemID: k.system, Reason: reason})
+}
+
+// refreshView re-scores v's finished card (v.running set by the caller) and
+// sends what changed to the session's pages scored with set that have the
+// card: "card_rows" with the changed rows, then "card_done". It repeats
+// while a re-score was asked for meanwhile.
+func (h *Hub) refreshView(ctx context.Context, k cardKey, gen uint64, set threat.Settings, v *view) {
+	for {
+		u, changed, err := v.stream.Refresh(ctx, nil, nil, nil, true)
+		h.mu.Lock()
+		if !h.live(k, gen) {
+			v.running = false
+			h.mu.Unlock()
 			return
 		}
-		card = c
+		e := h.cards[k]
+		switch {
+		case err != nil:
+			log.Printf("live: re-score card (session %s, system %d): %v", k.session, k.system, err)
+		case changed:
+			card := v.stream.Snapshot()
+			for _, s := range h.subsLocked(k.session) {
+				if sh := s.shown[k.system]; s.viewer.Settings != set || sh.gen != gen || !sh.done {
+					continue
+				}
+				if len(u.Rows) > 0 {
+					h.sendRowsLocked(s, k, u)
+				}
+				h.sendDoneLocked(s, k, e, card)
+			}
+		}
+		if !v.stale {
+			v.running = false
+			h.mu.Unlock()
+			return
+		}
+		v.stale = false
+		h.mu.Unlock()
 	}
-	cb(card)
 }
 
 // KillCommitted schedules a re-score of every live card that shows one of
@@ -639,178 +931,32 @@ func (h *Hub) rescoreAt(k cardKey, gen uint64, due time.Time) {
 	}
 	// Kills from here on schedule the next window.
 	e.pending = false
-	sc := e.scan
-	targets := h.subsLocked(k.session)
+	type job struct {
+		set threat.Settings
+		v   *view
+	}
+	var jobs []job
+	for _, s := range h.subsLocked(k.session) {
+		set := s.viewer.Settings
+		v := e.views[set]
+		switch {
+		case v == nil || v.failed || slices.ContainsFunc(jobs, func(j job) bool { return j.v == v }):
+		case v.running:
+			v.stale = true // re-scored once its run or re-score ends
+		default:
+			v.running = true
+			jobs = append(jobs, job{set, v})
+		}
+	}
+	ectx := e.ctx
 	h.mu.Unlock()
-	if len(targets) == 0 {
+	if len(jobs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(h.ctx, scoreTimeout)
+	ctx, cancel := context.WithTimeout(ectx, scoreTimeout)
 	defer cancel()
-	h.scoreAndDeliver(ctx, k, gen, sc, targets, true, nil)
-}
-
-type scored struct {
-	card scan.Card
-	err  error
-}
-
-// scoreAndDeliver scores sc once per distinct settings among targets
-// (without the lock) and sends each target its card, provided the
-// (session, system) card is still generation gen. A re-score is only sent
-// to a page whose card hash changed. Scorings are numbered when they start,
-// and a page never gets a result older than one it already has.
-//
-// It returns the first successfully scored card (ok false when nothing was
-// scored or the card was replaced meanwhile). With onProgress set the cards
-// are scored with CardWithProgress, reporting to it, and the partial cards it
-// makes along the way go to the pages with those settings (deliverInterim).
-func (h *Hub) scoreAndDeliver(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription, rescore bool, onProgress func(stage string, done, total int)) (first scan.Card, ok bool) {
-	if len(targets) == 0 {
-		return first, false
-	}
-	h.mu.Lock()
-	e := h.cards[k]
-	if e == nil || e.gen != gen {
-		h.mu.Unlock()
-		return first, false
-	}
-	e.seq++
-	seq := e.seq
-	h.mu.Unlock()
-	cards := map[threat.Settings]scored{}
-	for _, s := range targets {
-		if _, ok := cards[s.viewer.Settings]; ok {
-			continue
-		}
-		var c scan.Card
-		var err error
-		if onProgress != nil {
-			set := s.viewer.Settings
-			c, err = h.src.CardWithProgress(ctx, sc.PilotNames, sc.SystemID, set, onProgress, func(c scan.Card) {
-				h.deliverInterim(k, gen, seq, sc, targets, set, c)
-			})
-		} else {
-			c, err = h.src.Card(ctx, sc.PilotNames, sc.SystemID, s.viewer.Settings)
-		}
-		if err != nil {
-			log.Printf("live: score card (session %s, system %d): %v", k.session, k.system, err)
-		}
-		cards[s.viewer.Settings] = scored{c, err}
-	}
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	e = h.cards[k]
-	if e == nil || e.gen != gen {
-		return first, false // replaced or expired meanwhile
-	}
-	for _, r := range cards {
-		if r.err == nil {
-			e.setWatch(r.card.Watch)
-			e.ids = make(map[string]int64, len(r.card.Rows))
-			for _, row := range r.card.Rows {
-				if row.Resolved && row.CharacterID != 0 {
-					e.ids[strings.ToLower(row.Name)] = row.CharacterID
-				}
-			}
-			first, ok = r.card, true
-			break
-		}
-	}
-	for _, s := range targets {
-		r := cards[s.viewer.Settings]
-		if s.closed || r.err != nil {
-			continue
-		}
-		prev, had := s.shown[k.system]
-		if had && prev.gen == gen && (seq < prev.seq || rescore && prev.hash == r.card.Hash) {
-			continue // older than what the page has, or unchanged
-		}
-		lvl := r.card.Result.Verdict.Level
-		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: lvl, final: true}
-		card, scn := r.card, sc
-		e.stamp(&card)
-		e.delivered = true
-		h.sendLocked(s, Event{
-			Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn,
-			Raised: prev.final && threat.Rank(lvl) > threat.Rank(prev.level),
-		})
-	}
-	return first, ok
-}
-
-// deliverPartial scores a partial card (QuickCard) once per distinct
-// settings among targets and sends it, provided the card is still generation
-// gen and the page has nothing newer. A partial card is never raised and
-// leaves the level "raised" compares against alone.
-func (h *Hub) deliverPartial(ctx context.Context, k cardKey, gen uint64, sc store.Scan, targets []*Subscription) {
-	h.mu.Lock()
-	e := h.cards[k]
-	if e == nil || e.gen != gen {
-		h.mu.Unlock()
-		return
-	}
-	e.seq++
-	seq := e.seq
-	h.mu.Unlock()
-	cards := map[threat.Settings]scored{}
-	for _, s := range targets {
-		if _, ok := cards[s.viewer.Settings]; ok {
-			continue
-		}
-		c, err := h.src.QuickCard(ctx, sc.PilotNames, sc.SystemID, s.viewer.Settings)
-		if err != nil {
-			log.Printf("live: partial card (session %s, system %d): %v", k.session, k.system, err)
-		}
-		cards[s.viewer.Settings] = scored{c, err}
-	}
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	e = h.cards[k]
-	if e == nil || e.gen != gen {
-		return
-	}
-	for _, s := range targets {
-		r := cards[s.viewer.Settings]
-		if s.closed || r.err != nil {
-			continue
-		}
-		prev, had := s.shown[k.system]
-		if had && prev.gen == gen && seq < prev.seq {
-			continue // the page already has something newer for this scan
-		}
-		s.shown[k.system] = shown{gen: gen, seq: seq, hash: r.card.Hash, level: prev.level, final: prev.final}
-		card, scn := r.card, sc
-		e.stamp(&card)
-		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
-	}
-}
-
-// deliverInterim sends a partial card made while a scan's names are still
-// being looked up to the targets scored with set, as scoring seq of
-// generation gen. Like deliverPartial it is never raised; a page that already
-// has a final card of this scan, or a newer scoring, is left alone.
-func (h *Hub) deliverInterim(k cardKey, gen, seq uint64, sc store.Scan, targets []*Subscription, set threat.Settings, c scan.Card) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	e := h.cards[k]
-	if e == nil || e.gen != gen {
-		return
-	}
-	for _, s := range targets {
-		if s.closed || s.viewer.Settings != set {
-			continue
-		}
-		prev, had := s.shown[k.system]
-		if had && prev.gen == gen && (seq < prev.seq || prev.final) {
-			continue
-		}
-		s.shown[k.system] = shown{gen: gen, seq: seq, hash: c.Hash, level: prev.level, final: prev.final}
-		card, scn := c, sc
-		e.stamp(&card)
-		h.sendLocked(s, Event{Type: EventCard, SystemID: k.system, Card: &card, Scan: &scn})
+	for _, j := range jobs {
+		h.refreshView(ctx, k, gen, j.set, j.v)
 	}
 }
 
@@ -818,7 +964,7 @@ func (h *Hub) deliverInterim(k cardKey, gen, seq uint64, sc store.Scan, targets 
 // events while the scan is still the card's generation, at most one per
 // progressInterval within a stage (a stage's last report, done == total, and
 // the first report of a new stage always go out), except to a page that
-// already has this scan's final card. Used from one goroutine.
+// already has this scan's finished card. Used from one goroutine.
 type progress struct {
 	h       *Hub
 	k       cardKey
@@ -836,12 +982,12 @@ func (p *progress) report(stage string, done, total int) {
 	p.stage, p.last = stage, now
 	p.h.mu.Lock()
 	defer p.h.mu.Unlock()
-	if e := p.h.cards[p.k]; e == nil || e.gen != p.gen {
+	if !p.h.live(p.k, p.gen) {
 		return // replaced or expired
 	}
 	for _, s := range p.targets {
-		if sh := s.shown[p.k.system]; sh.gen == p.gen && sh.final {
-			continue // the page already has this scan's final card (a re-score got there first)
+		if sh := s.shown[p.k.system]; sh.gen == p.gen && sh.done {
+			continue // the page already has this scan's finished card (another settings' run reports)
 		}
 		p.h.sendLocked(s, Event{Type: EventScanProgress, SystemID: p.k.system, Stage: stage, Done: done, Total: total})
 	}
@@ -963,6 +1109,7 @@ func (h *Hub) expire(now time.Time) {
 			continue
 		}
 		delete(h.cards, k)
+		e.cancel()
 		for s := range h.subs[k.session] {
 			delete(s.shown, k.system)
 			h.sendLocked(s, Event{Type: EventCardExpired, SystemID: k.system})

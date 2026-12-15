@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -353,8 +354,17 @@ func scanError(ctx context.Context, err error, reason string) *ScanError {
 // time and its names not found added with the chunk's last batch. Either
 // callback may be nil. On error the rows emitted so far stand; the error is
 // a *ScanError.
-func (st *Stream) Run(ctx context.Context, emit func(Update), onLookup func(done, total int)) error {
+func (st *Stream) Run(ctx context.Context, emit func(Update), onLookup func(done, total int)) (err error) {
 	start := time.Now()
+	defer func() {
+		if err != nil {
+			return
+		}
+		if f := st.s.onScored.Load(); f != nil && *f != nil {
+			(*f)(time.Since(start))
+		}
+		logScored(ctx, slog.LevelInfo, len(st.order), st.cachedN, st.esiFound, st.resolveTook, st.took)
+	}()
 	known, _, err := st.s.r.Cached(ctx, st.order)
 	st.resolveTook += time.Since(start)
 	if err != nil {
