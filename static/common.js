@@ -233,7 +233,7 @@ function zkillCharacterURL(id) {
  * when there is none. Only Discord's CDN and EVE's image server are accepted. If the image fails to
  * load it is removed (see the error listener below), so the initials show.
  * @param {unknown} url
- * @param {number} [size] pixels requested from Discord
+ * @param {number} [size] pixels wanted; EVE rounds up to a size it serves
  * @returns {string}
  */
 function avatarImg(url, size) {

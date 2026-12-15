@@ -168,6 +168,7 @@ async function startProfile() {
     if (me.user.provider === "eve") {
       byId("acct-via").textContent = "Signed in with EVE Online";
       byId("acct-via-icon").hidden = true;
+      byId("acct-provider").textContent = "EVE Online";
     }
     const initial = escapeHtml(name.slice(0, 1).toUpperCase());
     byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);

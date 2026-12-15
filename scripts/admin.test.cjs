@@ -424,3 +424,9 @@ test("renderUsers links EVE characters to zKillboard", () => {
   const discord = ctx.renderUsers([{ user_id: "200000000000000002", username: "Al", can_lookup: true }], {}, "x");
   assert.ok(!discord.includes("zkillboard") && !discord.includes(">EVE<"), discord);
 });
+
+test("renderUsers links an EVE user's ID to zKillboard before they have signed in", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.renderUsers([{ user_id: "eve:2117654321", username: "", can_lookup: true }], {}, "x");
+  assert.ok(html.includes('<a href="https://zkillboard.com/character/2117654321/" target="_blank" rel="noopener">eve:2117654321</a>'), html);
+});

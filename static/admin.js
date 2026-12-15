@@ -7,7 +7,7 @@
 const HEALTH_REFRESH_MS = 30000;
 /** Live feed lag above this is shown as a problem. */
 const LAG_WARN_SECONDS = 600;
-const DISCORD_ID_RE = /^(?:[0-9]{17,20}|(?:eve:)?[1-9][0-9]{7,9})$/;
+const USER_ID_RE = /^(?:[0-9]{17,20}|(?:eve:)?[1-9][0-9]{7,9})$/;
 
 /**
  * Client-side check of the add-user form's Discord or EVE ID; "" when valid.
@@ -15,7 +15,7 @@ const DISCORD_ID_RE = /^(?:[0-9]{17,20}|(?:eve:)?[1-9][0-9]{7,9})$/;
  * @returns {string}
  */
 function addUserError(id) {
-  if (!DISCORD_ID_RE.test(String(id).trim())) return "Enter a Discord user ID (17 to 20 digits) or an EVE character ID.";
+  if (!USER_ID_RE.test(String(id).trim())) return "Enter a Discord user ID (17 to 20 digits) or an EVE character ID.";
   return "";
 }
 
@@ -106,6 +106,16 @@ function usersSummary(users) {
 }
 
 /**
+ * A zKillboard link around already-escaped HTML.
+ * @param {string} url
+ * @param {string} inner
+ * @returns {string}
+ */
+function zkLink(url, inner) {
+  return '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' + inner + "</a>";
+}
+
+/**
  * @param {any[]} users
  * @param {Record<string, any[]>} tokensByUser
  * @param {string} [meId] the signed-in admin, who cannot remove themselves here
@@ -123,12 +133,12 @@ function renderUsers(users, tokensByUser, meId, now) {
       const nameHtml = name ? escapeHtml(name) : '<span class="adm-pending">not signed in yet</span>';
       const who =
         '<div class="adm-user">' + avatar(u.user_id, name, "", u.avatar_url) + "<div>" +
-        '<div class="adm-uname">' + (zk && name ? '<a href="' + escapeHtml(zk) + '" target="_blank" rel="noopener">' + nameHtml + "</a>" : nameHtml) +
+        '<div class="adm-uname">' + (zk && name ? zkLink(zk, nameHtml) : nameHtml) +
         (zk ? ' <span class="adm-badge-you adm-badge-eve">EVE</span>' : "") +
         (u.is_super_admin ? ' <span class="adm-badge-super">super-admin</span>' : "") +
         (you ? ' <span class="adm-badge-you">you</span>' : "") +
         (!u.can_lookup && !u.is_super_admin ? ' <span class="adm-badge-you">no lookup</span>' : "") +
-        '</div><div class="adm-uid">' + id + "</div></div></div>";
+        '</div><div class="adm-uid">' + (zk && !name ? zkLink(zk, id) : id) + "</div></div></div>";
       const toks = (tokensByUser && tokensByUser[u.user_id]) || [];
       const tokenCell = toks.length
         ? '<div class="adm-tokens">' + toks.map((t) => {
