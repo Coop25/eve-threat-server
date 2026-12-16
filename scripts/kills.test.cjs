@@ -212,3 +212,102 @@ test("hour label and time format are UTC", () => {
   assert.strictEqual(k.kfHourOf("2026-12-15T13:59:59Z"), 13);
   assert.strictEqual(k.kfClock("2026-12-15T03:04:05Z"), "03:04:05");
 });
+
+test("settings keep the charts fold and sound switch", () => {
+  const store = (v) => ({ getItem: () => JSON.stringify(v) });
+  const def = k.kfLoadSettings(store({}));
+  assert.strictEqual(def.chartsOpen, true);
+  assert.strictEqual(def.sound, false);
+  const set = k.kfLoadSettings(store({ chartsOpen: false, sound: true }));
+  assert.strictEqual(set.chartsOpen, false);
+  assert.strictEqual(set.sound, true);
+  assert.strictEqual(k.kfLoadSettings(store({ chartsOpen: "x", sound: 0 })).chartsOpen, true);
+});
+
+test("the chime plays at most once in five seconds, and only for kills that match the filters", () => {
+  const on = { minM: 0, ganksOnly: false, sec: "all", sound: true };
+  assert.strictEqual(k.kfShouldDing(kill(), { ...on, sound: false }, 0, NOW), false);
+  assert.strictEqual(k.kfShouldDing(kill(), on, 0, NOW), true);
+  assert.strictEqual(k.kfShouldDing(kill(), on, NOW - 4999, NOW), false);
+  assert.strictEqual(k.kfShouldDing(kill(), on, NOW - 5000, NOW), true);
+  assert.strictEqual(k.kfShouldDing(kill({ total_value: 5e6 }), { ...on, minM: 10 }, 0, NOW), false);
+  assert.strictEqual(k.kfShouldDing(kill(), { ...on, ganksOnly: true }, 0, NOW), false);
+  assert.strictEqual(k.kfShouldDing(kill(), { ...on, sec: "null" }, 0, NOW), false);
+});
+
+const LISTS = {
+  server: [
+    { kind: "alliance", id: 900, name: "Bad Guys", standing: "watch", level: "high", note: "roams Uedama" },
+    { kind: "corporation", id: 800, name: "Friends", standing: "blue" },
+  ],
+  personal: [
+    { kind: "corporation", id: 800, name: "Friends", standing: "watch", level: "high" }, // server blue wins
+    { kind: "character", id: 70, name: "Sneaky", standing: "watch", level: "caution", note: EVIL },
+  ],
+};
+
+test("watch index: server entries win and blues are not watched", () => {
+  const w = k.kfWatchIndex(LISTS);
+  assert.deepStrictEqual(plain([...w.keys()].sort()), [70, 900]);
+  assert.strictEqual(w.get(900).level, "high");
+  assert.strictEqual(w.get(70).level, "caution");
+  assert.strictEqual(k.kfWatchIndex(null).size, 0);
+});
+
+test("watch match covers the victim and the attackers", () => {
+  const w = k.kfWatchIndex(LISTS);
+  assert.strictEqual(k.kfWatchMatch(kill(), w), null);
+  const asVictim = k.kfWatchMatch(kill({ victim: { ...kill().victim, alliance_id: 900 } }), w);
+  assert.strictEqual(asVictim.level, "high");
+  assert.strictEqual(asVictim.hits[0].side, "victim");
+  const asAttacker = k.kfWatchMatch(kill({ attacker_ids: [5, 70, 800] }), w);
+  assert.strictEqual(asAttacker.level, "caution");
+  assert.strictEqual(asAttacker.hits.length, 1);
+  assert.strictEqual(asAttacker.hits[0].side, "attacker");
+  assert.strictEqual(k.kfWatchMatch(kill({ attacker_ids: [70, 900] }), w).level, "high");
+  assert.strictEqual(k.kfWatchMatch(kill({ attacker_ids: [70] }), new Map()), null);
+});
+
+test("a watched kill's row is marked, and the note is escaped", () => {
+  const w = k.kfWatchIndex(LISTS);
+  const html = k.kfRow(kill({ attacker_ids: [70] }), -1, w);
+  assert.match(html, /kf-watch-caution/);
+  assert.match(html, /kf-lab-watch/);
+  assert.match(html, /Attacker: Sneaky \(watched capsuleer/);
+  assert.ok(!html.includes(EVIL));
+  assert.doesNotMatch(k.kfRow(kill(), -1, w), /kf-watch/);
+  assert.doesNotMatch(k.kfRow(kill(), -1), /kf-watch/);
+});
+
+test("filters: watchlist only and one system", () => {
+  const w = k.kfWatchIndex(LISTS);
+  const f = { minM: 0, ganksOnly: false, sec: "all" };
+  const kills = [kill({ killmail_id: 1, attacker_ids: [900] }), kill({ killmail_id: 2, system_id: 30002053 })];
+  assert.deepStrictEqual(plain(k.kfFilter(kills, { ...f, watchOnly: true }, w).map((x) => x.killmail_id)), [1]);
+  assert.deepStrictEqual(plain(k.kfFilter(kills, { ...f, system: 30002053 }, w).map((x) => x.killmail_id)), [2]);
+  assert.strictEqual(k.kfFilter(kills, { ...f, watchOnly: true }).length, 0);
+  const on = { ...f, sound: true, watchOnly: true };
+  assert.strictEqual(k.kfShouldDing(kills[0], on, 0, NOW, w), true);
+  assert.strictEqual(k.kfShouldDing(kills[1], on, 0, NOW, w), false);
+});
+
+test("hot systems: two or more kills in the last 15 minutes, busiest first", () => {
+  const at = (m) => new Date(NOW - m * MIN).toISOString();
+  const kills = [
+    kill({ killmail_id: 1, time: at(1), system_id: 1, system_name: "A", total_value: 1e6 }),
+    kill({ killmail_id: 2, time: at(2), system_id: 1, system_name: "A", total_value: 1e6 }),
+    kill({ killmail_id: 3, time: at(3), system_id: 2, system_name: "B", total_value: 5e9 }),
+    kill({ killmail_id: 4, time: at(4), system_id: 2, system_name: "B", total_value: 1e6 }),
+    kill({ killmail_id: 5, time: at(5), system_id: 2, system_name: "B", total_value: 1e6 }),
+    kill({ killmail_id: 6, time: at(6), system_id: 3, system_name: "C" }), // only one
+    kill({ killmail_id: 7, time: at(20), system_id: 3, system_name: "C" }), // too old
+  ];
+  const hot = k.kfHotSystems(kills, NOW);
+  assert.deepStrictEqual(plain(hot.map((h) => [h.system_id, h.kills])), [[2, 3], [1, 2]]);
+  assert.strictEqual(hot[0].isk, 5e9 + 2e6);
+  const html = k.kfHotHtml(hot, 1);
+  assert.match(html, /data-sys="1" aria-pressed="true"/);
+  assert.match(html, /data-sys="2" aria-pressed="false"/);
+  assert.match(k.kfHotHtml([], 0), /Quiet/);
+  assert.ok(!k.kfHotHtml([{ ...hot[0], system_name: EVIL }], 0).includes(EVIL));
+});

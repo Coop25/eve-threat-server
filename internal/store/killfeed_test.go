@@ -15,6 +15,12 @@ func feedKM(id int64, system int32, at time.Time, ship int32, value float64, lab
 	return km
 }
 
+func withAttackers(km killmail.Killmail, as ...killmail.Attacker) killmail.Killmail {
+	km.Attackers = as
+	km.AttackerCount = len(as)
+	return km
+}
+
 // seedFeed stores a day of kills: counting ones in hours 1 and 3, plus an
 // NPC kill, a padding kill, a wormhole kill and one from the day before.
 func seedFeed(t *testing.T, s *Store, day time.Time) {
@@ -29,7 +35,9 @@ func seedFeed(t *testing.T, s *Store, day time.Time) {
 	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{
 		feedKM(1, 100, day.Add(1*time.Hour+5*time.Minute), 587, 10e6, []string{}, false),
 		feedKM(2, 100, day.Add(1*time.Hour+30*time.Minute), 587, 20e6, []string{"ganked"}, false),
-		feedKM(3, 200, day.Add(3*time.Hour), 620, 500e6, []string{}, false),
+		withAttackers(feedKM(3, 200, day.Add(3*time.Hour), 620, 500e6, []string{}, false),
+			killmail.Attacker{CharacterID: 11, CorporationID: 110, AllianceID: 1100},
+			killmail.Attacker{CharacterID: 12, CorporationID: 110}),
 		feedKM(4, 200, day.Add(3*time.Hour+time.Minute), 999, 5e6, []string{}, false), // unknown type
 		feedKM(5, 100, day.Add(2*time.Hour), 587, 9e9, []string{}, true),              // NPC
 		feedKM(6, 100, day.Add(2*time.Hour), 587, 9e9, []string{"padding"}, false),    // padding
@@ -92,8 +100,11 @@ func TestFeedKillsNewestFirstAndBiggest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if big == nil || big.ID != 3 {
+	if big == nil || big.ID != 3 || len(big.Attackers) != 2 {
 		t.Fatalf("biggest = %+v", big)
+	}
+	if got[1].ID != 3 || len(got[1].Attackers) != 2 || len(got[0].Attackers) != 0 {
+		t.Fatalf("attackers: kill 3 = %+v, kill 4 = %+v", got[1].Attackers, got[0].Attackers)
 	}
 	none, err := s.BiggestKill(ctx, day.Add(48*time.Hour))
 	if err != nil || none != nil {

@@ -33,6 +33,7 @@
       <h1>Kill Feed</h1>
       <span class="live kf-live" id="kf-live" hidden>Live</span>
       <p>Today in EVE time (UTC), across known space. Capsuleer kills only: no NPC kills or padding.</p>
+      <button type="button" class="kf-fold" id="kf-fold" aria-controls="kf-charts" aria-expanded="true">Hide charts</button>
     </div>
 
     <section class="kf-tiles" aria-label="Today's totals">
@@ -42,7 +43,12 @@
       <div class="kf-tile"><div class="lbl">Last hour</div><div class="kf-v" id="kf-hour">&ndash;</div><div class="kf-d" id="kf-hour-isk"></div></div>
     </section>
 
-    <section class="kf-charts">
+    <section class="kf-hot" aria-label="Hot systems, last 15 minutes">
+      <h2 class="lbl">Hot right now<span class="kf-hot-w"> · last 15 min</span></h2>
+      <div class="kf-hot-list" id="kf-hot-list"></div>
+    </section>
+
+    <section class="kf-charts" id="kf-charts">
       <div class="kf-chart">
         <h2 class="lbl">ISK destroyed per hour, today</h2>
         <div class="kf-hours" id="kf-hours"></div>
@@ -69,6 +75,12 @@
       </div>
       <div class="map-ctl">
         <label class="kf-chk"><input type="checkbox" id="kf-ganks"> Ganks only</label>
+      </div>
+      <div class="map-ctl">
+        <label class="kf-chk"><input type="checkbox" id="kf-watch-only"> Watchlist only</label>
+      </div>
+      <div class="map-ctl">
+        <label class="kf-chk" title="Chime when a kill that matches these filters comes in, at most once every 5 seconds"><input type="checkbox" id="kf-sound"> Sound</label>
       </div>
       <div class="map-ctl">
         <span class="lbl" id="kf-sec-l">Security</span>
