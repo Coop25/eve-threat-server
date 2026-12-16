@@ -1363,14 +1363,14 @@ main.page.kf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
 @keyframes kf-flash { 0%, 40% { background: var(--accent-tint); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .kf-row.kf-fresh { animation: none; } }
 .kf-t { width: 1%; font: 12px/19px var(--mono); color: var(--faint); white-space: nowrap; }
-.kf-ship { min-width: 170px; max-width: 240px; }
+.kf-ship { min-width: 170px; }
 .kf-ship a { font-weight: 600; color: var(--text); }
 .kf-sub { margin-top: 2px; font-size: 12px; line-height: 1.35; color: var(--muted); }
 .kf-sub a { color: var(--muted); }
 .kf-val, .kf-att { width: 1%; font: 13px/19px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kf-val.kf-huge { color: var(--caution); font-weight: 500; }
 .kf-sys { white-space: nowrap; }
-.kf-who { min-width: 180px; max-width: 300px; }
+.kf-who { min-width: 180px; }
 .kf-sec { margin-left: 4px; font: 11px var(--mono); }
 .kf-c a { font-weight: 600; }
 .kf-c.kf-unk a { font-weight: 400; font-style: italic; color: var(--faint); }

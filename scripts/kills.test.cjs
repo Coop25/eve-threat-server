@@ -279,6 +279,16 @@ test("a watched kill's row is marked, and the note is escaped", () => {
   assert.doesNotMatch(k.kfRow(kill(), -1), /kf-watch/);
 });
 
+test("row labels: chips only for labels the row doesn't already show", () => {
+  const labels = ["tz:au", "cat:6", "#:2+", "solo", "pvp", "loc:lowsec", "isk:under1b", "fw:amarr"];
+  const chips = (html) => [...html.matchAll(/class="kf-lab kf-lab-[^"]*">([^<]*)</g)].map((m) => m[1]);
+  const html = k.kfRow(kill({ labels }), -1);
+  assert.deepStrictEqual(chips(html), ["solo", "fw:amarr"]);
+  assert.match(html, /title="tz:au · cat:6 · #:2\+ · solo · pvp · loc:lowsec · isk:under1b · fw:amarr"/);
+  // Without a known security the loc: label is the only security hint left.
+  assert.deepStrictEqual(chips(k.kfRow(kill({ labels, system_security: undefined }), -1)), ["solo", "loc:lowsec", "fw:amarr"]);
+});
+
 test("filters: watchlist only and one system", () => {
   const w = k.kfWatchIndex(LISTS);
   const f = { minM: 0, ganksOnly: false, sec: "all" };
