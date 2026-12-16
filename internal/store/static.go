@@ -43,6 +43,9 @@ type StaticType struct {
 	Name       string
 	GroupID    int32
 	CategoryID int32
+	// GroupName is the English name of the type's group ("Assault
+	// Frigate"); "" until static data with group names has loaded.
+	GroupName string
 }
 
 const staticBuildKey = "build"
@@ -98,10 +101,10 @@ func (s *Store) ReplaceStatic(ctx context.Context, build string, systems []Stati
 	}
 	typeRows := make([][]any, len(types))
 	for i, t := range types {
-		typeRows[i] = []any{t.ID, t.Name, t.GroupID, t.CategoryID}
+		typeRows[i] = []any{t.ID, t.Name, t.GroupID, t.CategoryID, t.GroupName}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"ship_types"},
-		[]string{"type_id", "name", "group_id", "category_id"}, pgx.CopyFromRows(typeRows)); err != nil {
+		[]string{"type_id", "name", "group_id", "category_id", "group_name"}, pgx.CopyFromRows(typeRows)); err != nil {
 		return fmt.Errorf("copy types: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO static_meta (key, value) VALUES ($1,$2)
@@ -153,13 +156,13 @@ func (s *Store) LoadStatic(ctx context.Context) ([]StaticSystem, []StaticNeighbo
 	}
 
 	var types []StaticType
-	rows, err = s.pool.Query(ctx, `SELECT type_id, name, group_id, category_id FROM ship_types`)
+	rows, err = s.pool.Query(ctx, `SELECT type_id, name, group_id, category_id, group_name FROM ship_types`)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("query types: %w", err)
 	}
 	for rows.Next() {
 		var t StaticType
-		if err := rows.Scan(&t.ID, &t.Name, &t.GroupID, &t.CategoryID); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.GroupID, &t.CategoryID, &t.GroupName); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}
@@ -170,6 +173,25 @@ func (s *Store) LoadStatic(ctx context.Context) ([]StaticSystem, []StaticNeighbo
 		return nil, nil, nil, err
 	}
 	return systems, nbs, types, nil
+}
+
+// RegionNames returns every region's name by ID.
+func (s *Store) RegionNames(ctx context.Context) (map[int32]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT region_id, name FROM regions`)
+	if err != nil {
+		return nil, fmt.Errorf("query regions: %w", err)
+	}
+	defer rows.Close()
+	out := map[int32]string{}
+	for rows.Next() {
+		var id int32
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan region: %w", err)
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
 }
 
 // MapData returns the galaxy-map systems (positioned k-space systems with at

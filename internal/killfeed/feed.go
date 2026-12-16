@@ -27,14 +27,20 @@ const (
 
 // Kill is a named live kill as sent to map pages.
 type Kill struct {
-	KillmailID    int64     `json:"killmail_id"`
-	Time          time.Time `json:"time"`
-	SystemID      int32     `json:"system_id"`
-	Victim        Party     `json:"victim"`
-	TotalValue    float64   `json:"total_value"`
-	AttackerCount int       `json:"attacker_count"`
-	Labels        []string  `json:"labels"`
-	Ganked        bool      `json:"ganked"`
+	KillmailID int64     `json:"killmail_id"`
+	Time       time.Time `json:"time"`
+	SystemID   int32     `json:"system_id"`
+	// SystemName and SystemSecurity come from static data; empty and nil
+	// when the system is unknown.
+	SystemName     string   `json:"system_name,omitempty"`
+	SystemSecurity *float64 `json:"system_security,omitempty"`
+	// RegionName is the system's region; empty when unknown.
+	RegionName    string   `json:"region_name,omitempty"`
+	Victim        Party    `json:"victim"`
+	TotalValue    float64  `json:"total_value"`
+	AttackerCount int      `json:"attacker_count"`
+	Labels        []string `json:"labels"`
+	Ganked        bool     `json:"ganked"`
 }
 
 // Party is a victim with IDs and, where known, names.
@@ -47,6 +53,8 @@ type Party struct {
 	AllianceName    string `json:"alliance_name,omitempty"`
 	ShipTypeID      int32  `json:"ship_type_id,omitempty"`
 	ShipName        string `json:"ship_name,omitempty"`
+	// ShipGroup is the ship's group name, e.g. "Assault Frigate".
+	ShipGroup string `json:"ship_group,omitempty"`
 }
 
 // Namer fills names from caches only (no ESI calls). It returns one Kill per

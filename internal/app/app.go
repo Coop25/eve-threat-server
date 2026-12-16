@@ -158,6 +158,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.ZKill = zc
 	deps.KillFeed = feed
 	deps.Map = st
+	deps.Kills = st
 	deps.KillNamer = newKillNamer(st, static.Load)
 	if refresher != nil {
 		deps.Affiliations = refresher
