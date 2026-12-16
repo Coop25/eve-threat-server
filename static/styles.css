@@ -1209,6 +1209,8 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
   font-size: 13px; color: var(--muted); box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
 }
 .kill-card > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The location line (system, region, attackers, age) wraps rather than hiding the age. */
+.kill-card > .kill-where { white-space: normal; }
 .kill-card.kill-ganked { border-left-color: var(--danger-edge); }
 .kill-ship { font: 700 16px/1.25 var(--display); letter-spacing: .03em; color: var(--text); }
 .kill-ship a { color: var(--text); }

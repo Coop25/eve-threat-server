@@ -163,6 +163,13 @@ test("renderKillCard falls back for missing victim info", () => {
   assert.ok(!bare.includes("character/"));
 });
 
+test("renderKillCard names the region after the system", () => {
+  const html = m.renderKillCard(kill({ region_name: "The Forge" }), sysById);
+  assert.match(html, /system\/30000142\/[^]*0\.9<\/span> &middot; The Forge &middot; 3 attackers/);
+  assert.ok(!m.renderKillCard(kill({ region_name: EVIL }), sysById).includes("<img"));
+  assert.ok(!m.renderKillCard(kill(), sysById).includes("undefined"));
+});
+
 test("loadSettings defaults", () => {
   const defaults = { window: "1h", mode: "notable", minValue: 100000000, nearSystem: null, nearJumps: 5 };
   assert.deepStrictEqual({ ...m.loadSettings({ getItem: () => null, setItem() {} }) }, defaults);

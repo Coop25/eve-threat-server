@@ -435,12 +435,13 @@ function renderKillCard(kill, sysById) {
     affil.push(v.alliance_id ? zkLink("alliance/" + v.alliance_id, v.alliance_name || "Alliance " + v.alliance_id) : escapeHtml(v.alliance_name));
   }
   const chips = (kill.labels || []).map((/** @type {string} */ l) => `<span class="chip">${escapeHtml(l)}</span>`).join("");
+  const region = kill.region_name ? ` &middot; ${escapeHtml(kill.region_name)}` : "";
   const attackers = kill.attacker_count === 1 ? "1 attacker" : (kill.attacker_count || 0) + " attackers";
   return `<div class="kill-card${kill.ganked ? " kill-ganked" : ""}">` +
     `<div class="kill-ship">${zkLink("kill/" + kill.killmail_id, ship)} <span class="kill-value">${escapeHtml(formatIsk(kill.total_value))} ISK</span></div>` +
     `<div class="kill-victim">${whoHtml}</div>` +
     (affil.length ? `<div class="kill-affil">${affil.join(" / ")}</div>` : "") +
-    `<div class="kill-where">${zkLink("system/" + kill.system_id, sysName)}${sec} &middot; ${escapeHtml(attackers)} &middot; ${escapeHtml(formatAge(kill.time))}</div>` +
+    `<div class="kill-where">${zkLink("system/" + kill.system_id, sysName)}${sec}${region} &middot; ${escapeHtml(attackers)} &middot; ${escapeHtml(formatAge(kill.time))}</div>` +
     (chips ? `<div class="kill-chips">${chips}</div>` : "") +
     `</div>`;
 }
