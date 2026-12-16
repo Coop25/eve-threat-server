@@ -145,3 +145,36 @@ func TestResolveIDsRefusesWhilePaused(t *testing.T) {
 		t.Fatalf("calls = %d, want 1 (no call while paused)", n)
 	}
 }
+
+func TestStatsCountRequestsAndBudget(t *testing.T) {
+	f := newFakeESI(t)
+	f.header = map[string]string{"X-ESI-Error-Limit-Remain": "97", "X-ESI-Error-Limit-Reset": "41"}
+	c, _, now := clockClient(f)
+	if s := c.Stats(); s.OK != 0 || s.BudgetKnown {
+		t.Fatalf("fresh stats = %+v", s)
+	}
+	_, _ = c.Names(context.Background(), []int64{1})
+	f.status = 404
+	_, _ = c.Names(context.Background(), []int64{1})
+	f.status = 502
+	_, _ = c.Names(context.Background(), []int64{1})
+	s := c.Stats()
+	if s.OK != 1 || s.ClientErrors != 1 || s.ServerErrors != 1 || s.NoResponse != 0 {
+		t.Fatalf("stats = %+v", s)
+	}
+	if !s.BudgetKnown || s.BudgetRemain != 97 || !s.BudgetResets.Equal(now.Add(41*time.Second)) || s.Paused {
+		t.Fatalf("budget = %+v", s)
+	}
+	*now = now.Add(time.Minute)
+	if s := c.Stats(); s.BudgetKnown {
+		t.Fatalf("budget from a finished window still shown: %+v", s)
+	}
+}
+
+func TestStatsCountNoResponse(t *testing.T) {
+	c := NewClient("http://127.0.0.1:1", testUA, nil)
+	_, _ = c.Names(context.Background(), []int64{1})
+	if s := c.Stats(); s.NoResponse != 1 {
+		t.Fatalf("stats = %+v", s)
+	}
+}

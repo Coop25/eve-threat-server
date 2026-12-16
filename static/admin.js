@@ -463,7 +463,8 @@ function renderHealth(h, updatedAt) {
     '<div class="ht-val">' + escapeHtml(queued) + "<small>capsuleers waiting</small></div>", "Names, corps and alliances being looked up from ESI.",
   );
 
-  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + affiliationTile(h && h.affiliations, Date.now()) + feedNamesTile(h && h.feed_names) + "</ul>";
+  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + affiliationTile(h && h.affiliations, Date.now()) + feedNamesTile(h && h.feed_names) +
+    cacheTile(h && h.cache) + databaseTile(h && h.database) + esiTile(h && h.esi, Date.now()) + "</ul>";
 }
 
 /**
@@ -553,7 +554,7 @@ function feedNamesTile(fn) {
   const last = fn.last_lookup ? formatWhen(fn.last_lookup) : "none since startup";
   return healthTile(
     failing ? "caution" : lookups === 0 ? "unknown" : "quiet", "Feed names", chip,
-    '<div class="ht-val">' + escapeHtml(fmtCount(fn.saved)) + "<small>names cached</small></div>" +
+    '<div class="ht-val">' + escapeHtml(fmtCount(fn.saved)) + "<small>names added since startup</small></div>" +
       '<dl class="ht-rows">' +
       healthRow("Since startup", escapeHtml(fmtCount(lookups)) + " lookups") +
       healthRow("Last lookup", escapeHtml(last)) +
@@ -563,6 +564,105 @@ function feedNamesTile(fn) {
       (fn.last_error ? healthRow("Last error", escapeHtml(fn.last_error), "bad") : "") +
       "</dl>",
     "Victims' and attackers' names on live kills: the cache first, then one ESI call per batch.",
+  );
+}
+
+/**
+ * "49.0 GiB" style size.
+ * @param {number} n bytes
+ * @returns {string}
+ */
+function formatBytes(n) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let v = Math.max(0, Number(n) || 0);
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return (i === 0 ? String(Math.round(v)) : v.toFixed(1)) + " " + units[i];
+}
+
+/**
+ * The name cache tile: capsuleers, corporations and alliances the server
+ * knows by name. Unclassified are corps or alliances whose kind is not known.
+ * @param {any} c the health response's cache
+ * @returns {string}
+ */
+function cacheTile(c) {
+  const chars = Number(c && c.characters) || 0;
+  const total = chars + (Number(c && c.corporations) || 0) + (Number(c && c.alliances) || 0) + (Number(c && c.unclassified) || 0);
+  if (!c || total === 0) {
+    return healthTile("unknown", "Name cache", "Empty", '<div class="ht-val adm-soft">empty</div>', "Names fill in as kills arrive.");
+  }
+  return healthTile(
+    "quiet", "Name cache", "Live",
+    '<div class="ht-val">' + escapeHtml(fmtCount(chars)) + "<small>capsuleers</small></div>" +
+      '<dl class="ht-rows">' +
+      healthRow("Corporations", escapeHtml(fmtCount(c.corporations))) +
+      healthRow("Alliances", escapeHtml(fmtCount(c.alliances))) +
+      healthRow("Unclassified", escapeHtml(fmtCount(c.unclassified)), "adm-dim") +
+      "</dl>",
+    "Unclassified: corp or alliance not known yet.",
+  );
+}
+
+/**
+ * The database tile: killmails stored, how many arrived in the last day, the
+ * oldest and the database's size on disk.
+ * @param {any} d the health response's database
+ * @returns {string}
+ */
+function databaseTile(d) {
+  if (!d) return healthTile("unknown", "Database", "No data", '<div class="ht-val adm-soft">no data</div>', "");
+  const est = Number(d.killmails_estimate) || 0;
+  const last = Number(d.last_24h) || 0;
+  return healthTile(
+    est || last ? "quiet" : "unknown", "Database", est || last ? "Live" : "Empty",
+    '<div class="ht-val">' + (est ? "~" + escapeHtml(formatIsk(est)) : "—") + "<small>killmails</small></div>" +
+      '<dl class="ht-rows">' +
+      healthRow("Last 24h", escapeHtml(fmtCount(last)) + " kills") +
+      healthRow("Oldest kill", d.oldest ? escapeHtml(formatWhen(d.oldest)) : "none yet") +
+      healthRow("Size", escapeHtml(formatBytes(d.size_bytes))) +
+      "</dl>",
+    "The killmail count is Postgres's estimate.",
+  );
+}
+
+/** ESI error budget left below which the ESI tile warns; feed name lookups stop under it too. */
+const ESI_BUDGET_LOW = 50;
+
+/**
+ * The ESI tile: the error budget ESI reported last and the requests made
+ * since startup. e is null when the server has no ESI client.
+ * @param {any} e the health response's esi
+ * @param {number} now ms
+ * @returns {string}
+ */
+function esiTile(e, now) {
+  if (!e) return healthTile("unknown", "ESI", "Off", '<div class="ht-val adm-soft">off</div>', "");
+  const known = e.budget_remain != null;
+  const low = known && Number(e.budget_remain) < ESI_BUDGET_LOW;
+  const chip = e.paused ? "Limited" : low ? "Low" : "Healthy";
+  const resets = e.budget_resets
+    ? '<time class="aff-next" data-at="' + escapeHtml(e.budget_resets) + '" datetime="' + escapeHtml(e.budget_resets) + '">' +
+      escapeHtml(nextWaveText(e.budget_resets, now)) + "</time>"
+    : "—";
+  const bad = (/** @type {number} */ n) => (Number(n) ? "bad" : "ok");
+  return healthTile(
+    e.paused || low ? "caution" : "quiet", "ESI", chip,
+    (known
+      ? '<div class="ht-val">' + escapeHtml(e.budget_remain) + "<small>of 100 errors left</small></div>"
+      : '<div class="ht-val adm-soft">not reported<small>error budget</small></div>') +
+      '<dl class="ht-rows">' +
+      healthRow("Budget resets", resets) +
+      healthRow("Paused", e.paused ? "yes, rate limited" : "no", e.paused ? "bad" : "ok") +
+      healthRow("OK", escapeHtml(fmtCount(e.ok)) + " requests") +
+      healthRow("Client errors", escapeHtml(fmtCount(e.client_errors)), bad(e.client_errors)) +
+      healthRow("Server errors", escapeHtml(fmtCount(e.server_errors)), bad(e.server_errors)) +
+      healthRow("No response", escapeHtml(fmtCount(e.no_response)), bad(e.no_response)) +
+      "</dl>",
+    "Requests since startup. ESI blocks every call for a while once 100 errors are spent.",
   );
 }
 

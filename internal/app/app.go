@@ -168,6 +168,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.Kills = st
 	deps.KillNamer = newKillNamer(st, static.Load)
 	deps.FeedNames = feedNames
+	deps.ESI = ec
 	if refresher != nil {
 		deps.Affiliations = refresher
 	}

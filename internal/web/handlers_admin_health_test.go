@@ -31,6 +31,17 @@ type fakeHealth struct {
 	labelErr   error
 	labelHold  chan struct{} // when set, LabelMatchRate blocks until closed
 	affBefore  time.Time
+	cache      store.CacheCounts
+	kstats     store.KillmailStats
+	kSince     time.Time
+}
+
+func (f *fakeHealth) CacheCounts(context.Context) (store.CacheCounts, error) { return f.cache, nil }
+func (f *fakeHealth) KillmailStats(_ context.Context, since time.Time) (store.KillmailStats, error) {
+	f.mu.Lock()
+	f.kSince = since
+	f.mu.Unlock()
+	return f.kstats, nil
 }
 
 func (f *fakeHealth) IngestStatus(context.Context) (store.IngestStatus, error) {
@@ -474,5 +485,57 @@ func TestAdminHealthFeedNames(t *testing.T) {
 	none := newHealthEnv(t, nil, nil, func(d *Deps) { d.FeedNames = fakeFeedNames{} })
 	if g := none.get()["feed_names"].(map[string]any); g["last_lookup"] != nil {
 		t.Fatalf("no lookup yet: last_lookup = %v", g["last_lookup"])
+	}
+}
+
+type fakeESIStats esi.ClientStats
+
+func (f fakeESIStats) Stats() esi.ClientStats { return esi.ClientStats(f) }
+
+func TestAdminHealthCacheDatabaseAndESI(t *testing.T) {
+	oldest := time.Date(2025, 12, 12, 0, 0, 0, 0, time.UTC)
+	resets := time.Date(2026, 12, 11, 12, 0, 41, 0, time.UTC)
+	h := newHealthEnv(t, nil, nil, func(d *Deps) {
+		d.ESI = fakeESIStats{OK: 2310, ClientErrors: 3, ServerErrors: 1, NoResponse: 2, BudgetRemain: 98, BudgetResets: resets, BudgetKnown: true}
+	})
+	h.health.cache = store.CacheCounts{Characters: 48213, Corporations: 6902, Alliances: 1140, Unclassified: 37}
+	h.health.kstats = store.KillmailStats{Estimate: 8400000, Since: 12840, Oldest: oldest, HasOldest: true, DBBytes: 6 << 30}
+	got := h.get()
+	want := map[string]map[string]any{
+		"cache":    {"characters": 48213.0, "corporations": 6902.0, "alliances": 1140.0, "unclassified": 37.0},
+		"database": {"killmails_estimate": 8400000.0, "last_24h": 12840.0, "oldest": "2025-12-12T00:00:00Z", "size_bytes": float64(6 << 30)},
+		"esi": {"ok": 2310.0, "client_errors": 3.0, "server_errors": 1.0, "no_response": 2.0, "budget_remain": 98.0,
+			"budget_resets": "2026-12-11T12:00:41Z", "paused": false},
+	}
+	for section, fields := range want {
+		m, ok := got[section].(map[string]any)
+		if !ok {
+			t.Fatalf("%s missing: %v", section, got[section])
+		}
+		for k, v := range fields {
+			if m[k] != v {
+				t.Errorf("%s.%s = %v, want %v", section, k, m[k], v)
+			}
+		}
+	}
+	h.health.mu.Lock()
+	since := h.health.kSince
+	h.health.mu.Unlock()
+	if !since.Equal(h.now.Add(-24 * time.Hour)) {
+		t.Fatalf("last 24h counted from %v", since)
+	}
+
+	bare := newHealthEnv(t, nil, nil)
+	g := bare.get()
+	if g["esi"] != nil {
+		t.Fatalf("no ESI reporter: esi = %v", g["esi"])
+	}
+	db := g["database"].(map[string]any)
+	if db["oldest"] != nil || db["killmails_estimate"] != nil {
+		t.Fatalf("empty database = %v", db)
+	}
+	withESI := newHealthEnv(t, nil, nil, func(d *Deps) { d.ESI = fakeESIStats{} })
+	if b := withESI.get()["esi"].(map[string]any); b["budget_remain"] != nil || b["budget_resets"] != nil {
+		t.Fatalf("unknown budget = %v", b)
 	}
 }

@@ -57,6 +57,11 @@ func TestFeedNamesResolvesOnlyMisses(t *testing.T) {
 	if err != nil || ents[20] != "Corp Twenty" || ents[30] != "Alliance Thirty" {
 		t.Fatalf("entities = %v %v", ents, err)
 	}
+	counts, err := st.CacheCounts(ctx)
+	if err != nil || counts.Corporations != 1 || counts.Alliances != 1 || counts.Unclassified != 1 {
+		// 10 was saved earlier without a kind; 20 and 30 come with theirs.
+		t.Fatalf("counts = %+v %v", counts, err)
+	}
 	s := fn.Status()
 	if s.Lookups != 1 || s.Saved != 4 || s.Failures != 0 || s.LastLookup.IsZero() {
 		t.Fatalf("status = %+v", s)

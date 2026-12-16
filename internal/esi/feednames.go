@@ -151,7 +151,7 @@ func (f *FeedNames) Fill(ctx context.Context, kms []killmail.Killmail) {
 
 	// Save what came back, even from a lookup that failed part-way.
 	var newChars []store.Character
-	newEnts := map[int64]string{}
+	var newEnts []store.Entity
 	for id, n := range got {
 		if n.Name == "" {
 			continue
@@ -161,7 +161,7 @@ func (f *FeedNames) Fill(ctx context.Context, kms []killmail.Killmail) {
 			a := affs[id]
 			newChars = append(newChars, store.Character{ID: id, Name: n.Name, CorporationID: a.corp, AllianceID: a.alliance, AffiliationCheckedAt: a.at})
 		case "corporation", "alliance":
-			newEnts[id] = n.Name
+			newEnts = append(newEnts, store.Entity{ID: id, Name: n.Name, Kind: n.Category})
 		}
 	}
 	saved := 0
@@ -170,7 +170,7 @@ func (f *FeedNames) Fill(ctx context.Context, kms []killmail.Killmail) {
 	} else {
 		saved += len(newChars)
 	}
-	if serr := f.st.SaveEntityNames(ctx, newEnts); serr != nil {
+	if serr := f.st.SaveEntities(ctx, newEnts); serr != nil {
 		slog.Warn("feed names: save corporations and alliances", "err", serr)
 	} else {
 		saved += len(newEnts)

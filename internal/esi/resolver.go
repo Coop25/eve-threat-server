@@ -14,6 +14,15 @@ import (
 // store.UpsertKillmailsTx), so active characters rarely need the call.
 const affiliationTTL = 24 * time.Hour
 
+// entitiesOf pairs looked-up names with the kind each ID was seen as.
+func entitiesOf(names map[int64]string, kinds map[int64]string) []store.Entity {
+	out := make([]store.Entity, 0, len(names))
+	for id, name := range names {
+		out = append(out, store.Entity{ID: id, Name: name, Kind: kinds[id]})
+	}
+	return out
+}
+
 // Resolver resolves character names using the cache first and ESI for misses.
 type Resolver struct {
 	c   *Client
@@ -136,11 +145,11 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 
 	// Names of corporations and alliances not yet cached.
 	var entityIDs []int64
-	entSeen := map[int64]bool{}
+	kinds := map[int64]string{}
 	for _, c := range toSave {
-		for _, id := range []int64{c.CorporationID, c.AllianceID} {
-			if id != 0 && !entSeen[id] {
-				entSeen[id] = true
+		for id, kind := range map[int64]string{c.CorporationID: "corporation", c.AllianceID: "alliance"} {
+			if id != 0 && kinds[id] == "" {
+				kinds[id] = kind
 				entityIDs = append(entityIDs, id)
 			}
 		}
@@ -160,7 +169,7 @@ func (r *Resolver) Resolve(ctx context.Context, names []string) (found []store.C
 		if nerr != nil {
 			slog.Warn("esi: names failed", "err", nerr, "ids", len(wantNames))
 		} else {
-			if err := r.st.SaveEntityNames(ctx, got); err != nil {
+			if err := r.st.SaveEntities(ctx, entitiesOf(got, kinds)); err != nil {
 				return nil, nil, err
 			}
 		}
