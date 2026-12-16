@@ -34,11 +34,13 @@ type Kill struct {
 	// when the system is unknown.
 	SystemName     string   `json:"system_name,omitempty"`
 	SystemSecurity *float64 `json:"system_security,omitempty"`
-	Victim         Party    `json:"victim"`
-	TotalValue     float64  `json:"total_value"`
-	AttackerCount  int      `json:"attacker_count"`
-	Labels         []string `json:"labels"`
-	Ganked         bool     `json:"ganked"`
+	// RegionName is the system's region; empty when unknown.
+	RegionName    string   `json:"region_name,omitempty"`
+	Victim        Party    `json:"victim"`
+	TotalValue    float64  `json:"total_value"`
+	AttackerCount int      `json:"attacker_count"`
+	Labels        []string `json:"labels"`
+	Ganked        bool     `json:"ganked"`
 }
 
 // Party is a victim with IDs and, where known, names.

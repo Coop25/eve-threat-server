@@ -10,8 +10,9 @@ import (
 )
 
 type systemInfo struct {
-	name string
-	sec  float64
+	name   string
+	sec    float64
+	region int32
 }
 
 // Snapshot is an in-memory, read-only view of the static data. It is safe for
@@ -25,11 +26,16 @@ type Snapshot struct {
 	category   map[int32]int32
 	shipName   map[int32]string
 	groupName  map[int32]string // by type ID
+	regionName map[int32]string // by region ID
 }
 
 // NewSnapshot loads the static tables into memory.
 func NewSnapshot(ctx context.Context, st *store.Store) (*Snapshot, error) {
 	systems, nbs, types, err := st.LoadStatic(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load snapshot: %w", err)
+	}
+	regions, err := st.RegionNames(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load snapshot: %w", err)
 	}
@@ -41,9 +47,10 @@ func NewSnapshot(ctx context.Context, st *store.Store) (*Snapshot, error) {
 		category:   make(map[int32]int32, len(types)),
 		shipName:   make(map[int32]string, len(types)),
 		groupName:  make(map[int32]string, len(types)),
+		regionName: regions,
 	}
 	for _, x := range systems {
-		s.systems[x.ID] = systemInfo{name: x.Name, sec: x.Security}
+		s.systems[x.ID] = systemInfo{name: x.Name, sec: x.Security, region: x.RegionID}
 		s.byName[strings.ToLower(x.Name)] = x.ID
 		s.sorted = append(s.sorted, x.ID)
 	}
@@ -74,6 +81,11 @@ func (s *Snapshot) SystemSecurity(id int32) (float64, bool) {
 
 // SystemName returns the system name, or "" when unknown.
 func (s *Snapshot) SystemName(id int32) string { return s.systems[id].name }
+
+// SystemRegionName returns the name of a system's region, or "" when unknown.
+func (s *Snapshot) SystemRegionName(id int32) string {
+	return s.regionName[s.systems[id].region]
+}
 
 // SystemByName looks a system up by name, ignoring case.
 func (s *Snapshot) SystemByName(name string) (int32, bool) {

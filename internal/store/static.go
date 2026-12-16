@@ -175,6 +175,25 @@ func (s *Store) LoadStatic(ctx context.Context) ([]StaticSystem, []StaticNeighbo
 	return systems, nbs, types, nil
 }
 
+// RegionNames returns every region's name by ID.
+func (s *Store) RegionNames(ctx context.Context) (map[int32]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT region_id, name FROM regions`)
+	if err != nil {
+		return nil, fmt.Errorf("query regions: %w", err)
+	}
+	defer rows.Close()
+	out := map[int32]string{}
+	for rows.Next() {
+		var id int32
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan region: %w", err)
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
 // MapData returns the galaxy-map systems (positioned k-space systems with at
 // least one stargate), all regions, and the stargate links between the
 // returned systems as unordered pairs (lower id first, each pair once).

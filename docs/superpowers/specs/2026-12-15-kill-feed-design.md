@@ -36,7 +36,7 @@ or interesting kills as they land. Approved from the mockup on 2026-12-15.
 Reuse what the map built:
 
 - **Live:** the page subscribes to the existing `/api/map/stream` SSE.
-- **Kill event additions:** `system_name`, `system_security` and the victim's
+- **Kill event additions:** `system_name`, `system_security`, `region_name` and the victim's
   `ship_group` (EVE group name, e.g. "Assault Frigate") are added by the kill
   namer from the static snapshot, so the page needs no system list. Group
   names are new static data: a migration adds `ship_types.group_name` and

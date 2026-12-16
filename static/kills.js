@@ -297,10 +297,25 @@ function kfRow(kill, freshAge) {
     `<td class="kf-t">${kfClock(kill.time)}</td>` +
     `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
     `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}">${formatIsk(value)}</td>` +
-    `<td class="kf-sys">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}</td>` +
+    `<td class="kf-sys">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}` +
+    (kill.region_name ? `<div class="kf-sub">${escapeHtml(kill.region_name)}</div>` : "") + `</td>` +
     `<td class="kf-who"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
     `<td class="kf-r kf-att">${Number(kill.attacker_count) || 0}</td>` +
     `<td class="kf-labs">${labels}</td></tr>`;
+}
+
+/**
+ * kfBigSub is the biggest-kill tile's second line: system, security, region,
+ * EVE time and attackers.
+ * @param {any} kill
+ */
+function kfBigSub(kill) {
+  const sec = typeof kill.system_security === "number" ? " " + secRound(kill.system_security).toFixed(1) : "";
+  const parts = [(kill.system_name || "System " + kill.system_id) + sec];
+  if (kill.region_name) parts.push(kill.region_name);
+  const n = Number(kill.attacker_count) || 0;
+  parts.push(kfClock(kill.time).slice(0, 5), n + (n === 1 ? " attacker" : " attackers"));
+  return parts.join(" · ");
 }
 
 /**
@@ -423,8 +438,7 @@ function kfRenderTiles() {
   if (b) {
     const v = b.victim || {};
     byId("kf-big").innerHTML = kfLink("kill/" + Number(b.killmail_id), (v.ship_name || "Kill") + " · " + formatIsk(b.total_value || 0));
-    const sec = typeof b.system_security === "number" ? " (" + secRound(b.system_security).toFixed(1) + ")" : "";
-    byId("kf-big-sub").textContent = (b.system_name || "System " + b.system_id) + sec + " · " + kfClock(b.time).slice(0, 5) + " · " + (b.attacker_count || 0) + " attackers";
+    byId("kf-big-sub").textContent = kfBigSub(b);
   } else {
     byId("kf-big").textContent = "None yet";
     byId("kf-big-sub").textContent = "";

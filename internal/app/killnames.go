@@ -66,6 +66,7 @@ func (n *killNamer) Name(ctx context.Context, kms []killmail.Killmail) []killfee
 			if sec, ok := snap.SystemSecurity(km.SystemID); ok {
 				k.SystemName = snap.SystemName(km.SystemID)
 				k.SystemSecurity = &sec
+				k.RegionName = snap.SystemRegionName(km.SystemID)
 			}
 		}
 		out[i] = k

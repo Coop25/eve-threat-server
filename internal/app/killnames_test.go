@@ -19,7 +19,8 @@ func TestKillNamerUsesCaches(t *testing.T) {
 	if err := st.SaveEntityNames(ctx, map[int64]string{90: "Corp", 900: "Alli"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ReplaceStatic(ctx, "b1", []store.StaticSystem{{ID: 30000142, Name: "Jita", Security: 0.946}}, nil, nil,
+	if err := st.ReplaceStatic(ctx, "b1", []store.StaticSystem{{ID: 30000142, Name: "Jita", Security: 0.946, RegionID: 10000002}},
+		[]store.StaticRegion{{ID: 10000002, Name: "The Forge"}}, nil,
 		[]store.StaticType{{ID: 587, Name: "Rifter", GroupID: 25, CategoryID: 6, GroupName: "Frigate"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,10 @@ func TestKillNamerUsesCaches(t *testing.T) {
 	if out[0].SystemName != "Jita" || out[0].SystemSecurity == nil || *out[0].SystemSecurity != 0.946 {
 		t.Fatalf("system = %q %v", out[0].SystemName, out[0].SystemSecurity)
 	}
-	if out[1].SystemName != "" || out[1].SystemSecurity != nil || out[1].Victim.ShipGroup != "" {
+	if out[0].RegionName != "The Forge" {
+		t.Fatalf("region = %q", out[0].RegionName)
+	}
+	if out[1].RegionName != "" || out[1].SystemName != "" || out[1].SystemSecurity != nil || out[1].Victim.ShipGroup != "" {
 		t.Fatalf("unknown system/group = %+v", out[1])
 	}
 	u := out[1].Victim

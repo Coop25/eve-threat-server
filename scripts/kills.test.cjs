@@ -12,7 +12,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 function kill(over = {}) {
   return {
-    killmail_id: 1, time: new Date(NOW - MIN).toISOString(), system_id: 30000142, system_name: "Jita", system_security: 0.946,
+    killmail_id: 1, time: new Date(NOW - MIN).toISOString(), system_id: 30000142, system_name: "Jita", system_security: 0.946, region_name: "The Forge",
     victim: { character_id: 7, character_name: "Vic", corporation_id: 8, corporation_name: "Corp", alliance_id: 9, alliance_name: "Ally", ship_type_id: 587, ship_name: "Rifter", ship_group: "Frigate" },
     total_value: 10e6, attacker_count: 3, labels: [], ganked: false, ...over,
   };
@@ -190,6 +190,17 @@ test("row falls back to capsuleer #id and marks ganks and big kills", () => {
   assert.ok(html.includes("kf-gank"));
   assert.ok(html.includes("kf-huge"));
   assert.ok(!/pilot/i.test(html));
+});
+
+test("row shows the region under the system, escaped", () => {
+  assert.match(k.kfRow(kill(), -1), /zkillboard\.com\/system\/30000142\/[^]*<div class="kf-sub">The Forge<\/div><\/td>/);
+  assert.ok(!k.kfRow(kill({ region_name: EVIL }), -1).includes("<img"));
+  assert.ok(!k.kfRow(kill({ region_name: undefined }), -1).includes('<div class="kf-sub"></div></td><td class="kf-who"'));
+});
+
+test("biggest-kill line names system, security and region", () => {
+  assert.strictEqual(k.kfBigSub(kill({ time: "2026-12-15T14:22:09Z", attacker_count: 212 })), "Jita 0.9 · The Forge · 14:22 · 212 attackers");
+  assert.strictEqual(k.kfBigSub(kill({ time: "2026-12-15T14:22:09Z", region_name: undefined, system_security: undefined, attacker_count: 1 })), "Jita · 14:22 · 1 attacker");
 });
 
 test("fresh rows carry a negative animation delay so re-renders don't restart the flash", () => {

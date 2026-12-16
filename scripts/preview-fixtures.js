@@ -736,8 +736,8 @@
     [17478, "Retriever", "Mining Barge", 42e6], [23919, "Aeon", "Supercarrier", 31e9],
   ];
   const KF_SYSTEMS = [
-    [30000142, "Jita", 0.946], [30002187, "Amarr", 1.0], [30045349, "Uedama", 0.5], [30002813, "Tama", 0.3],
-    [30002537, "Amamake", 0.4], [30004759, "1DQ1-A", -0.4], [30003504, "Niarja", 0.5], [30002086, "Rancer", 0.4], [30000848, "M-OEE8", -0.5],
+    [30000142, "Jita", 0.946, "The Forge"], [30002187, "Amarr", 1.0, "Domain"], [30045349, "Uedama", 0.5, "The Forge"], [30002813, "Tama", 0.3, "The Citadel"],
+    [30002537, "Amamake", 0.4, "Heimatar"], [30004759, "1DQ1-A", -0.4, "Delve"], [30003504, "Niarja", 0.5, "Domain"], [30002086, "Rancer", 0.4, "Sinq Laison"], [30000848, "M-OEE8", -0.5, "Tribute"],
   ];
   const KF_PEOPLE = [
     ["Mara Vesk", "Deep Core Mining Inc.", ""], ["Thorne Akari", "Karmafleet", "Goonswarm Federation"], [null, "Brave Newbies Inc.", "Brave Collective"],
@@ -755,7 +755,7 @@
     const solo = !ganked && r(5) < 0.2;
     const charId = 90000000 + Math.floor(r(6) * 9000000);
     return {
-      killmail_id: kfNextId++, time: new Date(at).toISOString(), system_id: sys[0], system_name: sys[1], system_security: sys[2],
+      killmail_id: kfNextId++, time: new Date(at).toISOString(), system_id: sys[0], system_name: sys[1], system_security: sys[2], region_name: sys[3],
       victim: {
         character_id: ship[1] === "Aeon" || r(7) > 0.05 ? charId : 0, character_name: who[0] || undefined,
         corporation_id: 98000000 + KF_PEOPLE.indexOf(who), corporation_name: who[1],
@@ -785,7 +785,7 @@
       }
     }
     const tot = hours.reduce((a, h) => ({ kills: a.kills + h.kills, isk: a.isk + h.isk }), { kills: 0, isk: 0 });
-    const biggest = EMPTY ? null : Object.assign(kfFake(day + 14 * 3600000 + 22 * 60000, 77), { total_value: 78.4e9, attacker_count: 212, system_id: 30004759, system_name: "1DQ1-A", system_security: -0.4 });
+    const biggest = EMPTY ? null : Object.assign(kfFake(day + 14 * 3600000 + 22 * 60000, 77), { total_value: 78.4e9, attacker_count: 212, system_id: 30004759, system_name: "1DQ1-A", system_security: -0.4, region_name: "Delve" });
     if (biggest) Object.assign(biggest.victim, { ship_name: "Nyx", ship_group: "Supercarrier", ship_type_id: 23913 });
     const recentSince = Math.max(day, now - 3600000);
     return {
