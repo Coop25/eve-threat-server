@@ -152,10 +152,12 @@ test("renderHealth is all quiet when nothing is wrong", () => {
   const html = ctx.renderHealth(HEALTHY, "21:47:12");
   assert.ok(!html.includes("adm-alert"), html);
   assert.match(html, /Healthy/);
-  assert.strictEqual(count(html, /<li class="htile /g), 7);
-  // The corp refresh and feed names are off in HEALTHY: their tiles are grey.
+  assert.strictEqual(count(html, /<li class="htile /g), 10);
+  // HEALTHY has no corp refresh, feed names, cache, database or ESI data: those tiles are grey.
   assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
-  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue", "Corp refresh", "Feed names"]) assert.ok(html.includes(name), name);
+  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue", "Corp refresh", "Feed names", "Name cache", "Database", "ESI"]) {
+    assert.ok(html.includes(name), name);
+  }
   assert.ok(html.includes("42s") && html.includes("behind") && html.includes("21:47:12"), html);
   assert.ok(html.includes('aria-valuenow="365"'));
 });
@@ -464,10 +466,10 @@ test("renderUsers lists linked logins with unlink buttons, escaped", () => {
 
 const FEED_NAMES = { lookups: 1200, saved: 18450, invalid: 3, bad_ids: 2, skipped: 4, failures: 1, last_error: "esi: HTTP 502 <x>", last_lookup: "2026-12-16T12:00:05Z" };
 
-test("feedNamesTile shows names cached, lookups and skips", () => {
+test("feedNamesTile shows names added since startup, lookups and skips", () => {
   const ctx = loadPage(["common.js", "admin.js"]);
   const html = ctx.feedNamesTile(FEED_NAMES);
-  for (const want of ["Feed names", "18,450", "names cached", "1,200 lookups", "2026-12-16 12:00 UTC", "4 while ESI was limiting", "3 unknown", "2 skipped for a day", "esi: HTTP 502 &lt;x&gt;"]) {
+  for (const want of ["Feed names", "18,450", "names added since startup", "1,200 lookups", "2026-12-16 12:00 UTC", "4 while ESI was limiting", "3 unknown", "2 skipped for a day", "esi: HTTP 502 &lt;x&gt;"]) {
     assert.ok(html.includes(want), want + " missing from " + html);
   }
   assert.ok(!html.includes("<x>"));
@@ -481,4 +483,65 @@ test("feedNamesTile shows names cached, lookups and skips", () => {
   const off = ctx.feedNamesTile(null);
   assert.ok(off.includes(">Off<"), off);
   assert.ok(ctx.renderHealth({ ...HEALTHY, feed_names: FEED_NAMES }).includes("18,450"));
+});
+
+const CACHE = { characters: 1234567, corporations: 45678, alliances: 3210, unclassified: 12 };
+const DATABASE = { killmails_estimate: 98765432, last_24h: 41234, oldest: "2025-12-16T00:00:12Z", size_bytes: 52613349376 };
+
+test("cacheTile counts cached capsuleers, corporations and alliances", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.cacheTile(CACHE);
+  for (const want of ["Name cache", "1,234,567", "capsuleers", "45,678", "3,210", "Corporations", "Alliances", "Unclassified", "12"]) {
+    assert.ok(html.includes(want), want + " missing from " + html);
+  }
+  assert.match(html, /htile v-quiet/);
+  assert.ok(!/pilot/i.test(html));
+  assert.match(ctx.cacheTile({ characters: 0, corporations: 0, alliances: 0, unclassified: 0 }), /htile v-unknown/);
+  assert.match(ctx.cacheTile(undefined), /htile v-unknown/);
+  assert.ok(ctx.renderHealth({ ...HEALTHY, cache: CACHE }).includes("1,234,567"));
+});
+
+test("formatBytes uses binary units", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  assert.strictEqual(ctx.formatBytes(0), "0 B");
+  assert.strictEqual(ctx.formatBytes(512), "512 B");
+  assert.strictEqual(ctx.formatBytes(1536), "1.5 KiB");
+  assert.strictEqual(ctx.formatBytes(52613349376), "49.0 GiB");
+  assert.strictEqual(ctx.formatBytes(3 * 1024 ** 4), "3.0 TiB");
+});
+
+test("databaseTile shows killmails, the last day, the oldest kill and the size", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.databaseTile(DATABASE);
+  for (const want of ["Database", "~98.8M", "killmails", "41,234", "2025-12-16 00:00 UTC", "49.0 GiB"]) {
+    assert.ok(html.includes(want), want + " missing from " + html);
+  }
+  assert.match(html, /htile v-quiet/);
+  const fresh = ctx.databaseTile({ killmails_estimate: null, last_24h: 0, oldest: null, size_bytes: 8 * 1024 * 1024 });
+  assert.match(fresh, /htile v-unknown/);
+  assert.ok(fresh.includes("none yet") && fresh.includes("8.0 MiB"), fresh);
+  assert.match(ctx.databaseTile(undefined), /htile v-unknown/);
+});
+
+const ESI = { ok: 15234, client_errors: 3, server_errors: 2, no_response: 1, budget_remain: 97, budget_resets: "2026-12-16T12:01:00Z", paused: false };
+
+test("esiTile shows the error budget and request counts", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const now = Date.parse("2026-12-16T12:00:15Z");
+  const html = ctx.esiTile(ESI, now);
+  for (const want of ["ESI", "97", "of 100", "45s", "15,234", "Client errors", "Server errors", "No response"]) {
+    assert.ok(html.includes(want), want + " missing from " + html);
+  }
+  assert.match(html, /htile v-quiet/);
+  const low = ctx.esiTile({ ...ESI, budget_remain: 30 }, now);
+  assert.match(low, /htile v-caution/);
+  assert.ok(low.includes("Low"), low);
+  const paused = ctx.esiTile({ ...ESI, paused: true }, now);
+  assert.match(paused, /htile v-caution/);
+  assert.ok(paused.includes("Limited"), paused);
+  const unknown = ctx.esiTile({ ...ESI, budget_remain: null, budget_resets: null }, now);
+  assert.match(unknown, /htile v-quiet/);
+  assert.ok(unknown.includes("not reported"), unknown);
+  assert.ok(ctx.esiTile(null, now).includes(">Off<"));
+  assert.ok(ctx.renderHealth({ ...HEALTHY, esi: ESI }).includes("15,234"));
 });

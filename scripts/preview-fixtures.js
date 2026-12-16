@@ -398,6 +398,9 @@
       labels_computing: false,
       enrichment: { queued: 37 },
       feed_names: { lookups: 1284, saved: 18452, invalid: 3, bad_ids: 2, skipped: 4, failures: 1, last_error: "", last_lookup: new Date(Date.now() - 4000).toISOString() },
+      cache: { characters: 1284511, corporations: 48210, alliances: 3172, unclassified: 41 },
+      database: { killmails_estimate: 98765432, last_24h: 41234, oldest: ago("365d"), size_bytes: 52613349376 },
+      esi: { ok: 15234, client_errors: 3, server_errors: 2, no_response: 0, budget_remain: 97, budget_resets: new Date(Date.now() + 45000).toISOString(), paused: false },
       affiliations: {
         total: 48213, stale: 11840, oldest: ago("3d"), stale_after_seconds: 21600, min_age_seconds: 3600, batch: 1000,
         min_wait_seconds: 300, max_wait_seconds: 1200, next_wave: new Date(Date.now() + 7 * 60 * 1000).toISOString(),
