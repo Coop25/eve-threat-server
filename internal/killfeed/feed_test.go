@@ -187,6 +187,26 @@ func TestFromKillmailEmptyLabelsNotNil(t *testing.T) {
 	}
 }
 
+func TestFromKillmailAttackerIDs(t *testing.T) {
+	k := FromKillmail(killmail.Killmail{ID: 1, Attackers: []killmail.Attacker{
+		{CharacterID: 30, CorporationID: 20, AllianceID: 10},
+		{CharacterID: 31, CorporationID: 20},
+		{},
+	}})
+	want := []int64{10, 20, 30, 31}
+	if len(k.AttackerIDs) != len(want) {
+		t.Fatalf("AttackerIDs = %v, want %v", k.AttackerIDs, want)
+	}
+	for i, id := range want {
+		if k.AttackerIDs[i] != id {
+			t.Fatalf("AttackerIDs = %v, want %v", k.AttackerIDs, want)
+		}
+	}
+	if none := FromKillmail(killmail.Killmail{ID: 2}); none.AttackerIDs != nil {
+		t.Fatalf("no attackers: AttackerIDs = %v, want nil", none.AttackerIDs)
+	}
+}
+
 type fakeFiller struct {
 	batches chan []int64
 	block   bool

@@ -6,14 +6,22 @@ const KF_DAY_MS = 24 * 3600 * 1000;
 const KF_HOUR_MS = 3600 * 1000;
 /** The list keeps this many kills. */
 const KF_LIST_MAX = 500;
-/** How long a new row flashes. */
-const KF_FRESH_MS = 2500;
+/** How long a new row flashes (keep in step with .kf-fresh in styles.css). */
+const KF_FRESH_MS = 10000;
+/** The chime for new kills plays at most once in this long. */
+const KF_DING_GAP_MS = 5000;
 /** Kills of at least this value are shown in gold. */
 const KF_HUGE_ISK = 1e9;
 /** How many ship groups the chart shows. */
 const KF_TOP_GROUPS = 6;
 const KF_SETTINGS_KEY = "kills-settings";
-const KF_DEFAULT_SETTINGS = { sort: "newest", minM: 0, ganksOnly: false, sec: "all" };
+const KF_DEFAULT_SETTINGS = { sort: "newest", minM: 0, ganksOnly: false, watchOnly: false, sec: "all", chartsOpen: true, sound: false };
+/** The hot systems strip looks at kills this recent. */
+const KF_HOT_WINDOW_MS = 15 * 60 * 1000;
+/** A system needs this many kills in the window to count as hot. */
+const KF_HOT_MIN = 2;
+/** How many hot systems the strip shows. */
+const KF_HOT_MAX = 6;
 const KF_REFRESH_MS = 10 * 60 * 1000;
 const KF_TICK_MS = 30 * 1000;
 const KF_RETRY_MS = 30 * 1000;
@@ -241,14 +249,131 @@ function kfTopGroups(s, n) {
 }
 
 /**
- * @param {any[]} kills
- * @param {{minM:number, ganksOnly:boolean, sec:string}} f
+ * @typedef {{kind:string, id:number, name:string, level:string, note:string, scope:string}} KfWatchEntry
+ * @typedef {Map<number, KfWatchEntry>} KfWatch
  */
-function kfFilter(kills, f) {
+
+/**
+ * kfWatchIndex builds the watched IDs from /api/standings. As in scoring, a
+ * server entry wins over a personal one for the same ID, and an ID marked blue
+ * is not watched.
+ * @param {any} data @returns {KfWatch}
+ */
+function kfWatchIndex(data) {
+  /** @type {Map<number, any>} */
+  const all = new Map();
+  for (const scope of ["server", "personal"]) {
+    for (const e of (data && data[scope]) || []) {
+      const id = Number(e.id);
+      if (id && !all.has(id)) all.set(id, { ...e, scope });
+    }
+  }
+  /** @type {KfWatch} */
+  const out = new Map();
+  for (const [id, e] of all) {
+    if (e.standing !== "watch") continue;
+    out.set(id, {
+      kind: String(e.kind || ""), id, name: String(e.name || ""),
+      level: e.level === "caution" ? "caution" : "high", note: String(e.note || ""), scope: e.scope,
+    });
+  }
+  return out;
+}
+
+/**
+ * kfWatchMatch finds the watched capsuleers, corporations and alliances on a
+ * kill, as victim or attacker. Returns null when there are none; level is
+ * "high" when any match is High.
+ * @param {any} kill @param {KfWatch} watch
+ * @returns {{level:string, hits:{side:string, entry:KfWatchEntry}[]} | null}
+ */
+function kfWatchMatch(kill, watch) {
+  if (!watch || !watch.size) return null;
+  /** @type {{side:string, entry:KfWatchEntry}[]} */
+  const hits = [];
+  const v = kill.victim || {};
+  for (const id of [v.character_id, v.corporation_id, v.alliance_id]) {
+    const e = id && watch.get(Number(id));
+    if (e) hits.push({ side: "victim", entry: e });
+  }
+  for (const id of kill.attacker_ids || []) {
+    const e = watch.get(Number(id));
+    if (e) hits.push({ side: "attacker", entry: e });
+  }
+  if (!hits.length) return null;
+  return { level: hits.some((h) => h.entry.level === "high") ? "high" : "caution", hits };
+}
+
+/**
+ * kfWatchTitle is the WATCH tag's tooltip: one line per match.
+ * @param {{hits:{side:string, entry:KfWatchEntry}[]}} m
+ */
+function kfWatchTitle(m) {
+  return m.hits.map((h) => {
+    const what = h.entry.kind === "character" ? "capsuleer" : h.entry.kind;
+    const who = h.entry.name || what + " #" + h.entry.id;
+    const side = h.side === "victim" ? "Lost a ship" : "Attacker";
+    return `${side}: ${who} (watched ${what}${h.entry.note ? ": " + h.entry.note : ""})`;
+  }).join("\n");
+}
+
+/**
+ * @param {any[]} kills
+ * @param {{minM:number, ganksOnly:boolean, sec:string, watchOnly?:boolean, system?:number}} f
+ * @param {KfWatch} [watch]
+ */
+function kfFilter(kills, f, watch) {
   const min = (f.minM || 0) * 1e6;
   return kills.filter(
-    (k) => (k.total_value || 0) >= min && (!f.ganksOnly || k.ganked) && (f.sec === "all" || !f.sec || kfSecBand(k.system_security) === f.sec),
+    (k) => (k.total_value || 0) >= min && (!f.ganksOnly || k.ganked) && (f.sec === "all" || !f.sec || kfSecBand(k.system_security) === f.sec) &&
+      (!f.watchOnly || !!kfWatchMatch(k, /** @type {KfWatch} */ (watch))) && (!f.system || Number(k.system_id) === f.system),
   );
+}
+
+/**
+ * kfHotSystems counts the listed kills of the last KF_HOT_WINDOW_MS per
+ * system and returns the busiest (at least KF_HOT_MIN kills), most kills
+ * first, then most ISK.
+ * @param {any[]} kills @param {number} now
+ */
+function kfHotSystems(kills, now) {
+  /** @type {Map<number, {system_id:number, system_name:string, system_security:any, region_name:string, kills:number, isk:number, last:number}>} */
+  const by = new Map();
+  for (const k of kills) {
+    const t = Date.parse(k.time);
+    if (!(t >= now - KF_HOT_WINDOW_MS && t <= now + 5 * 60 * 1000)) continue;
+    const id = Number(k.system_id);
+    let h = by.get(id);
+    if (!h) {
+      h = { system_id: id, system_name: k.system_name || "System " + id, system_security: k.system_security, region_name: k.region_name || "", kills: 0, isk: 0, last: 0 };
+      by.set(id, h);
+    }
+    h.kills++;
+    h.isk += k.total_value || 0;
+    h.last = Math.max(h.last, t);
+  }
+  return [...by.values()]
+    .filter((h) => h.kills >= KF_HOT_MIN)
+    .sort((a, b) => b.kills - a.kills || b.isk - a.isk || b.last - a.last)
+    .slice(0, KF_HOT_MAX);
+}
+
+/**
+ * kfHotHtml renders the hot systems as buttons that filter the list; the
+ * selected one is pressed.
+ * @param {ReturnType<typeof kfHotSystems>} hot @param {number} selected
+ */
+function kfHotHtml(hot, selected) {
+  if (!hot.length) return `<span class="kf-hot-none">Quiet: no system has ${KF_HOT_MIN}+ kills in the last 15 minutes.</span>`;
+  return hot.map((h) => {
+    const sec = typeof h.system_security === "number"
+      ? ` <span class="kf-sec" style="color:${secColor(h.system_security)}">${secRound(h.system_security).toFixed(1)}</span>`
+      : "";
+    return `<button type="button" class="kf-hot-sys" data-sys="${h.system_id}" aria-pressed="${h.system_id === selected}"` +
+      ` title="${escapeHtml(h.system_name)}: ${h.kills} kills, ${formatIsk(h.isk)} ISK in the last 15 minutes. Click to show only this system.">` +
+      `<span class="kf-hot-n">${h.kills}</span><span class="kf-hot-name">${escapeHtml(h.system_name)}${sec}</span>` +
+      `<span class="kf-hot-sub">${escapeHtml(h.region_name)}${h.region_name ? " · " : ""}${formatIsk(h.isk)}</span></button>`;
+  }).join("");
 }
 
 /** @param {any[]} kills @param {string} sort */
@@ -269,15 +394,18 @@ function kfLink(path, text) {
 /**
  * kfRow renders one kill as a table row. freshAge is how long ago the row
  * started to flash, or -1; a negative animation delay lets a re-render carry
- * on the flash instead of restarting it.
- * @param {any} kill @param {number} freshAge
+ * on the flash instead of restarting it. watch marks kills involving the
+ * watchlist.
+ * @param {any} kill @param {number} freshAge @param {KfWatch} [watch]
  */
-function kfRow(kill, freshAge) {
+function kfRow(kill, freshAge, watch) {
   const v = kill.victim || {};
   const id = Number(kill.killmail_id);
   const ship = v.ship_name || (v.ship_type_id ? "Type " + v.ship_type_id : "Unknown ship");
   const cls = ["kf-row"];
   if (kill.ganked) cls.push("kf-gank");
+  const wm = kfWatchMatch(kill, /** @type {KfWatch} */ (watch));
+  if (wm) cls.push("kf-watch", "kf-watch-" + wm.level);
   let style = "";
   if (freshAge >= 0) {
     cls.push("kf-fresh");
@@ -292,7 +420,8 @@ function kfRow(kill, freshAge) {
   const org = [];
   if (v.corporation_id) org.push(kfLink("corporation/" + Number(v.corporation_id), v.corporation_name || "corporation #" + v.corporation_id));
   if (v.alliance_id) org.push(kfLink("alliance/" + Number(v.alliance_id), v.alliance_name || "alliance #" + v.alliance_id));
-  const labels = (kill.labels || []).map((/** @type {string} */ l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
+  const watchTag = wm ? `<span class="kf-lab kf-lab-watch kf-lab-watch-${wm.level}" title="${escapeHtml(kfWatchTitle(wm))}">watch</span>` : "";
+  const labels = watchTag + (kill.labels || []).map((/** @type {string} */ l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
   return `<tr class="${cls.join(" ")}"${style}>` +
     `<td class="kf-t">${kfClock(kill.time)}</td>` +
     `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
@@ -385,7 +514,24 @@ function kfLoadSettings(storage) {
   if (!["all", "high", "low", "null"].includes(out.sec)) out.sec = "all";
   out.minM = Math.max(0, Number(out.minM) || 0);
   out.ganksOnly = !!out.ganksOnly;
+  out.watchOnly = !!out.watchOnly;
+  out.chartsOpen = out.chartsOpen !== false;
+  out.sound = !!out.sound;
   return out;
+}
+
+/**
+ * kfShouldDing says whether a new kill may chime: sound is on, the kill passes
+ * the list's filters, and the last chime was at least KF_DING_GAP_MS ago, so a
+ * batch of kills chimes once.
+ * @param {any} kill @param {{minM:number, ganksOnly:boolean, sec:string, sound:boolean, watchOnly?:boolean, system?:number}} settings
+ * @param {number} lastDing when the last chime played, or 0 @param {number} now
+ * @param {KfWatch} [watch]
+ */
+function kfShouldDing(kill, settings, lastDing, now, watch) {
+  if (!settings.sound) return false;
+  if (lastDing && now - lastDing < KF_DING_GAP_MS) return false;
+  return kfFilter([kill], settings, watch).length === 1;
 }
 
 // ---------- page ----------
@@ -403,7 +549,58 @@ const kf = {
   lastLoad: 0,
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   freshTimer: undefined,
+  /** @type {AudioContext | null} */
+  audio: null,
+  lastDing: 0,
+  /** @type {KfWatch} */
+  watch: new Map(),
+  /** system the list is narrowed to from the hot strip, or 0 (not saved) */
+  system: 0,
 };
+
+/**
+ * kfAudio makes (or wakes) the page's AudioContext. Browsers only let it play
+ * after a click or key press, so this is also called from those.
+ */
+function kfAudio() {
+  const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!kf.audio) kf.audio = new Ctx();
+  if (kf.audio.state === "suspended") void kf.audio.resume().catch(() => {});
+  return kf.audio;
+}
+
+/**
+ * kfDing plays a short two-tone chime; a kill involving the watchlist gets a
+ * lower three-tone alert instead.
+ * @param {boolean} [watched]
+ */
+function kfDing(watched) {
+  const ctx = kfAudio();
+  if (!ctx || ctx.state !== "running") return;
+  const t = ctx.currentTime;
+  const notes = watched ? [[523, 0], [392, 0.14], [523, 0.28]] : [[880, 0], [1320, 0.09]];
+  notes.forEach(([freq, at]) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t + at);
+    gain.gain.exponentialRampToValueAtTime(0.18, t + at + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.35);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t + at);
+    osc.stop(t + at + 0.4);
+  });
+}
+
+function kfApplyFold() {
+  const open = kf.settings.chartsOpen;
+  byId("kf-charts").hidden = !open;
+  const btn = byId("kf-fold");
+  btn.textContent = open ? "Hide charts" : "Show charts";
+  btn.setAttribute("aria-expanded", String(open));
+}
 
 function kfScheduleRender() {
   if (kf.renderQueued) return;
@@ -449,6 +646,7 @@ function kfRenderTiles() {
 }
 
 function kfRenderCharts() {
+  if (!kf.settings.chartsOpen) return;
   const s = kf.state;
   const box = byId("kf-hours");
   box.innerHTML = kfHoursSvg(s.hours, box.clientWidth, new Date().getUTCHours());
@@ -460,8 +658,8 @@ function kfRenderList() {
   const now = Date.now();
   for (const [id, at] of s.fresh) if (now - at > KF_FRESH_MS) s.fresh.delete(id);
   const visible = s.kills.filter((k) => !s.held.has(k.killmail_id));
-  const rows = kfSort(kfFilter(visible, kf.settings), kf.settings.sort);
-  byId("kf-rows").innerHTML = rows.map((k) => kfRow(k, s.fresh.has(k.killmail_id) ? now - /** @type {number} */ (s.fresh.get(k.killmail_id)) : -1)).join("");
+  const rows = kfSort(kfFilter(visible, kfListFilter(), kf.watch), kf.settings.sort);
+  byId("kf-rows").innerHTML = rows.map((k) => kfRow(k, s.fresh.has(k.killmail_id) ? now - /** @type {number} */ (s.fresh.get(k.killmail_id)) : -1, kf.watch)).join("");
   byId("kf-empty").hidden = rows.length > 0 || !s.seeded;
   byId("kf-count").textContent = s.seeded ? `Showing ${rows.length.toLocaleString("en-US")} of the newest ${s.kills.length.toLocaleString("en-US")} kills` : "Loading…";
   const badge = byId("kf-new");
@@ -476,8 +674,24 @@ function kfRenderList() {
   }
 }
 
+/** The saved filters plus the hot-strip system, if one is picked. */
+function kfListFilter() {
+  return { ...kf.settings, system: kf.system };
+}
+
+function kfRenderHot() {
+  const hot = kfHotSystems(kf.state.kills, Date.now());
+  // Keep a picked system in the strip while it is picked, even once it cools.
+  if (kf.system && !hot.some((h) => h.system_id === kf.system)) {
+    const k = kf.state.kills.find((x) => Number(x.system_id) === kf.system);
+    if (k) hot.push({ system_id: kf.system, system_name: k.system_name || "System " + kf.system, system_security: k.system_security, region_name: k.region_name || "", kills: 0, isk: 0, last: 0 });
+  }
+  byId("kf-hot-list").innerHTML = kfHotHtml(hot, kf.system);
+}
+
 function kfRender() {
   kfRenderTiles();
+  kfRenderHot();
   kfRenderCharts();
   kfRenderList();
 }
@@ -487,6 +701,11 @@ function kfOnKill(kill) {
   const s = kf.state;
   const r = kfApply(s, kill, Date.now());
   if (r === "new") {
+    const now = Date.now();
+    if (kfShouldDing(kill, kfListFilter(), kf.lastDing, now, kf.watch)) {
+      kf.lastDing = now;
+      kfDing(!!kfWatchMatch(kill, kf.watch));
+    }
     if (kf.settings.sort === "newest" && !kfAtTop()) s.held.add(kill.killmail_id);
     else s.fresh.set(kill.killmail_id, Date.now());
   }
@@ -537,8 +756,30 @@ function kfOpenStream() {
   });
 }
 
+/** kfLoadWatch loads the watchlist; without one (or on error) it keeps the last. */
+async function kfLoadWatch() {
+  try {
+    kf.watch = kfWatchIndex(await api("/api/standings"));
+  } catch {
+    // Lists off on this server, or a blip: carry on with what we have.
+  }
+  kfApplyWatchCtl();
+  kfScheduleRender();
+}
+
+function kfApplyWatchCtl() {
+  /** @type {HTMLInputElement} */
+  const box = byId("kf-watch-only");
+  const empty = kf.watch.size === 0;
+  box.disabled = empty && !box.checked;
+  box.closest("label")?.setAttribute("title", empty
+    ? "Your watchlist is empty: watch capsuleers, corporations or alliances on the Profile page"
+    : "Only kills where a watched capsuleer, corporation or alliance lost a ship or was on the attack");
+}
+
 async function kfLoadToday() {
   clearTimeout(kf.loadRetry);
+  void kfLoadWatch();
   try {
     const data = await api("/api/kills/today");
     kf.lastLoad = Date.now();
@@ -592,6 +833,8 @@ function kfWireControls() {
   if (secIn) secIn.checked = true;
   byId("kf-min").value = String(s.minM);
   byId("kf-ganks").checked = s.ganksOnly;
+  byId("kf-sound").checked = s.sound;
+  byId("kf-watch-only").checked = s.watchOnly;
   form.addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
   form.addEventListener("change", () => {
     const fd = new FormData(form);
@@ -599,6 +842,14 @@ function kfWireControls() {
     s.sec = String(fd.get("kf-sec") || "all");
     s.minM = Math.max(0, Number(byId("kf-min").value) || 0);
     s.ganksOnly = byId("kf-ganks").checked;
+    s.watchOnly = byId("kf-watch-only").checked;
+    const sound = byId("kf-sound").checked;
+    // Turning sound on is a click, so the browser lets the chime play now.
+    if (sound && !s.sound) {
+      kfAudio();
+      kf.lastDing = 0;
+    }
+    s.sound = sound;
     // Held kills only wait while sorted by newest.
     if (s.sort !== "newest") kfRelease();
     kfSaveSettings();
@@ -609,6 +860,28 @@ function kfWireControls() {
     kfRelease();
     byId("kf-table").scrollIntoView({ block: "start", behavior: "smooth" });
   });
+  byId("kf-hot-list").addEventListener("click", (/** @type {MouseEvent} */ e) => {
+    const btn = /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest(".kf-hot-sys");
+    if (!btn) return;
+    const id = Number(btn.getAttribute("data-sys"));
+    kf.system = kf.system === id ? 0 : id;
+    if (kf.system) kfRelease();
+    kfScheduleRender();
+  });
+  byId("kf-fold").addEventListener("click", () => {
+    s.chartsOpen = !s.chartsOpen;
+    kfApplyFold();
+    kfSaveSettings();
+    kfScheduleRender();
+  });
+  kfApplyFold();
+  // With sound on from a past visit, the chime can only start after the
+  // first click or key press on the page.
+  const wake = () => {
+    if (s.sound) kfAudio();
+  };
+  window.addEventListener("pointerdown", wake, { passive: true });
+  window.addEventListener("keydown", wake);
   window.addEventListener("scroll", () => {
     if (kf.state.held.size && kfAtTop()) kfRelease();
   }, { passive: true });

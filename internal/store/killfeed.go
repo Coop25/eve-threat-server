@@ -108,7 +108,7 @@ func scanFeedKill(row pgx.Row) (killmail.Killmail, error) {
 }
 
 // FeedKills returns the newest feed kills since the given time, at most
-// limit. Attackers are not populated.
+// limit, with their player attackers.
 func (s *Store) FeedKills(ctx context.Context, since time.Time, limit int) ([]killmail.Killmail, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+feedKillColumns+` FROM killmails
 		 WHERE killmail_time >= $1 AND `+feedKillFilter+`
@@ -125,11 +125,50 @@ func (s *Store) FeedKills(ctx context.Context, since time.Time, limit int) ([]ki
 		}
 		out = append(out, km)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("feed kills: %w", err)
+	}
+	rows.Close()
+	if err := s.feedAttackers(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// feedAttackers fills each kill's player attackers (IDs only; ship type and
+// final blow are left out, the feed does not show them).
+func (s *Store) feedAttackers(ctx context.Context, kms []killmail.Killmail) error {
+	if len(kms) == 0 {
+		return nil
+	}
+	idx := make(map[int64]int, len(kms))
+	ids := make([]int64, len(kms))
+	for i, km := range kms {
+		idx[km.ID] = i
+		ids[i] = km.ID
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT killmail_id, character_id, corporation_id, alliance_id
+		  FROM killmail_attackers WHERE killmail_id = ANY($1)`, ids)
+	if err != nil {
+		return fmt.Errorf("feed attackers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var a killmail.Attacker
+		if err := rows.Scan(&id, &a.CharacterID, &a.CorporationID, &a.AllianceID); err != nil {
+			return fmt.Errorf("scan feed attacker: %w", err)
+		}
+		if i, ok := idx[id]; ok {
+			kms[i].Attackers = append(kms[i].Attackers, a)
+		}
+	}
+	return rows.Err()
 }
 
 // BiggestKill returns the most valuable feed kill in the 24 hours from
-// dayStart, or nil when there is none.
+// dayStart, with its player attackers, or nil when there is none.
 func (s *Store) BiggestKill(ctx context.Context, dayStart time.Time) (*killmail.Killmail, error) {
 	km, err := scanFeedKill(s.pool.QueryRow(ctx, `SELECT `+feedKillColumns+` FROM killmails
 		 WHERE killmail_time >= $1 AND killmail_time < $2 AND `+feedKillFilter+`
@@ -140,7 +179,11 @@ func (s *Store) BiggestKill(ctx context.Context, dayStart time.Time) (*killmail.
 	if err != nil {
 		return nil, fmt.Errorf("biggest kill: %w", err)
 	}
-	return &km, nil
+	one := []killmail.Killmail{km}
+	if err := s.feedAttackers(ctx, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 // FeedRecentKill identifies a recent feed kill and the parts of it the page

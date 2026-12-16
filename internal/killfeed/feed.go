@@ -41,6 +41,10 @@ type Kill struct {
 	AttackerCount int      `json:"attacker_count"`
 	Labels        []string `json:"labels"`
 	Ganked        bool     `json:"ganked"`
+	// AttackerIDs is the distinct capsuleer, corporation and alliance IDs of
+	// the player attackers, ascending, so pages can match them against the
+	// watchlist. EVE IDs do not overlap between those kinds.
+	AttackerIDs []int64 `json:"attacker_ids,omitempty"`
 }
 
 // Party is a victim with IDs and, where known, names.
@@ -77,7 +81,26 @@ func FromKillmail(km killmail.Killmail) Kill {
 		},
 		TotalValue: km.TotalValue, AttackerCount: km.AttackerCount,
 		Labels: labels, Ganked: slices.Contains(km.Labels, "ganked"),
+		AttackerIDs: attackerIDs(km.Attackers),
 	}
+}
+
+// attackerIDs returns the attackers' distinct non-zero character,
+// corporation and alliance IDs, ascending; nil when there are none.
+func attackerIDs(as []killmail.Attacker) []int64 {
+	var ids []int64
+	for _, a := range as {
+		for _, id := range []int64{a.CharacterID, a.CorporationID, a.AllianceID} {
+			if id != 0 {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // Counts reports whether a kill counts on the map: not NPC, not padding.

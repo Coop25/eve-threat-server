@@ -624,6 +624,11 @@
       return json(200, settings);
     }
     if (method === "GET" && path === "/api/kills/today") return json(200, killsToday());
+    if (method === "GET" && path === "/api/standings") return json(200, {
+      server: [{ kind: "alliance", id: 99000007, name: "Pandemic Legion", standing: "watch", level: "high", note: "Hunts Uedama", created_at: new Date().toISOString() }],
+      personal: [{ kind: "character", id: 91234567, name: "Kael Drift", standing: "watch", level: "caution", note: "", created_at: new Date().toISOString() }],
+      can_edit_server: true,
+    });
     if (method === "GET" && path === "/api/me/endpoint") return json(200, { url: location.origin + "/api/v1/scans" });
     if (method === "GET" && path === "/api/sessions/current") return json(200, currentSession());
     if (method === "POST" && path === "/api/sessions/share") {
@@ -768,6 +773,7 @@
       },
       total_value: Math.round(ship[3] * (0.6 + r(8) * 0.9)), attacker_count: ganked ? 6 + Math.floor(r(10) * 20) : solo ? 1 : 1 + Math.floor(r(11) * 40),
       labels: ganked ? ["ganked"] : solo ? ["solo"] : [], ganked,
+      attacker_ids: r(12) < 0.1 ? [91234567, 98000042] : [],
     };
   }
   function killsToday() {
