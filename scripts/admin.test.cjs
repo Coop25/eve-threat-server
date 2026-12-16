@@ -152,10 +152,10 @@ test("renderHealth is all quiet when nothing is wrong", () => {
   const html = ctx.renderHealth(HEALTHY, "21:47:12");
   assert.ok(!html.includes("adm-alert"), html);
   assert.match(html, /Healthy/);
-  assert.strictEqual(count(html, /<li class="htile /g), 6);
-  // The corp refresh is off in HEALTHY (no affiliations): its tile is grey.
+  assert.strictEqual(count(html, /<li class="htile /g), 7);
+  // The corp refresh and feed names are off in HEALTHY: their tiles are grey.
   assert.strictEqual(count(html, /htile v-quiet/g), 5, html);
-  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue", "Corp refresh"]) assert.ok(html.includes(name), name);
+  for (const name of ["Live feed", "Backfill", "Coverage gaps", "Label match", "Enrichment queue", "Corp refresh", "Feed names"]) assert.ok(html.includes(name), name);
   assert.ok(html.includes("42s") && html.includes("behind") && html.includes("21:47:12"), html);
   assert.ok(html.includes('aria-valuenow="365"'));
 });
@@ -460,4 +460,25 @@ test("renderUsers lists linked logins with unlink buttons, escaped", () => {
   assert.ok(!out.includes("<i>Alt"), out);
   assert.ok(out.includes("https://zkillboard.com/character/90000001/"), out);
   assert.ok(!out.includes('data-unlink-login="200000000000000002"'), out);
+});
+
+const FEED_NAMES = { lookups: 1200, saved: 18450, invalid: 3, bad_ids: 2, skipped: 4, failures: 1, last_error: "esi: HTTP 502 <x>", last_lookup: "2026-12-16T12:00:05Z" };
+
+test("feedNamesTile shows names cached, lookups and skips", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const html = ctx.feedNamesTile(FEED_NAMES);
+  for (const want of ["Feed names", "18,450", "names cached", "1,200 lookups", "2026-12-16 12:00 UTC", "4 while ESI was limiting", "3 unknown", "2 skipped for a day", "esi: HTTP 502 &lt;x&gt;"]) {
+    assert.ok(html.includes(want), want + " missing from " + html);
+  }
+  assert.ok(!html.includes("<x>"));
+  assert.match(html, /htile v-quiet/);
+  assert.ok(!/pilot/i.test(html));
+  const failing = ctx.feedNamesTile({ ...FEED_NAMES, lookups: 10, failures: 8 });
+  assert.match(failing, /htile v-caution/);
+  assert.ok(failing.includes("Failing"), failing);
+  const idle = ctx.feedNamesTile({ ...FEED_NAMES, lookups: 0, saved: 0, last_lookup: null, last_error: "", failures: 0 });
+  assert.ok(idle.includes("none since startup"), idle);
+  const off = ctx.feedNamesTile(null);
+  assert.ok(off.includes(">Off<"), off);
+  assert.ok(ctx.renderHealth({ ...HEALTHY, feed_names: FEED_NAMES }).includes("18,450"));
 });

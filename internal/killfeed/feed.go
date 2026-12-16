@@ -85,13 +85,24 @@ func Counts(km killmail.Killmail) bool {
 	return !km.NPC && !slices.Contains(km.Labels, "padding")
 }
 
+// Filler fills the name caches for a batch of kills before the Namer reads
+// them (looking up names the caches lack). It must give up when ctx ends.
+type Filler interface {
+	Fill(ctx context.Context, kms []killmail.Killmail)
+}
+
 // Feed is the broadcaster.
 type Feed struct {
-	namer   Namer
-	onMap   func(systemID int32) bool
-	now     func() time.Time
-	queue   chan killmail.Killmail
-	dropped atomic.Uint64
+	namer Namer
+	// filler, when set, runs on each batch before naming: Run gathers kills
+	// for up to gather first, and gives the filler fillTimeout.
+	filler      Filler
+	gather      time.Duration
+	fillTimeout time.Duration
+	onMap       func(systemID int32) bool
+	now         func() time.Time
+	queue       chan killmail.Killmail
+	dropped     atomic.Uint64
 
 	mu   sync.Mutex
 	done bool
@@ -105,6 +116,13 @@ func New(namer Namer, onMap func(systemID int32) bool, now func() time.Time) *Fe
 		queue: make(chan killmail.Killmail, queueBuffer),
 		subs:  map[*Sub]struct{}{},
 	}
+}
+
+// SetFiller makes Run gather kills for up to gather, then let fl fill the
+// name caches (for at most timeout) before naming and publishing them. Call
+// it before Run.
+func (f *Feed) SetFiller(fl Filler, gather, timeout time.Duration) {
+	f.filler, f.gather, f.fillTimeout = fl, gather, timeout
 }
 
 // Dropped is how many kills were discarded because the queue was full.
@@ -135,6 +153,23 @@ func (f *Feed) Run(ctx context.Context) error {
 		case km := <-f.queue:
 			batch = append(batch, km)
 		}
+		if f.filler != nil && f.gather > 0 {
+			// Wait a moment for more kills, so one lookup covers them all.
+			timer := time.NewTimer(f.gather)
+		gather:
+			for len(batch) < batchSize {
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case km := <-f.queue:
+					batch = append(batch, km)
+				case <-timer.C:
+					break gather
+				}
+			}
+			timer.Stop()
+		}
 	fill:
 		for len(batch) < batchSize {
 			select {
@@ -143,6 +178,11 @@ func (f *Feed) Run(ctx context.Context) error {
 			default:
 				break fill
 			}
+		}
+		if f.filler != nil {
+			fctx, cancel := context.WithTimeout(ctx, f.fillTimeout)
+			f.filler.Fill(fctx, batch)
+			cancel()
 		}
 		kills := f.namer.Name(ctx, batch)
 		if ctx.Err() != nil {

@@ -155,3 +155,34 @@ func TestStaleCharactersAndSaveAffiliations(t *testing.T) {
 		t.Fatalf("stale after save = %v, want [2]", got)
 	}
 }
+
+func TestAddCharactersKeepsCachedOnes(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	old := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	fresh := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	if err := s.SaveCharacters(ctx, []Character{{ID: 1, Name: "Known", CorporationID: 10, AffiliationCheckedAt: fresh}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddCharacters(ctx, []Character{
+		{ID: 1, Name: "Known Renamed", CorporationID: 99, AffiliationCheckedAt: old},
+		{ID: 2, Name: "New One", CorporationID: 20, AllianceID: 200, AffiliationCheckedAt: old},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c1, ok, err := s.CharacterByID(ctx, 1)
+	if err != nil || !ok || c1.Name != "Known" || c1.CorporationID != 10 {
+		t.Fatalf("cached character changed: %+v %v %v", c1, ok, err)
+	}
+	c2, ok, err := s.CharacterByID(ctx, 2)
+	if err != nil || !ok || c2.Name != "New One" || c2.CorporationID != 20 || c2.AllianceID != 200 || !c2.AffiliationCheckedAt.Equal(old) {
+		t.Fatalf("new character = %+v %v %v", c2, ok, err)
+	}
+	got, err := s.CachedCharacters(ctx, []string{"new one"})
+	if err != nil || got["new one"].ID != 2 {
+		t.Fatalf("by name = %+v %v", got, err)
+	}
+	if err := s.AddCharacters(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+}

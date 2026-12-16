@@ -35,6 +35,11 @@ const (
 	rescoreDebounce = 2 * time.Second
 	// esiTimeout bounds one ESI request.
 	esiTimeout = 30 * time.Second
+	// feedNameGather is how long the kill feed waits for more kills so one
+	// ESI name lookup covers them; feedNameTimeout bounds that lookup (kills
+	// then go out with the names already cached).
+	feedNameGather  = 2 * time.Second
+	feedNameTimeout = 5 * time.Second
 )
 
 // Options override where the app listens and which external services it
@@ -104,6 +109,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		log.Printf("map systems not loaded yet: %v", err)
 	}
 	feed := killfeed.New(newKillNamer(st, static.Load), mapSet.has, time.Now)
+	feedNames := esi.NewFeedNames(ec, st)
+	feed.SetFiller(feedNames, feedNameGather, feedNameTimeout)
 	w.start("kill feed", feed.Run)
 	w.start("static data", func(ctx context.Context) error {
 		return refreshStatic(ctx, st, cfg.StaticDataURL, static, func(snap *staticdata.Snapshot) {
@@ -160,6 +167,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.Map = st
 	deps.Kills = st
 	deps.KillNamer = newKillNamer(st, static.Load)
+	deps.FeedNames = feedNames
 	if refresher != nil {
 		deps.Affiliations = refresher
 	}

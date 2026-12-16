@@ -86,6 +86,32 @@ func (s *Store) SaveCharacters(ctx context.Context, cs []Character) error {
 	return tx.Commit(ctx)
 }
 
+// AddCharacters inserts characters the cache does not know yet, in one
+// statement; a character already cached is left as it is (its name and
+// affiliation may be fresher than the caller's).
+func (s *Store) AddCharacters(ctx context.Context, cs []Character) error {
+	if len(cs) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(cs))
+	names := make([]string, len(cs))
+	lowers := make([]string, len(cs))
+	corps := make([]int64, len(cs))
+	alliances := make([]int64, len(cs))
+	checked := make([]time.Time, len(cs))
+	for i, c := range cs {
+		ids[i], names[i], lowers[i] = c.ID, c.Name, strings.ToLower(c.Name)
+		corps[i], alliances[i], checked[i] = c.CorporationID, c.AllianceID, c.AffiliationCheckedAt
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO characters (id, name, name_lower, corporation_id, alliance_id, affiliation_checked_at)
+		SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[], $4::bigint[], $5::bigint[], $6::timestamptz[])
+		ON CONFLICT (id) DO NOTHING`, ids, names, lowers, corps, alliances, checked); err != nil {
+		return fmt.Errorf("add characters: %w", err)
+	}
+	return nil
+}
+
 // SaveEntityNames upserts corporation and alliance names.
 func (s *Store) SaveEntityNames(ctx context.Context, names map[int64]string) error {
 	if len(names) == 0 {

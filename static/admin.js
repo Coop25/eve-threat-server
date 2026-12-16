@@ -463,7 +463,7 @@ function renderHealth(h, updatedAt) {
     '<div class="ht-val">' + escapeHtml(queued) + "<small>capsuleers waiting</small></div>", "Names, corps and alliances being looked up from ESI.",
   );
 
-  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + affiliationTile(h && h.affiliations, Date.now()) + "</ul>";
+  return html + '<ul class="htiles">' + liveTile + backfillTile + gapTile + labelsTile + enrichTile + affiliationTile(h && h.affiliations, Date.now()) + feedNamesTile(h && h.feed_names) + "</ul>";
 }
 
 /**
@@ -534,6 +534,35 @@ function affiliationTile(a, now) {
       "</dl>",
     "Up to " + escapeHtml(fmtCount(a.batch)) + " every " + escapeHtml(shortDuration(a.min_wait_seconds)) + "–" + escapeHtml(shortDuration(a.max_wait_seconds)) +
       ", once any is over " + escapeHtml(staleAfter) + " old; oldest first, never data under " + escapeHtml(minAge) + " old.",
+  );
+}
+
+/**
+ * The feed names tile: names the kill feed looked up on ESI and cached. fn is
+ * null when the server does not look them up.
+ * @param {any} fn the health response's feed_names
+ * @returns {string}
+ */
+function feedNamesTile(fn) {
+  if (!fn) return healthTile("unknown", "Feed names", "Off", '<div class="ht-val adm-soft">off</div>', "Live kills are named from the cache only.");
+  const lookups = Number(fn.lookups) || 0;
+  const failures = Number(fn.failures) || 0;
+  // A lookup that fails now and then is fine; most of them failing is not.
+  const failing = failures > 0 && failures * 2 > lookups;
+  const chip = failing ? "Failing" : lookups === 0 ? "Waiting" : "Working";
+  const last = fn.last_lookup ? formatWhen(fn.last_lookup) : "none since startup";
+  return healthTile(
+    failing ? "caution" : lookups === 0 ? "unknown" : "quiet", "Feed names", chip,
+    '<div class="ht-val">' + escapeHtml(fmtCount(fn.saved)) + "<small>names cached</small></div>" +
+      '<dl class="ht-rows">' +
+      healthRow("Since startup", escapeHtml(fmtCount(lookups)) + " lookups") +
+      healthRow("Last lookup", escapeHtml(last)) +
+      healthRow("Skipped", Number(fn.skipped) ? escapeHtml(fmtCount(fn.skipped)) + " while ESI was limiting" : "none", Number(fn.skipped) ? "" : "ok") +
+      healthRow("Unknown IDs", escapeHtml(fmtCount(fn.invalid)) + " unknown · " + escapeHtml(fmtCount(fn.bad_ids)) + " skipped for a day") +
+      (failures ? healthRow("Failures", escapeHtml(fmtCount(failures)), "bad") : "") +
+      (fn.last_error ? healthRow("Last error", escapeHtml(fn.last_error), "bad") : "") +
+      "</dl>",
+    "Victims' and attackers' names on live kills: the cache first, then one ESI call per batch.",
   );
 }
 

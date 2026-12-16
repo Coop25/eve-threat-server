@@ -56,6 +56,8 @@ type Deps struct {
 	ZKill    BanReporter
 	// Affiliations is the background affiliation refresh; nil when it is off.
 	Affiliations AffiliationReporter
+	// FeedNames reports the kill feed's ESI name lookups; nil hides them.
+	FeedNames FeedNameReporter
 	// LabelQuality is the label measurement cards use, so the admin
 	// "cards warn" flag matches them; nil falls back to the admin's own.
 	LabelQuality func() scan.LabelQuality

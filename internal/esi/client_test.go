@@ -29,6 +29,8 @@ type fakeESI struct {
 	namesAsked []int64
 	status     int               // when non-zero, every request returns it
 	header     map[string]string // extra response headers
+	invalid    map[int64]bool    // /universe/names/ 404s a request holding any of these
+	cats       map[int64]string  // /universe/names/ categories ("x" when unset)
 }
 
 func newFakeESI(t *testing.T) *fakeESI {
@@ -84,13 +86,24 @@ func newFakeESI(t *testing.T) *fakeESI {
 			var ids []int64
 			_ = json.NewDecoder(r.Body).Decode(&ids)
 			f.namesAsked = append(f.namesAsked, ids...)
+			for _, id := range ids {
+				if f.invalid[id] {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":"Ensure all IDs are valid before resolving."}`))
+					return
+				}
+			}
 			var res []map[string]any
 			for _, id := range ids {
 				name, ok := f.ents[id]
 				if !ok {
 					name = f.canon[id]
 				}
-				res = append(res, map[string]any{"id": id, "name": name, "category": "x"})
+				cat := f.cats[id]
+				if cat == "" {
+					cat = "x"
+				}
+				res = append(res, map[string]any{"id": id, "name": name, "category": cat})
 			}
 			_ = json.NewEncoder(w).Encode(res)
 		default:

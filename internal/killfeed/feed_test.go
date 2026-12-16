@@ -186,3 +186,56 @@ func TestFromKillmailEmptyLabelsNotNil(t *testing.T) {
 		t.Fatalf("Labels = %#v, want empty non-nil", k.Labels)
 	}
 }
+
+type fakeFiller struct {
+	batches chan []int64
+	block   bool
+}
+
+func (f *fakeFiller) Fill(ctx context.Context, kms []killmail.Killmail) {
+	ids := make([]int64, len(kms))
+	for i, k := range kms {
+		ids[i] = k.ID
+	}
+	f.batches <- ids
+	if f.block {
+		<-ctx.Done()
+	}
+}
+
+func TestFillerSeesGatheredBatchBeforePublish(t *testing.T) {
+	f := newFeed()
+	fl := &fakeFiller{batches: make(chan []int64, 4)}
+	f.SetFiller(fl, 300*time.Millisecond, time.Second)
+	s := f.Subscribe()
+	start(t, f)
+	f.Publish(km(1))
+	time.Sleep(50 * time.Millisecond)
+	f.Publish(km(2))
+	f.Publish(km(3))
+	select {
+	case ids := <-fl.batches:
+		if len(ids) != 3 || ids[0] != 1 || ids[2] != 3 {
+			t.Fatalf("batch = %v, want the three gathered kills", ids)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("filler not called")
+	}
+	for want := int64(1); want <= 3; want++ {
+		if k := recv(t, s); k.KillmailID != want {
+			t.Fatalf("got kill %d, want %d", k.KillmailID, want)
+		}
+	}
+}
+
+func TestFillerTimeoutStillPublishes(t *testing.T) {
+	f := newFeed()
+	fl := &fakeFiller{batches: make(chan []int64, 4), block: true}
+	f.SetFiller(fl, 10*time.Millisecond, 150*time.Millisecond)
+	s := f.Subscribe()
+	start(t, f)
+	f.Publish(km(7))
+	if k := recv(t, s); k.KillmailID != 7 {
+		t.Fatalf("kill = %+v", k)
+	}
+}

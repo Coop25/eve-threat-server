@@ -397,6 +397,7 @@
       labels: { ganked_match: 0.94, padding_match: 0.88, ganked_sample: 412, padding_sample: 1290, sample: 1702 },
       labels_computing: false,
       enrichment: { queued: 37 },
+      feed_names: { lookups: 1284, saved: 18452, invalid: 3, bad_ids: 2, skipped: 4, failures: 1, last_error: "", last_lookup: new Date(Date.now() - 4000).toISOString() },
       affiliations: {
         total: 48213, stale: 11840, oldest: ago("3d"), stale_after_seconds: 21600, min_age_seconds: 3600, batch: 1000,
         min_wait_seconds: 300, max_wait_seconds: 1200, next_wave: new Date(Date.now() + 7 * 60 * 1000).toISOString(),
