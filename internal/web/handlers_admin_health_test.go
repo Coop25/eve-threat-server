@@ -446,3 +446,33 @@ func TestAdminHealthAffiliations(t *testing.T) {
 		t.Fatalf("stale cutoff %v, want %v", h.health.affBefore, want)
 	}
 }
+
+type fakeFeedNames esi.FeedNameStatus
+
+func (f fakeFeedNames) Status() esi.FeedNameStatus { return esi.FeedNameStatus(f) }
+
+func TestAdminHealthFeedNames(t *testing.T) {
+	off := newHealthEnv(t, nil, nil)
+	if got := off.get(); got["feed_names"] != nil {
+		t.Fatalf("not wired: feed_names = %v, want null", got["feed_names"])
+	}
+	last := time.Date(2026, 12, 16, 12, 0, 5, 0, time.UTC)
+	fn := fakeFeedNames{Lookups: 40, Saved: 900, Invalid: 2, BadIDs: 1, Skipped: 3, Failures: 1, LastError: "esi: HTTP 502", LastLookup: last}
+	h := newHealthEnv(t, nil, nil, func(d *Deps) { d.FeedNames = fn })
+	got, ok := h.get()["feed_names"].(map[string]any)
+	if !ok {
+		t.Fatal("feed_names missing")
+	}
+	for k, want := range map[string]any{
+		"lookups": 40.0, "saved": 900.0, "invalid": 2.0, "bad_ids": 1.0, "skipped": 3.0, "failures": 1.0,
+		"last_error": "esi: HTTP 502", "last_lookup": "2026-12-16T12:00:05Z",
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %v, want %v", k, got[k], want)
+		}
+	}
+	none := newHealthEnv(t, nil, nil, func(d *Deps) { d.FeedNames = fakeFeedNames{} })
+	if g := none.get()["feed_names"].(map[string]any); g["last_lookup"] != nil {
+		t.Fatalf("no lookup yet: last_lookup = %v", g["last_lookup"])
+	}
+}

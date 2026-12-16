@@ -40,6 +40,10 @@ type HealthSource interface {
 // (*esi.Refresher).
 type AffiliationReporter interface{ Status() esi.RefreshStatus }
 
+// FeedNameReporter reports the kill feed's ESI name lookups
+// (*esi.FeedNames).
+type FeedNameReporter interface{ Status() esi.FeedNameStatus }
+
 // QueueLener reports the enrichment queue length (*ingest.Enricher).
 type QueueLener interface{ QueueLen() int }
 
@@ -169,6 +173,19 @@ type healthJSON struct {
 	} `json:"enrichment"`
 	// Affiliations is null when the refresh is off.
 	Affiliations *affiliationHealth `json:"affiliations"`
+	// FeedNames is null when the kill feed does not look names up.
+	FeedNames *feedNamesHealth `json:"feed_names"`
+}
+
+type feedNamesHealth struct {
+	Lookups    int        `json:"lookups"`
+	Saved      int        `json:"saved"`
+	Invalid    int        `json:"invalid"`
+	BadIDs     int        `json:"bad_ids"`
+	Skipped    int        `json:"skipped"`
+	Failures   int        `json:"failures"`
+	LastError  string     `json:"last_error"`
+	LastLookup *time.Time `json:"last_lookup"`
 }
 
 // handleAdminHealth reports ingest and data health for the admin page.
@@ -255,6 +272,17 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Affiliations = a
+	}
+	if !isNil(s.deps.FeedNames) {
+		fs := s.deps.FeedNames.Status()
+		out.FeedNames = &feedNamesHealth{
+			Lookups: fs.Lookups, Saved: fs.Saved, Invalid: fs.Invalid, BadIDs: fs.BadIDs,
+			Skipped: fs.Skipped, Failures: fs.Failures, LastError: fs.LastError,
+		}
+		if !fs.LastLookup.IsZero() {
+			t := fs.LastLookup
+			out.FeedNames.LastLookup = &t
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)

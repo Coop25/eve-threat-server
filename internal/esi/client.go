@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -123,6 +124,7 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 	defer resp.Body.Close()
 	c.observe(statusClass(resp.StatusCode))
 	c.noteErrorLimit(resp.Header)
+	c.noteRateLimit(resp.StatusCode, resp.Header)
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
@@ -166,6 +168,62 @@ func (c *Client) noteErrorLimit(h http.Header) {
 		c.pauseUntil = until
 	}
 	c.mu.Unlock()
+}
+
+// rateLimitPause is how long the client stops when ESI limits it and says
+// nothing about when to come back, or when a route's token bucket is nearly
+// empty (its tokens come back over a floating window we cannot see).
+const rateLimitPause = time.Minute
+
+// bucketFloorFraction is the share of a route's token bucket below which the
+// client stops: ESI asks clients not to run at the limit.
+const bucketFloorFraction = 0.1
+
+// noteRateLimit pauses the client when ESI says it is limiting: a 429 (token
+// bucket empty; Retry-After says for how long), a 420 (error limit reached;
+// until the error window resets), or X-Ratelimit-Remaining nearly at zero.
+func (c *Client) noteRateLimit(status int, h http.Header) {
+	var wait time.Duration
+	switch status {
+	case http.StatusTooManyRequests, 420:
+		wait = rateLimitPause
+		if s, err := strconv.Atoi(h.Get("Retry-After")); err == nil && s > 0 {
+			wait = time.Duration(s) * time.Second
+		} else if s, err := strconv.Atoi(h.Get("X-ESI-Error-Limit-Reset")); err == nil && s > 0 {
+			wait = time.Duration(s) * time.Second
+		}
+	default:
+		remain, err := strconv.Atoi(h.Get("X-Ratelimit-Remaining"))
+		if err != nil {
+			return
+		}
+		limit := 0
+		if l, _, ok := strings.Cut(h.Get("X-Ratelimit-Limit"), "/"); ok {
+			limit, _ = strconv.Atoi(l)
+		}
+		floor := int(float64(limit) * bucketFloorFraction)
+		if floor < errorLimitFloor {
+			floor = errorLimitFloor
+		}
+		if remain >= floor {
+			return
+		}
+		wait = rateLimitPause
+	}
+	until := c.Now().Add(wait)
+	c.mu.Lock()
+	if until.After(c.pauseUntil) {
+		c.pauseUntil = until
+	}
+	c.mu.Unlock()
+}
+
+// Paused reports whether the client is holding requests back because ESI is
+// limiting it. A caller that must not wait can skip its call instead.
+func (c *Client) Paused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Now().Before(c.pauseUntil)
 }
 
 // ErrorLimitRemain is the last X-ESI-Error-Limit-Remain ESI sent; ok is
@@ -288,6 +346,63 @@ func (c *Client) Names(ctx context.Context, ids []int64) (map[int64]string, erro
 		}
 	}
 	return out, nil
+}
+
+// ErrPaused is returned instead of calling ESI while the client is paused.
+var ErrPaused = errors.New("esi: paused while ESI is limiting this server")
+
+// NamedID is an ID's name and category ("character", "corporation",
+// "alliance", ...) from /universe/names/.
+type NamedID struct {
+	Name     string
+	Category string
+}
+
+// ResolveIDs names IDs of any category via POST /universe/names/. ESI fails
+// the whole call with 404 when one ID is unknown, so a 404 splits the IDs in
+// two and tries each half, down to the unknown IDs, which come back as
+// invalid. It returns ErrPaused, without calling, while the client is paused
+// (a split stops there too).
+func (c *Client) ResolveIDs(ctx context.Context, ids []int64) (map[int64]NamedID, []int64, error) {
+	out := make(map[int64]NamedID, len(ids))
+	var invalid []int64
+	var resolve func(ids []int64) error
+	resolve = func(ids []int64) error {
+		if c.Paused() {
+			return ErrPaused
+		}
+		var res []struct {
+			ID       int64  `json:"id"`
+			Name     string `json:"name"`
+			Category string `json:"category"`
+		}
+		err := c.post(ctx, "/universe/names/", ids, &res)
+		var se *StatusError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			if len(ids) == 1 {
+				invalid = append(invalid, ids[0])
+				return nil
+			}
+			half := len(ids) / 2
+			if err := resolve(ids[:half]); err != nil {
+				return err
+			}
+			return resolve(ids[half:])
+		}
+		if err != nil {
+			return err
+		}
+		for _, r := range res {
+			out[r.ID] = NamedID{Name: r.Name, Category: r.Category}
+		}
+		return nil
+	}
+	for start := 0; start < len(ids); start += idsChunk {
+		if err := resolve(ids[start:min(start+idsChunk, len(ids))]); err != nil {
+			return out, invalid, err
+		}
+	}
+	return out, invalid, nil
 }
 
 // lookupKinds maps a list entry kind to its /universe/ids/ category.
