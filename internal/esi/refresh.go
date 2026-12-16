@@ -186,12 +186,12 @@ func (r *Refresher) Wave(ctx context.Context) (int, error) {
 	}
 	got := make([]store.AffiliationUpdate, 0, len(affs))
 	var entities []int64
-	seen := map[int64]bool{}
+	kinds := map[int64]string{}
 	for id, a := range affs {
 		got = append(got, store.AffiliationUpdate{ID: id, CorporationID: a.CorporationID, AllianceID: a.AllianceID})
-		for _, e := range []int64{a.CorporationID, a.AllianceID} {
-			if e != 0 && !seen[e] {
-				seen[e] = true
+		for e, kind := range map[int64]string{a.CorporationID: "corporation", a.AllianceID: "alliance"} {
+			if e != 0 && kinds[e] == "" {
+				kinds[e] = kind
 				entities = append(entities, e)
 			}
 		}
@@ -199,12 +199,13 @@ func (r *Refresher) Wave(ctx context.Context) (int, error) {
 	if err := r.st.SaveAffiliations(ctx, ids, got, now); err != nil {
 		return 0, err
 	}
-	r.nameEntities(ctx, entities)
+	r.nameEntities(ctx, entities, kinds)
 	return len(ids), nil
 }
 
-// nameEntities looks up and saves the names of the IDs not yet known.
-func (r *Refresher) nameEntities(ctx context.Context, ids []int64) {
+// nameEntities looks up and saves the names of the IDs not yet known; kinds
+// says which are corporations and which alliances.
+func (r *Refresher) nameEntities(ctx context.Context, ids []int64, kinds map[int64]string) {
 	known, err := r.st.EntityNames(ctx, ids)
 	if err != nil {
 		slog.Warn("affiliation refresh: entity names", "err", err)
@@ -221,7 +222,7 @@ func (r *Refresher) nameEntities(ctx context.Context, ids []int64) {
 	}
 	names, err := r.c.Names(ctx, want)
 	if err == nil {
-		err = r.st.SaveEntityNames(ctx, names)
+		err = r.st.SaveEntities(ctx, entitiesOf(names, kinds))
 	}
 	if err != nil {
 		slog.Warn("affiliation refresh: entity names", "err", err, "ids", len(want))

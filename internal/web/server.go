@@ -58,6 +58,8 @@ type Deps struct {
 	Affiliations AffiliationReporter
 	// FeedNames reports the kill feed's ESI name lookups; nil hides them.
 	FeedNames FeedNameReporter
+	// ESI reports the ESI client's requests and error budget; nil hides them.
+	ESI ESIReporter
 	// LabelQuality is the label measurement cards use, so the admin
 	// "cards warn" flag matches them; nil falls back to the admin's own.
 	LabelQuality func() scan.LabelQuality

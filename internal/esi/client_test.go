@@ -251,6 +251,9 @@ func TestResolverUsesCache(t *testing.T) {
 	if ents[10] != "Corp A" || ents[100] != "Alliance A" {
 		t.Fatalf("entities %v", ents)
 	}
+	if entityKind(t, st, 10) != "corporation" || entityKind(t, st, 100) != "alliance" {
+		t.Fatal("entity kinds not saved")
+	}
 
 	before := f.total()
 	found, _, err = r.Resolve(ctx, []string{"ALICE PILOT"})
@@ -449,4 +452,14 @@ func TestResolverResolvesManyNamesInBatches(t *testing.T) {
 	if len(found) != 601 || len(unresolved) != 600 {
 		t.Fatalf("found %d unresolved %d", len(found), len(unresolved))
 	}
+}
+
+// entityKind reads an entity's stored kind.
+func entityKind(t *testing.T, st *store.Store, id int64) string {
+	t.Helper()
+	var kind string
+	if err := st.Pool().QueryRow(context.Background(), `SELECT kind FROM entities WHERE id = $1`, id).Scan(&kind); err != nil {
+		t.Fatal(err)
+	}
+	return kind
 }

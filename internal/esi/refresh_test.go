@@ -122,6 +122,12 @@ func TestRefresherWaveChecksOnlyStaleCharactersOldestFirst(t *testing.T) {
 	if err != nil || names[1002] != "Entity 1002" || names[77] != "Entity 77" {
 		t.Fatalf("entity names = %v %v", names, err)
 	}
+	if k := entityKind(t, st, 1002); k != "corporation" {
+		t.Fatalf("kind of 1002 = %q", k)
+	}
+	if k := entityKind(t, st, 77); k != "alliance" {
+		t.Fatalf("kind of 77 = %q", k)
+	}
 }
 
 func TestRefresherRunNeverStartsWithAWave(t *testing.T) {

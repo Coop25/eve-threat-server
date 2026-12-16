@@ -34,7 +34,13 @@ type HealthSource interface {
 	CoverageHolesAt(ctx context.Context, since, now time.Time) ([]store.Hole, error)
 	LabelMatchRate(ctx context.Context, since time.Time) (ganked, padding float64, nGanked, nPadding int, err error)
 	AffiliationAges(ctx context.Context, before time.Time) (total, stale int, oldest time.Time, ok bool, err error)
+	CacheCounts(ctx context.Context) (store.CacheCounts, error)
+	KillmailStats(ctx context.Context, since time.Time) (store.KillmailStats, error)
 }
+
+// ESIReporter reports the ESI client's requests and error budget
+// (*esi.Client).
+type ESIReporter interface{ Stats() esi.ClientStats }
 
 // AffiliationReporter reports the background affiliation refresh
 // (*esi.Refresher).
@@ -175,6 +181,35 @@ type healthJSON struct {
 	Affiliations *affiliationHealth `json:"affiliations"`
 	// FeedNames is null when the kill feed does not look names up.
 	FeedNames *feedNamesHealth `json:"feed_names"`
+	Cache     cacheHealth      `json:"cache"`
+	Database  databaseHealth   `json:"database"`
+	// ESI is null when the server has no ESI client to report on.
+	ESI *esiHealth `json:"esi"`
+}
+
+type cacheHealth struct {
+	Characters   int64 `json:"characters"`
+	Corporations int64 `json:"corporations"`
+	Alliances    int64 `json:"alliances"`
+	Unclassified int64 `json:"unclassified"`
+}
+
+type databaseHealth struct {
+	// KillmailsEstimate is Postgres's estimate; null before it has one.
+	KillmailsEstimate *int64     `json:"killmails_estimate"`
+	Last24h           int64      `json:"last_24h"`
+	Oldest            *time.Time `json:"oldest"`
+	SizeBytes         int64      `json:"size_bytes"`
+}
+
+type esiHealth struct {
+	OK           int        `json:"ok"`
+	ClientErrors int        `json:"client_errors"`
+	ServerErrors int        `json:"server_errors"`
+	NoResponse   int        `json:"no_response"`
+	BudgetRemain *int       `json:"budget_remain"`
+	BudgetResets *time.Time `json:"budget_resets"`
+	Paused       bool       `json:"paused"`
 }
 
 type feedNamesHealth struct {
@@ -272,6 +307,34 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Affiliations = a
+	}
+	cc, err := src.CacheCounts(ctx)
+	if err != nil {
+		fail("cache counts", err)
+		return
+	}
+	out.Cache = cacheHealth{cc.Characters, cc.Corporations, cc.Alliances, cc.Unclassified}
+	ks, err := src.KillmailStats(ctx, now.Add(-24*time.Hour))
+	if err != nil {
+		fail("killmail stats", err)
+		return
+	}
+	out.Database = databaseHealth{Last24h: ks.Since, SizeBytes: ks.DBBytes}
+	if ks.Estimate > 0 {
+		est := ks.Estimate
+		out.Database.KillmailsEstimate = &est
+	}
+	if ks.HasOldest {
+		o := ks.Oldest
+		out.Database.Oldest = &o
+	}
+	if !isNil(s.deps.ESI) {
+		es := s.deps.ESI.Stats()
+		out.ESI = &esiHealth{OK: es.OK, ClientErrors: es.ClientErrors, ServerErrors: es.ServerErrors, NoResponse: es.NoResponse, Paused: es.Paused}
+		if es.BudgetKnown {
+			r, at := es.BudgetRemain, es.BudgetResets
+			out.ESI.BudgetRemain, out.ESI.BudgetResets = &r, &at
+		}
 	}
 	if !isNil(s.deps.FeedNames) {
 		fs := s.deps.FeedNames.Status()

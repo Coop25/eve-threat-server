@@ -112,24 +112,14 @@ func (s *Store) AddCharacters(ctx context.Context, cs []Character) error {
 	return nil
 }
 
-// SaveEntityNames upserts corporation and alliance names.
+// SaveEntityNames upserts corporation and alliance names without saying
+// which they are (a stored kind is kept). Prefer SaveEntities.
 func (s *Store) SaveEntityNames(ctx context.Context, names map[int64]string) error {
-	if len(names) == 0 {
-		return nil
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	es := make([]Entity, 0, len(names))
 	for id, name := range names {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO entities (id, name, updated_at) VALUES ($1, $2, now())
-			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, updated_at = now()`, id, name); err != nil {
-			return fmt.Errorf("save entity %d: %w", id, err)
-		}
+		es = append(es, Entity{ID: id, Name: name})
 	}
-	return tx.Commit(ctx)
+	return s.SaveEntities(ctx, es)
 }
 
 // EntityNames returns the cached names for the given corporation/alliance IDs.

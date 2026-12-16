@@ -61,6 +61,8 @@ type Client struct {
 	remainOK   bool
 	// remainUntil is when ESI's error window that remain belongs to resets.
 	remainUntil time.Time
+	// counts are the requests since startup by outcome, for Stats.
+	counts map[string]int
 }
 
 // NewClient builds a client. A nil httpClient gets a default with a timeout.
@@ -218,6 +220,36 @@ func (c *Client) noteRateLimit(status int, h http.Header) {
 	c.mu.Unlock()
 }
 
+// ClientStats is what the client has seen since startup, for the admin page.
+type ClientStats struct {
+	// Requests by outcome: 2xx, 4xx (including 420 and 429), 5xx, and no
+	// response at all (timeouts, connection errors).
+	OK, ClientErrors, ServerErrors, NoResponse int
+	// BudgetRemain is ESI's error budget left in the current window, which
+	// resets at BudgetResets; BudgetKnown is false when no response in the
+	// current window carried one (the budget is then full).
+	BudgetRemain int
+	BudgetResets time.Time
+	BudgetKnown  bool
+	// Paused is whether the client is holding requests back now.
+	Paused bool
+}
+
+// Stats returns the request counts and ESI's error budget.
+func (c *Client) Stats() ClientStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.Now()
+	s := ClientStats{
+		OK: c.counts["2xx"], ClientErrors: c.counts["4xx"], ServerErrors: c.counts["5xx"], NoResponse: c.counts["error"],
+		Paused: now.Before(c.pauseUntil),
+	}
+	if c.remainOK && now.Before(c.remainUntil) {
+		s.BudgetRemain, s.BudgetResets, s.BudgetKnown = c.remain, c.remainUntil, true
+	}
+	return s
+}
+
 // Paused reports whether the client is holding requests back because ESI is
 // limiting it. A caller that must not wait can skip its call instead.
 func (c *Client) Paused() bool {
@@ -247,6 +279,12 @@ func (c *Client) ErrorBudget() (remain int, ok bool) {
 }
 
 func (c *Client) observe(outcome string) {
+	c.mu.Lock()
+	if c.counts == nil {
+		c.counts = map[string]int{}
+	}
+	c.counts[outcome]++
+	c.mu.Unlock()
 	if c.Observe != nil {
 		c.Observe(outcome)
 	}
