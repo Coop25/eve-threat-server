@@ -260,3 +260,45 @@ if (typeof document !== "undefined" && document.addEventListener) {
     true,
   );
 }
+
+// EVE security colors, as the game shows them (used by the map and kill feed).
+const SEC_COLORS = {
+  10: "#2c75e1", 9: "#399aeb", 8: "#4ecef8", 7: "#60dba3", 6: "#71e554",
+  5: "#f3fd82", 4: "#dc6d07", 3: "#ce440f", 2: "#bb1116", 1: "#722020",
+};
+const SEC_COLOR_NULL = "#8d3264";
+
+/**
+ * secRound rounds a security status to one decimal as the game shows it: a
+ * positive value below 0.05 still reads 0.1.
+ * @param {number} sec
+ */
+function secRound(sec) {
+  const r = Math.round(sec * 10) / 10;
+  return sec > 0 && r < 0.1 ? 0.1 : r;
+}
+
+/** @param {number} sec */
+function secColor(sec) {
+  const r = secRound(sec);
+  if (r <= 0) return SEC_COLOR_NULL;
+  return SEC_COLORS[Math.min(10, Math.round(r * 10))];
+}
+
+/** @param {number} v */
+function formatIsk(v) {
+  /** @type {{size:number,suffix:string}[]} */
+  const units = [{ size: 1e12, suffix: "T" }, { size: 1e9, suffix: "B" }, { size: 1e6, suffix: "M" }, { size: 1e3, suffix: "k" }];
+  const abs = Math.abs(v || 0);
+  /** @param {number} n */
+  const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+  for (let i = 0; i < units.length; i++) {
+    const { size, suffix } = units[i];
+    if (abs < size) continue;
+    const n = round(v / size);
+    // 999.9M rounds to 1000M: show it as 1B instead
+    if (Math.abs(n) >= 1000 && i > 0) return round(v / units[i - 1].size) + units[i - 1].suffix;
+    return n + suffix;
+  }
+  return String(Math.round(v || 0));
+}

@@ -1,0 +1,643 @@
+// @ts-check
+// Kill feed page logic. The functions up to the page boot are pure (no DOM)
+// so scripts/kills.test.cjs can load them in node.
+
+const KF_DAY_MS = 24 * 3600 * 1000;
+const KF_HOUR_MS = 3600 * 1000;
+/** The list keeps this many kills. */
+const KF_LIST_MAX = 500;
+/** How long a new row flashes. */
+const KF_FRESH_MS = 2500;
+/** Kills of at least this value are shown in gold. */
+const KF_HUGE_ISK = 1e9;
+/** How many ship groups the chart shows. */
+const KF_TOP_GROUPS = 6;
+const KF_SETTINGS_KEY = "kills-settings";
+const KF_DEFAULT_SETTINGS = { sort: "newest", minM: 0, ganksOnly: false, sec: "all" };
+const KF_REFRESH_MS = 10 * 60 * 1000;
+const KF_TICK_MS = 30 * 1000;
+const KF_RETRY_MS = 30 * 1000;
+
+/**
+ * @typedef {{kills:number, ganks:number, isk:number}} KfTotals
+ * @typedef {{time:number, value:number, ganked:boolean, group:string, hour:number, counted:boolean}} KfKnown
+ */
+
+function kfNewState() {
+  return {
+    seeded: false,
+    dayStart: 0,
+    /** @type {KfTotals} */
+    totals: { kills: 0, ganks: 0, isk: 0 },
+    /** @type {{kills:number, isk:number}[]} */
+    hours: kfEmptyHours(),
+    /** @type {Map<string, number>} ship group name -> kills ("" = unknown) */
+    groups: new Map(),
+    /** @type {any} */
+    biggest: null,
+    /** @type {Map<number, KfKnown>} kills counted (or seen) recently, for repeat deliveries */
+    known: new Map(),
+    /** @type {any[]} newest first */
+    kills: [],
+    /** @type {Set<number>} new kills waiting behind the "new" badge */
+    held: new Set(),
+    /** @type {Map<number, number>} killmail id -> when its row started to flash */
+    fresh: new Map(),
+    /** @type {any[]} kills that arrived before the first seed */
+    buffer: [],
+  };
+}
+
+function kfEmptyHours() {
+  return Array.from({ length: 24 }, () => ({ kills: 0, isk: 0 }));
+}
+
+/** @param {string} time ISO time @returns {number} UTC hour */
+function kfHourOf(time) {
+  return new Date(time).getUTCHours();
+}
+
+/** @param {string} time ISO time @returns {string} HH:MM:SS in EVE time (UTC) */
+function kfClock(time) {
+  const d = new Date(time);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(11, 19);
+}
+
+/**
+ * kfSecBand names a security status's band: "high", "low", "null", or "" when
+ * unknown.
+ * @param {number | undefined | null} sec
+ */
+function kfSecBand(sec) {
+  if (typeof sec !== "number") return "";
+  const r = secRound(sec);
+  if (r >= 0.5) return "high";
+  if (r > 0) return "low";
+  return "null";
+}
+
+/** @param {any} kill */
+function kfGroupOf(kill) {
+  return (kill.victim && kill.victim.ship_group) || "";
+}
+
+/**
+ * @param {Map<string, number>} groups @param {string} name @param {number} by
+ */
+function kfBumpGroup(groups, name, by) {
+  const n = (groups.get(name) || 0) + by;
+  if (n > 0) groups.set(name, n);
+  else groups.delete(name);
+}
+
+/**
+ * kfInsert puts a kill into the newest-first list, replacing one with the same
+ * id, and trims the list. Returns whether it was already listed.
+ * @param {ReturnType<typeof kfNewState>} s @param {any} kill
+ */
+function kfInsert(s, kill) {
+  const idx = s.kills.findIndex((x) => x.killmail_id === kill.killmail_id);
+  if (idx >= 0) {
+    s.kills[idx] = kill;
+    return true;
+  }
+  const t = Date.parse(kill.time);
+  let at = s.kills.findIndex((x) => {
+    const xt = Date.parse(x.time);
+    return xt < t || (xt === t && x.killmail_id < kill.killmail_id);
+  });
+  if (at < 0) at = s.kills.length;
+  s.kills.splice(at, 0, kill);
+  if (s.kills.length > KF_LIST_MAX) {
+    for (const dropped of s.kills.splice(KF_LIST_MAX)) {
+      s.held.delete(dropped.killmail_id);
+      s.fresh.delete(dropped.killmail_id);
+    }
+  }
+  return false;
+}
+
+/** @param {any} kill @param {number} dayStart @returns {KfKnown} */
+function kfKnownOf(kill, dayStart) {
+  const t = Date.parse(kill.time);
+  return {
+    time: t, value: kill.total_value || 0, ganked: !!kill.ganked, group: kfGroupOf(kill),
+    hour: kfHourOf(kill.time), counted: t >= dayStart && t < dayStart + KF_DAY_MS,
+  };
+}
+
+/**
+ * kfSeed loads /api/kills/today into the state. Totals come from the server;
+ * the list keeps live kills the server's list lacks. Kills that arrived before
+ * the first seed are applied afterwards.
+ * @param {ReturnType<typeof kfNewState>} s @param {any} data @param {number} now
+ */
+function kfSeed(s, data, now) {
+  s.dayStart = Date.parse(data.day_start);
+  const t = data.totals || {};
+  s.totals = { kills: t.kills || 0, ganks: t.ganks || 0, isk: t.isk || 0 };
+  s.hours = kfEmptyHours();
+  (data.hours || []).slice(0, 24).forEach((h, i) => {
+    s.hours[i] = { kills: h.kills || 0, isk: h.isk || 0 };
+  });
+  s.groups = new Map();
+  for (const g of data.groups || []) s.groups.set(g.name || "", g.kills || 0);
+  s.biggest = data.biggest || null;
+
+  s.known = new Map();
+  for (const r of data.recent || []) {
+    const rt = Date.parse(r.time);
+    s.known.set(r.killmail_id, {
+      time: rt, value: r.total_value || 0, ganked: !!r.ganked, group: r.ship_group || "",
+      hour: kfHourOf(r.time), counted: rt >= s.dayStart && rt < s.dayStart + KF_DAY_MS,
+    });
+  }
+  const live = s.kills;
+  s.kills = [];
+  for (const k of data.kills || []) kfInsert(s, k);
+  for (const k of live) if (!s.kills.some((x) => x.killmail_id === k.killmail_id)) kfInsert(s, k);
+  // Everything listed was committed before the query ran, so the server
+  // counted it: a repeat delivery is a change, not a new kill.
+  for (const k of s.kills) if (!s.known.has(k.killmail_id)) s.known.set(k.killmail_id, kfKnownOf(k, s.dayStart));
+
+  s.seeded = true;
+  const buffered = s.buffer;
+  s.buffer = [];
+  for (const k of buffered) kfApply(s, k, now);
+}
+
+/**
+ * kfApply takes one streamed kill: a new one is counted (when it is from
+ * today) and listed; a repeat delivery applies only what changed. Returns
+ * "buffered" before the first seed, "update" for a kill already listed, else
+ * "new".
+ * @param {ReturnType<typeof kfNewState>} s @param {any} kill @param {number} now
+ */
+function kfApply(s, kill, now) {
+  void now;
+  if (!s.seeded) {
+    s.buffer.push(kill);
+    return "buffered";
+  }
+  const next = kfKnownOf(kill, s.dayStart);
+  const prev = s.known.get(kill.killmail_id);
+  if (prev) {
+    if (prev.counted) {
+      const d = next.value - prev.value;
+      s.totals.isk += d;
+      s.hours[prev.hour].isk += d;
+      if (next.ganked !== prev.ganked) s.totals.ganks += next.ganked ? 1 : -1;
+      if (next.group !== prev.group) {
+        kfBumpGroup(s.groups, prev.group, -1);
+        kfBumpGroup(s.groups, next.group, 1);
+      }
+    }
+    s.known.set(kill.killmail_id, { ...next, hour: prev.hour, counted: prev.counted });
+  } else {
+    if (next.counted) {
+      s.totals.kills++;
+      s.totals.isk += next.value;
+      if (next.ganked) s.totals.ganks++;
+      s.hours[next.hour].kills++;
+      s.hours[next.hour].isk += next.value;
+      kfBumpGroup(s.groups, next.group, 1);
+    }
+    s.known.set(kill.killmail_id, next);
+  }
+  const counted = prev ? prev.counted : next.counted;
+  if (counted && (!s.biggest || s.biggest.killmail_id === kill.killmail_id || next.value > (s.biggest.total_value || 0))) {
+    s.biggest = kill;
+  }
+  return kfInsert(s, kill) ? "update" : "new";
+}
+
+/**
+ * kfPrune forgets kills too old to be delivered again (the feed only sends
+ * kills up to an hour old), keeping the last-hour figure's input.
+ * @param {ReturnType<typeof kfNewState>} s @param {number} now
+ */
+function kfPrune(s, now) {
+  for (const [id, k] of s.known) if (k.time < now - 2 * KF_HOUR_MS) s.known.delete(id);
+}
+
+/** @param {ReturnType<typeof kfNewState>} s @param {number} now */
+function kfLastHour(s, now) {
+  let kills = 0, isk = 0;
+  for (const k of s.known.values()) {
+    if (k.time >= now - KF_HOUR_MS && k.time <= now + 5 * 60 * 1000) {
+      kills++;
+      isk += k.value;
+    }
+  }
+  return { kills, isk };
+}
+
+/** @param {ReturnType<typeof kfNewState>} s @param {number} n */
+function kfTopGroups(s, n) {
+  return [...s.groups.entries()]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, n)
+    .map(([name, kills]) => ({ name: name || "Unknown", kills }));
+}
+
+/**
+ * @param {any[]} kills
+ * @param {{minM:number, ganksOnly:boolean, sec:string}} f
+ */
+function kfFilter(kills, f) {
+  const min = (f.minM || 0) * 1e6;
+  return kills.filter(
+    (k) => (k.total_value || 0) >= min && (!f.ganksOnly || k.ganked) && (f.sec === "all" || !f.sec || kfSecBand(k.system_security) === f.sec),
+  );
+}
+
+/** @param {any[]} kills @param {string} sort */
+function kfSort(kills, sort) {
+  const newest = (/** @type {any} */ a, /** @type {any} */ b) => Date.parse(b.time) - Date.parse(a.time) || b.killmail_id - a.killmail_id;
+  const by = {
+    value: (/** @type {any} */ a, /** @type {any} */ b) => (b.total_value || 0) - (a.total_value || 0) || newest(a, b),
+    attackers: (/** @type {any} */ a, /** @type {any} */ b) => (b.attacker_count || 0) - (a.attacker_count || 0) || newest(a, b),
+  };
+  return kills.slice().sort(/** @type {any} */ (by)[sort] || newest);
+}
+
+/** @param {string} path @param {string} text */
+function kfLink(path, text) {
+  return `<a href="https://zkillboard.com/${path}/" target="_blank" rel="noopener">${escapeHtml(text)}</a>`;
+}
+
+/**
+ * kfRow renders one kill as a table row. freshAge is how long ago the row
+ * started to flash, or -1; a negative animation delay lets a re-render carry
+ * on the flash instead of restarting it.
+ * @param {any} kill @param {number} freshAge
+ */
+function kfRow(kill, freshAge) {
+  const v = kill.victim || {};
+  const id = Number(kill.killmail_id);
+  const ship = v.ship_name || (v.ship_type_id ? "Type " + v.ship_type_id : "Unknown ship");
+  const cls = ["kf-row"];
+  if (kill.ganked) cls.push("kf-gank");
+  let style = "";
+  if (freshAge >= 0) {
+    cls.push("kf-fresh");
+    style = ` style="animation-delay:-${Math.round(freshAge)}ms"`;
+  }
+  const value = kill.total_value || 0;
+  const sysName = kill.system_name || "System " + kill.system_id;
+  const sec = typeof kill.system_security === "number"
+    ? ` <span class="kf-sec" style="color:${secColor(kill.system_security)}">${secRound(kill.system_security).toFixed(1)}</span>`
+    : "";
+  const who = v.character_id ? kfLink("character/" + Number(v.character_id), v.character_name || "capsuleer #" + v.character_id) : "&mdash;";
+  const org = [];
+  if (v.corporation_id) org.push(kfLink("corporation/" + Number(v.corporation_id), v.corporation_name || "corporation #" + v.corporation_id));
+  if (v.alliance_id) org.push(kfLink("alliance/" + Number(v.alliance_id), v.alliance_name || "alliance #" + v.alliance_id));
+  const labels = (kill.labels || []).map((/** @type {string} */ l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
+  return `<tr class="${cls.join(" ")}"${style}>` +
+    `<td class="kf-t">${kfClock(kill.time)}</td>` +
+    `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
+    `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}">${formatIsk(value)}</td>` +
+    `<td class="kf-sys">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}</td>` +
+    `<td class="kf-who"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
+    `<td class="kf-r kf-att">${Number(kill.attacker_count) || 0}</td>` +
+    `<td class="kf-labs">${labels}</td></tr>`;
+}
+
+/**
+ * kfNiceMax rounds a chart maximum up to 1, 2 or 5 times a power of ten.
+ * @param {number} v
+ */
+function kfNiceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+/**
+ * kfHoursSvg draws ISK destroyed per UTC hour as bars; the current hour is
+ * highlighted. Each bar has a full-height hit area for its tooltip.
+ * @param {{kills:number, isk:number}[]} hours @param {number} width @param {number} nowHour
+ */
+function kfHoursSvg(hours, width, nowHour) {
+  const H = 150, padL = 44, padB = 18, padT = 8;
+  const w = Math.max(200, width);
+  const max = kfNiceMax(Math.max(...hours.map((h) => h.isk)));
+  const plotH = H - padB - padT;
+  const bw = (w - padL) / 24;
+  let s = `<svg class="kf-hours-svg" width="${w}" height="${H}" viewBox="0 0 ${w} ${H}" role="img" aria-label="ISK destroyed per hour today">`;
+  for (const f of [0, 0.5, 1]) {
+    const y = H - padB - f * plotH;
+    s += `<line class="kf-grid" x1="${padL}" x2="${w}" y1="${y}" y2="${y}"/><text class="kf-ax" x="${padL - 6}" y="${y + 3}" text-anchor="end">${formatIsk(max * f)}</text>`;
+  }
+  hours.forEach((h, i) => {
+    const x = padL + i * bw;
+    const bh = (h.isk / max) * plotH;
+    if (bh > 0) {
+      const top = H - padB - bh;
+      const r = Math.min(4, bh, (bw - 2) / 2);
+      const x0 = x + 1, x1 = x + bw - 1;
+      s += `<path class="kf-bar${i === nowHour ? " kf-now" : ""}" d="M${x0} ${H - padB}V${top + r}Q${x0} ${top} ${x0 + r} ${top}H${x1 - r}Q${x1} ${top} ${x1} ${top + r}V${H - padB}Z"/>`;
+    }
+    s += `<rect class="kf-hit" data-h="${i}" x="${x}" y="${padT}" width="${bw}" height="${plotH}" fill="transparent"/>`;
+    if (i % 3 === 0) s += `<text class="kf-ax" x="${x + bw / 2}" y="${H - 4}" text-anchor="middle">${String(i).padStart(2, "0")}</text>`;
+  });
+  return s + "</svg>";
+}
+
+/** @param {{name:string, kills:number}[]} groups */
+function kfGroupsHtml(groups) {
+  if (!groups.length) return `<p class="kf-empty">No losses yet today.</p>`;
+  const max = groups[0].kills || 1;
+  return groups
+    .map((g) => `<div class="kf-gbar" title="${escapeHtml(g.name)}: ${g.kills.toLocaleString("en-US")} lost">` +
+      `<span class="kf-gname">${escapeHtml(g.name)}</span>` +
+      `<span class="kf-gtrack"><span class="kf-gfill" style="width:${Math.max(1, (g.kills / max) * 100).toFixed(1)}%"></span></span>` +
+      `<span class="kf-gn">${g.kills.toLocaleString("en-US")}</span></div>`)
+    .join("");
+}
+
+/** @param {Storage} storage */
+function kfLoadSettings(storage) {
+  let s = {};
+  try {
+    s = JSON.parse(storage.getItem(KF_SETTINGS_KEY) || "{}") || {};
+  } catch {
+    s = {};
+  }
+  const out = { ...KF_DEFAULT_SETTINGS, ...s };
+  if (!["newest", "value", "attackers"].includes(out.sort)) out.sort = "newest";
+  if (!["all", "high", "low", "null"].includes(out.sec)) out.sec = "all";
+  out.minM = Math.max(0, Number(out.minM) || 0);
+  out.ganksOnly = !!out.ganksOnly;
+  return out;
+}
+
+// ---------- page ----------
+
+const kf = {
+  state: kfNewState(),
+  settings: { ...KF_DEFAULT_SETTINGS },
+  renderQueued: false,
+  /** @type {EventSource | null} */
+  stream: null,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  streamRetry: undefined,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  loadRetry: undefined,
+  lastLoad: 0,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  freshTimer: undefined,
+};
+
+function kfScheduleRender() {
+  if (kf.renderQueued) return;
+  kf.renderQueued = true;
+  requestAnimationFrame(() => {
+    kf.renderQueued = false;
+    kfRender();
+  });
+}
+
+/** Whether the top of the list is in view (new kills can go straight in). */
+function kfAtTop() {
+  const table = byId("kf-table");
+  return !table || table.getBoundingClientRect().top >= -40;
+}
+
+function kfRelease() {
+  const now = Date.now();
+  for (const id of kf.state.held) kf.state.fresh.set(id, now);
+  kf.state.held.clear();
+  kfScheduleRender();
+}
+
+function kfRenderTiles() {
+  const s = kf.state;
+  const now = Date.now();
+  byId("kf-kills").textContent = s.totals.kills.toLocaleString("en-US");
+  byId("kf-ganks").textContent = s.totals.ganks.toLocaleString("en-US") + (s.totals.ganks === 1 ? " gank" : " ganks");
+  byId("kf-isk").textContent = formatIsk(s.totals.isk);
+  byId("kf-avg").textContent = s.totals.kills ? "avg " + formatIsk(s.totals.isk / s.totals.kills) + " per kill" : "";
+  const b = s.biggest;
+  if (b) {
+    const v = b.victim || {};
+    byId("kf-big").innerHTML = kfLink("kill/" + Number(b.killmail_id), (v.ship_name || "Kill") + " · " + formatIsk(b.total_value || 0));
+    const sec = typeof b.system_security === "number" ? " (" + secRound(b.system_security).toFixed(1) + ")" : "";
+    byId("kf-big-sub").textContent = (b.system_name || "System " + b.system_id) + sec + " · " + kfClock(b.time).slice(0, 5) + " · " + (b.attacker_count || 0) + " attackers";
+  } else {
+    byId("kf-big").textContent = "None yet";
+    byId("kf-big-sub").textContent = "";
+  }
+  const lh = kfLastHour(s, now);
+  byId("kf-hour").textContent = lh.kills.toLocaleString("en-US");
+  byId("kf-hour-isk").textContent = formatIsk(lh.isk) + " destroyed";
+}
+
+function kfRenderCharts() {
+  const s = kf.state;
+  const box = byId("kf-hours");
+  box.innerHTML = kfHoursSvg(s.hours, box.clientWidth, new Date().getUTCHours());
+  byId("kf-groups").innerHTML = kfGroupsHtml(kfTopGroups(s, KF_TOP_GROUPS));
+}
+
+function kfRenderList() {
+  const s = kf.state;
+  const now = Date.now();
+  for (const [id, at] of s.fresh) if (now - at > KF_FRESH_MS) s.fresh.delete(id);
+  const visible = s.kills.filter((k) => !s.held.has(k.killmail_id));
+  const rows = kfSort(kfFilter(visible, kf.settings), kf.settings.sort);
+  byId("kf-rows").innerHTML = rows.map((k) => kfRow(k, s.fresh.has(k.killmail_id) ? now - /** @type {number} */ (s.fresh.get(k.killmail_id)) : -1)).join("");
+  byId("kf-empty").hidden = rows.length > 0 || !s.seeded;
+  byId("kf-count").textContent = s.seeded ? `Showing ${rows.length.toLocaleString("en-US")} of the newest ${s.kills.length.toLocaleString("en-US")} kills` : "Loading…";
+  const badge = byId("kf-new");
+  badge.hidden = s.held.size === 0;
+  badge.textContent = "↑ " + s.held.size + " new";
+  // Render once more when the flash is over, to drop the flash class.
+  if (s.fresh.size && !kf.freshTimer) {
+    kf.freshTimer = setTimeout(() => {
+      kf.freshTimer = undefined;
+      kfScheduleRender();
+    }, KF_FRESH_MS);
+  }
+}
+
+function kfRender() {
+  kfRenderTiles();
+  kfRenderCharts();
+  kfRenderList();
+}
+
+/** @param {any} kill */
+function kfOnKill(kill) {
+  const s = kf.state;
+  const r = kfApply(s, kill, Date.now());
+  if (r === "new") {
+    if (kf.settings.sort === "newest" && !kfAtTop()) s.held.add(kill.killmail_id);
+    else s.fresh.set(kill.killmail_id, Date.now());
+  }
+  if (r !== "buffered") kfScheduleRender();
+}
+
+/** @param {boolean} ok */
+function kfSetLive(ok) {
+  const el = byId("kf-live");
+  el.hidden = false;
+  el.classList.toggle("bad", !ok);
+  el.textContent = ok ? "Live" : "Reconnecting";
+}
+
+function kfOpenStream() {
+  if (kf.stream) kf.stream.close();
+  clearTimeout(kf.streamRetry);
+  const es = new EventSource("/api/map/stream");
+  kf.stream = es;
+  es.addEventListener("kill", (e) => {
+    let kill;
+    try {
+      kill = JSON.parse(/** @type {MessageEvent} */ (e).data);
+    } catch {
+      return;
+    }
+    if (kill && typeof kill === "object") kfOnKill(kill);
+  });
+  es.addEventListener("open", () => kfSetLive(true));
+  es.addEventListener("error", () => {
+    if (kf.stream !== es) return;
+    kfSetLive(false);
+    if (es.readyState !== EventSource.CLOSED) return;
+    // The browser gave up: check who we are (api() sends a 401 to the login
+    // page), then reopen the stream and reload today's figures.
+    kf.streamRetry = setTimeout(async () => {
+      try {
+        await api("/api/me");
+      } catch (err) {
+        if (/** @type {any} */ (err).status === 403) {
+          window.location.href = "/access-needed";
+          return;
+        }
+      }
+      kfOpenStream();
+      void kfLoadToday();
+    }, KF_RETRY_MS);
+  });
+}
+
+async function kfLoadToday() {
+  clearTimeout(kf.loadRetry);
+  try {
+    const data = await api("/api/kills/today");
+    kf.lastLoad = Date.now();
+    kfSeed(kf.state, data || {}, Date.now());
+    kfScheduleRender();
+  } catch (e) {
+    notify("Could not load today's kills: " + /** @type {Error} */ (e).message + ". Trying again in 30 seconds.", true);
+    kf.loadRetry = setTimeout(kfLoadToday, KF_RETRY_MS);
+  }
+}
+
+function kfTick() {
+  const s = kf.state;
+  const now = Date.now();
+  kfPrune(s, now);
+  if (s.seeded && (now >= s.dayStart + KF_DAY_MS || now - kf.lastLoad >= KF_REFRESH_MS)) {
+    void kfLoadToday();
+    return;
+  }
+  kfScheduleRender();
+}
+
+async function kfLoadTopbar() {
+  try {
+    const me = await api("/api/me");
+    const name = String(me.user.username || "");
+    byId("who").textContent = name;
+    byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(me.user.avatar_url, 64);
+    byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+  } catch (e) {
+    notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+function kfSaveSettings() {
+  try {
+    window.localStorage.setItem(KF_SETTINGS_KEY, JSON.stringify(kf.settings));
+  } catch {
+    // private mode: settings last for this visit only
+  }
+}
+
+function kfWireControls() {
+  const form = byId("kf-controls");
+  const s = kf.settings;
+  /** @type {HTMLInputElement | null} */
+  const sortIn = form.querySelector(`input[name="kf-sort"][value="${s.sort}"]`);
+  if (sortIn) sortIn.checked = true;
+  /** @type {HTMLInputElement | null} */
+  const secIn = form.querySelector(`input[name="kf-sec"][value="${s.sec}"]`);
+  if (secIn) secIn.checked = true;
+  byId("kf-min").value = String(s.minM);
+  byId("kf-ganks").checked = s.ganksOnly;
+  form.addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
+  form.addEventListener("change", () => {
+    const fd = new FormData(form);
+    s.sort = String(fd.get("kf-sort") || "newest");
+    s.sec = String(fd.get("kf-sec") || "all");
+    s.minM = Math.max(0, Number(byId("kf-min").value) || 0);
+    s.ganksOnly = byId("kf-ganks").checked;
+    // Held kills only wait while sorted by newest.
+    if (s.sort !== "newest") kfRelease();
+    kfSaveSettings();
+    kfScheduleRender();
+  });
+  byId("kf-min").addEventListener("input", () => form.dispatchEvent(new Event("change")));
+  byId("kf-new").addEventListener("click", () => {
+    kfRelease();
+    byId("kf-table").scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  window.addEventListener("scroll", () => {
+    if (kf.state.held.size && kfAtTop()) kfRelease();
+  }, { passive: true });
+}
+
+function kfWireHoursTip() {
+  const box = byId("kf-hours");
+  const tip = byId("kf-hours-tip");
+  box.addEventListener("mousemove", (/** @type {MouseEvent} */ e) => {
+    const hit = /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest(".kf-hit");
+    if (!hit) {
+      tip.hidden = true;
+      return;
+    }
+    const i = Number(hit.getAttribute("data-h"));
+    const h = kf.state.hours[i];
+    const label = String(i).padStart(2, "0") + ":00–" + String((i + 1) % 24).padStart(2, "0") + ":00";
+    const now = i === new Date().getUTCHours() ? " (so far)" : "";
+    tip.innerHTML = `<b>${label}${now}</b><br>${formatIsk(h.isk)} ISK · ${h.kills.toLocaleString("en-US")} kills`;
+    tip.hidden = false;
+    const r = box.getBoundingClientRect();
+    tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 170) + "px";
+    tip.style.top = Math.max(0, e.clientY - r.top - 40) + "px";
+  });
+  box.addEventListener("mouseleave", () => {
+    tip.hidden = true;
+  });
+}
+
+function startKills() {
+  kf.settings = kfLoadSettings(window.localStorage);
+  kfWireControls();
+  kfWireHoursTip();
+  new ResizeObserver(() => kfScheduleRender()).observe(byId("kf-hours"));
+  kfRender();
+  void kfLoadTopbar();
+  // Open the stream first: kills that arrive before today's figures load are
+  // held and applied after, so none are lost or counted twice.
+  kfOpenStream();
+  void kfLoadToday();
+  setInterval(kfTick, KF_TICK_MS);
+}
+
+if (typeof document !== "undefined" && document.body && document.body.dataset && document.body.dataset.page === "kills") {
+  startKills();
+}

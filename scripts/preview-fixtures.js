@@ -619,6 +619,7 @@
       if (method === "PUT") settings = Object.assign({}, settings, body);
       return json(200, settings);
     }
+    if (method === "GET" && path === "/api/kills/today") return json(200, killsToday());
     if (method === "GET" && path === "/api/me/endpoint") return json(200, { url: location.origin + "/api/v1/scans" });
     if (method === "GET" && path === "/api/sessions/current") return json(200, currentSession());
     if (method === "POST" && path === "/api/sessions/share") {
@@ -726,6 +727,89 @@
     return json(200, { session: sessionState.shared ? sessionState.channelId : sessionState.personalId });
   }
 
+  // ---------- kill feed (GET /api/kills/today, kills on /api/map/stream) ----------
+
+  const KF_SHIPS = [
+    [587, "Rifter", "Frigate", 9e6], [17480, "Procurer", "Mining Barge", 38e6], [670, "Capsule", "Capsule", 15e3],
+    [16240, "Catalyst", "Destroyer", 6e6], [17738, "Machariel", "Battleship", 1.1e9], [29984, "Tengu", "Strategic Cruiser", 612e6],
+    [20185, "Charon", "Freighter", 4.8e9], [11176, "Crow", "Interceptor", 55e6], [12005, "Ishtar", "Heavy Assault Cruiser", 310e6],
+    [17478, "Retriever", "Mining Barge", 42e6], [23919, "Aeon", "Supercarrier", 31e9],
+  ];
+  const KF_SYSTEMS = [
+    [30000142, "Jita", 0.946], [30002187, "Amarr", 1.0], [30045349, "Uedama", 0.5], [30002813, "Tama", 0.3],
+    [30002537, "Amamake", 0.4], [30004759, "1DQ1-A", -0.4], [30003504, "Niarja", 0.5], [30002086, "Rancer", 0.4], [30000848, "M-OEE8", -0.5],
+  ];
+  const KF_PEOPLE = [
+    ["Mara Vesk", "Deep Core Mining Inc.", ""], ["Thorne Akari", "Karmafleet", "Goonswarm Federation"], [null, "Brave Newbies Inc.", "Brave Collective"],
+    ["Lia Okon", "School of Applied Knowledge", ""], [null, "Snuffed Out", "Snuffed Out"], ["Haulin Hank", "Hank Logistics", ""],
+    ["Jax Morrow", "Pandemic Horde Inc.", "Pandemic Horde"], ["Sable Quinn", "Sniggerdly", "Pandemic Legion"],
+  ];
+  let kfNextId = 140500000;
+  function kfFake(at, seed) {
+    const r = (n) => Math.floor((Math.sin(seed * 9301 + n * 49297) * 0.5 + 0.5) * 233280) % 1000 / 1000;
+    const ship = KF_SHIPS[Math.floor(r(1) * (r(9) < 0.97 ? KF_SHIPS.length - 1 : KF_SHIPS.length))];
+    const sys = KF_SYSTEMS[Math.floor(r(2) * KF_SYSTEMS.length)];
+    const who = KF_PEOPLE[Math.floor(r(3) * KF_PEOPLE.length)];
+    const hi = sys[2] >= 0.45;
+    const ganked = hi && r(4) < 0.35;
+    const solo = !ganked && r(5) < 0.2;
+    const charId = 90000000 + Math.floor(r(6) * 9000000);
+    return {
+      killmail_id: kfNextId++, time: new Date(at).toISOString(), system_id: sys[0], system_name: sys[1], system_security: sys[2],
+      victim: {
+        character_id: ship[1] === "Aeon" || r(7) > 0.05 ? charId : 0, character_name: who[0] || undefined,
+        corporation_id: 98000000 + KF_PEOPLE.indexOf(who), corporation_name: who[1],
+        alliance_id: who[2] ? 99000000 + KF_PEOPLE.indexOf(who) : 0, alliance_name: who[2] || undefined,
+        ship_type_id: ship[0], ship_name: ship[1], ship_group: ship[2],
+      },
+      total_value: Math.round(ship[3] * (0.6 + r(8) * 0.9)), attacker_count: ganked ? 6 + Math.floor(r(10) * 20) : solo ? 1 : 1 + Math.floor(r(11) * 40),
+      labels: ganked ? ["ganked"] : solo ? ["solo"] : [], ganked,
+    };
+  }
+  function killsToday() {
+    const now = Date.now();
+    const day = Math.floor(now / 86400000) * 86400000;
+    const hours = Array.from({ length: 24 }, () => ({ kills: 0, isk: 0 }));
+    const kills = [];
+    if (!EMPTY) {
+      for (let i = 0; i < 400; i++) {
+        const at = now - i * 47000;
+        if (at < day) break;
+        kills.push(kfFake(at, i + 1));
+      }
+      const nowH = new Date(now).getUTCHours();
+      const shape = [620, 480, 410, 380, 350, 440, 580, 710, 830, 960, 1040, 1180, 1310, 1490, 1660, 1580, 1410, 1370, 1290, 1150, 990, 880, 760, 690];
+      for (let h = 0; h <= nowH; h++) {
+        const frac = h === nowH ? new Date(now).getUTCMinutes() / 60 : 1;
+        hours[h] = { kills: Math.round(shape[h] * frac), isk: shape[h] * frac * 1.4e8 * (h === 14 ? 3.2 : 1) };
+      }
+    }
+    const tot = hours.reduce((a, h) => ({ kills: a.kills + h.kills, isk: a.isk + h.isk }), { kills: 0, isk: 0 });
+    const biggest = EMPTY ? null : Object.assign(kfFake(day + 14 * 3600000 + 22 * 60000, 77), { total_value: 78.4e9, attacker_count: 212, system_id: 30004759, system_name: "1DQ1-A", system_security: -0.4 });
+    if (biggest) Object.assign(biggest.victim, { ship_name: "Nyx", ship_group: "Supercarrier", ship_type_id: 23913 });
+    const recentSince = Math.max(day, now - 3600000);
+    return {
+      day_start: new Date(day).toISOString(),
+      totals: { kills: tot.kills, ganks: Math.round(tot.kills * 0.043), isk: tot.isk },
+      hours,
+      groups: EMPTY ? [] : [["Frigate", 3412], ["Capsule", 2655], ["Destroyer", 2108], ["Cruiser", 1730], ["Mining Barge", 902], ["Battlecruiser", 611]].map(([name, kills]) => ({ name, kills })),
+      biggest,
+      kills: kills.slice(0, 300),
+      recent_since: new Date(recentSince).toISOString(),
+      recent: kills.filter((k) => Date.parse(k.time) >= recentSince).map((k) => ({ killmail_id: k.killmail_id, time: k.time, total_value: k.total_value, ganked: k.ganked, ship_group: k.victim.ship_group })),
+    };
+  }
+  function streamKills(es) {
+    if (EMPTY) return;
+    let n = 1000;
+    const tick = () => {
+      if (!sources.has(es)) return;
+      emit(es, "kill", kfFake(Date.now() - Math.floor(Math.random() * 60000), n++));
+      setTimeout(tick, 1200 + Math.random() * 2500);
+    };
+    setTimeout(tick, 800);
+  }
+
   window.fetch = function (input, init) {
     const req = typeof input === "string" || input instanceof URL ? null : input;
     const url = new URL(req ? req.url : String(input), location.href);
@@ -766,7 +850,8 @@
   function open(es) {
     es.readyState = FakeEventSource.OPEN;
     es.dispatchEvent(new Event("open"));
-    initialCards(es);
+    if (es.url.endsWith("/api/map/stream")) streamKills(es);
+    else initialCards(es);
   }
 
   /** Like the server: tell the page, then close the stream so it reconnects to the new session. */

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Kills - Local Threat</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-page="kills">
+  <header class="topbar">
+    <a class="brand-mark" href="/">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 0v4M9 14v4M0 9h4M14 9h4" stroke="currentColor" stroke-width="1.5"/></svg>
+      Local Threat
+    </a>
+    <nav class="tabs" aria-label="Main">
+      <a href="/">Scan</a>
+      <a href="/map">Map</a>
+      <a href="/kills" aria-current="page">Kills</a>
+      <a href="/profile">Profile</a>
+      <a id="admin-link" href="/admin" hidden>Admin</a>
+    </nav>
+    <div class="who">
+      <span class="av" id="top-av" aria-hidden="true"></span>
+      <span class="uname">Signed in as <b id="who"></b></span>
+      <form method="post" action="/auth/logout" class="inline"><button type="submit" class="linkbtn">Sign out</button></form>
+    </div>
+  </header>
+
+  <main class="page kf">
+    <div class="page-h">
+      <h1>Kill Feed</h1>
+      <span class="live kf-live" id="kf-live" hidden>Live</span>
+      <p>Today in EVE time (UTC), across known space. Capsuleer kills only: no NPC kills or padding.</p>
+    </div>
+
+    <section class="kf-tiles" aria-label="Today's totals">
+      <div class="kf-tile"><div class="lbl">Kills today</div><div class="kf-v" id="kf-kills">&ndash;</div><div class="kf-d" id="kf-ganks"></div></div>
+      <div class="kf-tile"><div class="lbl">ISK destroyed</div><div class="kf-v" id="kf-isk">&ndash;</div><div class="kf-d" id="kf-avg"></div></div>
+      <div class="kf-tile kf-tile-big"><div class="lbl">Biggest kill</div><div class="kf-v" id="kf-big">&ndash;</div><div class="kf-d" id="kf-big-sub"></div></div>
+      <div class="kf-tile"><div class="lbl">Last hour</div><div class="kf-v" id="kf-hour">&ndash;</div><div class="kf-d" id="kf-hour-isk"></div></div>
+    </section>
+
+    <section class="kf-charts">
+      <div class="kf-chart">
+        <h2 class="lbl">ISK destroyed per hour, today</h2>
+        <div class="kf-hours" id="kf-hours"></div>
+        <div class="kf-tip" id="kf-hours-tip" role="tooltip" hidden></div>
+      </div>
+      <div class="kf-chart">
+        <h2 class="lbl">Ship groups lost most, today</h2>
+        <div id="kf-groups"></div>
+      </div>
+    </section>
+
+    <form class="kf-ctl map-bar" id="kf-controls" autocomplete="off" aria-label="Sort and filter kills">
+      <div class="map-ctl">
+        <span class="lbl" id="kf-sort-l">Sort</span>
+        <div class="seg" role="radiogroup" aria-labelledby="kf-sort-l">
+          <label><input type="radio" name="kf-sort" value="newest"><span>Newest</span></label>
+          <label><input type="radio" name="kf-sort" value="value"><span>Value</span></label>
+          <label><input type="radio" name="kf-sort" value="attackers"><span>Attackers</span></label>
+        </div>
+      </div>
+      <div class="map-ctl">
+        <label class="lbl" for="kf-min">Min ISK</label>
+        <span class="map-num"><input id="kf-min" type="number" min="0" step="10" inputmode="numeric"><span aria-hidden="true">M</span></span>
+      </div>
+      <div class="map-ctl">
+        <label class="kf-chk"><input type="checkbox" id="kf-ganks"> Ganks only</label>
+      </div>
+      <div class="map-ctl">
+        <span class="lbl" id="kf-sec-l">Security</span>
+        <div class="seg" role="radiogroup" aria-labelledby="kf-sec-l">
+          <label><input type="radio" name="kf-sec" value="all"><span>All</span></label>
+          <label><input type="radio" name="kf-sec" value="high"><span>High</span></label>
+          <label><input type="radio" name="kf-sec" value="low"><span>Low</span></label>
+          <label><input type="radio" name="kf-sec" value="null"><span>Null</span></label>
+        </div>
+      </div>
+      <button type="button" class="kf-new" id="kf-new" hidden></button>
+    </form>
+
+    <div class="kf-list">
+      <table class="kf-table" id="kf-table">
+        <thead>
+          <tr><th>Time</th><th>Ship</th><th class="kf-r">Value</th><th>System</th><th>Victim</th><th class="kf-r">Attackers</th><th aria-label="Labels"></th></tr>
+        </thead>
+        <tbody id="kf-rows" aria-live="off"></tbody>
+      </table>
+      <p class="kf-empty" id="kf-empty" hidden>No kills match these filters.</p>
+      <p class="kf-count" id="kf-count">Loading…</p>
+    </div>
+  </main>
+
+  <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
+  <script src="/static/common.js"></script>
+  <script src="/static/kills.js"></script>
+</body>
+</html>
