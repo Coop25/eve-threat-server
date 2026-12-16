@@ -39,8 +39,9 @@ type refType struct {
 }
 
 type refGroup struct {
-	ID         int32 `json:"group_id"`
-	CategoryID int32 `json:"category_id"`
+	ID         int32             `json:"group_id"`
+	CategoryID int32             `json:"category_id"`
+	Name       map[string]string `json:"name"`
 }
 
 type refMeta struct {
@@ -92,6 +93,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 		nbs      []store.StaticNeighbour
 		types    []refType
 		catByGrp = map[int32]int32{}
+		grpName  = map[int32]string{}
 		seen     = map[string]bool{}
 	)
 	tr := tar.NewReader(xr)
@@ -205,6 +207,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 					g.ID = id
 				}
 				catByGrp[g.ID] = g.CategoryID
+				grpName[g.ID] = g.Name["en"]
 				return nil
 			})
 		}
@@ -227,7 +230,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 		if !ok || t.Name["en"] == "" {
 			continue
 		}
-		out = append(out, store.StaticType{ID: t.ID, Name: t.Name["en"], GroupID: t.GroupID, CategoryID: cat})
+		out = append(out, store.StaticType{ID: t.ID, Name: t.Name["en"], GroupID: t.GroupID, CategoryID: cat, GroupName: grpName[t.GroupID]})
 	}
 	if dropped := len(types) - len(out); len(out) == 0 || dropped*10 > len(types) {
 		return fmt.Errorf("static data archive: %d of %d types have no group or name", dropped, len(types))

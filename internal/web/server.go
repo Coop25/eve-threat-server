@@ -77,6 +77,9 @@ type Deps struct {
 	KillFeed  *killfeed.Feed
 	Map       MapStore
 	KillNamer killfeed.Namer
+	// Kills serves the kill feed page's daily stats; the page needs the map
+	// stream too, so it is only routed when the map is.
+	Kills KillsStore
 	// StreamPing is how often an open map stream pings and re-checks its
 	// caller's access; zero means pingInterval.
 	StreamPing time.Duration
@@ -91,6 +94,14 @@ type MapStore interface {
 	MapRecent(ctx context.Context, since time.Time) ([]store.RecentKill, error)
 	SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error)
 	StaticBuild(ctx context.Context) (string, error)
+}
+
+// KillsStore is the slice of the store the kill feed routes need.
+type KillsStore interface {
+	KillDayStats(ctx context.Context, dayStart time.Time, topGroups int) (store.KillDayStats, error)
+	FeedKills(ctx context.Context, since time.Time, limit int) ([]killmail.Killmail, error)
+	BiggestKill(ctx context.Context, dayStart time.Time) (*killmail.Killmail, error)
+	FeedRecent(ctx context.Context, since time.Time) ([]store.FeedRecentKill, error)
 }
 
 // NameSource is the server's stored names by kind and ID; *store.Store
@@ -231,6 +242,10 @@ func (s *Server) routeLive() {
 		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
 		s.mux.Handle("GET /api/map/systems/{id}/kills", lookup(s.handleMapSystemKills))
 		s.mux.Handle("GET /api/map/stream", lookup(s.handleMapStream))
+		if s.deps.Kills != nil {
+			s.mux.Handle("GET /kills", s.requirePage(http.HandlerFunc(s.handleKillsPage)))
+			s.mux.Handle("GET /api/kills/today", lookup(s.handleKillsToday))
+		}
 	}
 	if s.deps.Standings != nil {
 		s.mux.Handle("GET /api/standings", lookup(s.handleListStandings))

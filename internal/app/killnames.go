@@ -62,6 +62,11 @@ func (n *killNamer) Name(ctx context.Context, kms []killmail.Killmail) []killfee
 		k.Victim.AllianceName = entityNames[km.Victim.AllianceID]
 		if snap != nil {
 			k.Victim.ShipName = snap.ShipName(km.Victim.ShipTypeID)
+			k.Victim.ShipGroup = snap.ShipGroupName(km.Victim.ShipTypeID)
+			if sec, ok := snap.SystemSecurity(km.SystemID); ok {
+				k.SystemName = snap.SystemName(km.SystemID)
+				k.SystemSecurity = &sec
+			}
 		}
 		out[i] = k
 	}
