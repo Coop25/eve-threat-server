@@ -18,6 +18,10 @@ const KF_SETTINGS_KEY = "kills-settings";
 const KF_DEFAULT_SETTINGS = { sort: "newest", minM: 0, ganksOnly: false, watchOnly: false, sec: "all", chartsOpen: true, sound: false };
 /** The hot systems strip looks at kills this recent. */
 const KF_HOT_WINDOW_MS = 15 * 60 * 1000;
+// KF_QUIET_LABEL matches zKill labels the row already shows in another column
+// (time zone, attacker count, security, value) or that nearly every kill carries
+// (pvp, item category). They stay in the labels cell's tooltip, not as chips.
+const KF_QUIET_LABEL = /^(tz:|cat:|#:|loc:|isk:|pvp$)/i;
 /** A system needs this many kills in the window to count as hot. */
 const KF_HOT_MIN = 2;
 /** How many hot systems the strip shows. */
@@ -421,7 +425,10 @@ function kfRow(kill, freshAge, watch) {
   if (v.corporation_id) org.push(kfLink("corporation/" + Number(v.corporation_id), v.corporation_name || "corporation #" + v.corporation_id));
   if (v.alliance_id) org.push(kfLink("alliance/" + Number(v.alliance_id), v.alliance_name || "alliance #" + v.alliance_id));
   const watchTag = wm ? `<span class="kf-lab kf-lab-watch kf-lab-watch-${wm.level}" title="${escapeHtml(kfWatchTitle(wm))}">watch</span>` : "";
-  const labels = watchTag + (kill.labels || []).map((/** @type {string} */ l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
+  const all = /** @type {string[]} */ (kill.labels || []);
+  const labels = watchTag + all.filter((l) => !KF_QUIET_LABEL.test(l))
+    .map((l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
+  const labTitle = all.length ? ` title="${escapeHtml(all.join(" · "))}"` : "";
   return `<tr class="${cls.join(" ")}"${style}>` +
     `<td class="kf-t">${kfClock(kill.time)}</td>` +
     `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
@@ -430,7 +437,7 @@ function kfRow(kill, freshAge, watch) {
     (kill.region_name ? `<div class="kf-sub">${escapeHtml(kill.region_name)}</div>` : "") + `</td>` +
     `<td class="kf-who"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
     `<td class="kf-r kf-att">${Number(kill.attacker_count) || 0}</td>` +
-    `<td class="kf-labs">${labels}</td></tr>`;
+    `<td class="kf-labs"${labTitle}>${labels}</td></tr>`;
 }
 
 /**
