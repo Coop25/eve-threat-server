@@ -28,6 +28,9 @@ const (
 	// refreshErrorFloor is the ESI error budget below which a wave is
 	// skipped: scans need the budget more.
 	refreshErrorFloor = 50
+	// OfflineRetry is how long the refresher waits before asking again
+	// when Tranquility is down; downtime has no fixed length.
+	OfflineRetry = 10 * time.Minute
 )
 
 // RefreshOptions shape the affiliation refresher's waves.
@@ -83,6 +86,9 @@ type RefreshStatus struct {
 	Failures int
 	// Checked is how many capsuleers the waves checked since startup.
 	Checked int
+	// Offline is whether the last check found Tranquility down; the wave
+	// waits for it, and LastError says why.
+	Offline bool
 }
 
 // Status returns the refresher's state.
@@ -106,8 +112,10 @@ func NewRefresher(c *Client, st *store.Store, opt RefreshOptions) *Refresher {
 }
 
 // Run waits, runs a wave, and repeats until ctx ends. It never starts with
-// a wave, so a restart does not send a burst. A failed wave doubles the
-// next wait (up to refreshMaxBackoff) until a wave succeeds.
+// a wave, so a restart does not send a burst. Before each wave it asks ESI
+// whether Tranquility is up, and while it is not, asks again every
+// OfflineRetry; that wait is not a failure. A failed wave doubles the next
+// wait (up to refreshMaxBackoff) until a wave succeeds.
 func (r *Refresher) Run(ctx context.Context) error {
 	failures := 0
 	for {
@@ -116,6 +124,9 @@ func (r *Refresher) Run(ctx context.Context) error {
 		r.status.NextWave = r.Now().Add(d)
 		r.mu.Unlock()
 		if err := r.Sleep(ctx, d); err != nil {
+			return err
+		}
+		if err := r.awaitTranquility(ctx); err != nil {
 			return err
 		}
 		n, err := r.Wave(ctx)
@@ -138,6 +149,54 @@ func (r *Refresher) Run(ctx context.Context) error {
 		r.status.Failures = failures
 		r.mu.Unlock()
 	}
+}
+
+// awaitTranquility returns once ESI says Tranquility is up, asking every
+// OfflineRetry until then, or ctx's error when it ends first.
+func (r *Refresher) awaitTranquility(ctx context.Context) error {
+	for {
+		why := r.offline(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.mu.Lock()
+		was := r.status.Offline
+		if why == "" {
+			r.status.Offline = false
+			if was {
+				r.status.LastError = ""
+			}
+		} else {
+			r.status.Offline = true
+			r.status.LastError = "Tranquility is offline (" + why + "); checking again in " + OfflineRetry.String()
+			r.status.NextWave = r.Now().Add(OfflineRetry)
+		}
+		r.mu.Unlock()
+		if why == "" {
+			if was {
+				slog.Info("affiliation refresh: Tranquility is back online")
+			}
+			return nil
+		}
+		if !was {
+			slog.Info("affiliation refresh: Tranquility is offline, holding waves", "reason", why, "retry", OfflineRetry)
+		}
+		if err := r.Sleep(ctx, OfflineRetry); err != nil {
+			return err
+		}
+	}
+}
+
+// offline is why Tranquility cannot take a wave now, "" when it can.
+func (r *Refresher) offline(ctx context.Context) string {
+	st, err := r.c.ServerStatus(ctx)
+	switch {
+	case err != nil:
+		return err.Error()
+	case st.VIP:
+		return "VIP mode, CCP staff only"
+	}
+	return ""
 }
 
 // wait is a random wait in [MinWait, MaxWait], doubled for each failure in
