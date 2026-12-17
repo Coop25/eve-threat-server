@@ -18,14 +18,15 @@ import (
 )
 
 type refSystem struct {
-	ID              int32                   `json:"solar_system_id"`
-	Name            map[string]string       `json:"name"`
-	Security        *float64                `json:"security_status"`
-	ConstellationID int32                   `json:"constellation_id"`
-	RegionID        int32                   `json:"region_id"`
-	Stargates       []int32                 `json:"stargates_to_system_ids"`
-	Position2D      *struct{ X, Y float64 } `json:"position2_d"`
-	WormholeClass   int16                   `json:"wormhole_class_id"`
+	ID              int32                      `json:"solar_system_id"`
+	Name            map[string]string          `json:"name"`
+	Security        *float64                   `json:"security_status"`
+	ConstellationID int32                      `json:"constellation_id"`
+	RegionID        int32                      `json:"region_id"`
+	Stargates       []int32                    `json:"stargates_to_system_ids"`
+	Position2D      *struct{ X, Y float64 }    `json:"position2_d"`
+	Position        *struct{ X, Y, Z float64 } `json:"position"`
+	WormholeClass   int16                      `json:"wormhole_class_id"`
 }
 
 type refRegion struct {
@@ -154,6 +155,12 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 					WormholeClass: s.WormholeClass}
 				if s.Position2D != nil {
 					sys.X, sys.Y = &s.Position2D.X, &s.Position2D.Y
+				} else if s.Position != nil && s.ID >= 31000000 && s.ID <= 31999999 {
+					// J-space has no 2D map position: keep its 3D one seen
+					// from above (x, -z), which the map uses only for each
+					// region's shape inside its wormhole cloud.
+					x, y := s.Position.X, -s.Position.Z
+					sys.X, sys.Y = &x, &y
 				}
 				systems = append(systems, sys)
 				for _, to := range s.Stargates {

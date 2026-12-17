@@ -237,7 +237,8 @@ func (s *Store) RegionNames(ctx context.Context) (map[int32]string, error) {
 }
 
 // MapData returns the galaxy-map systems (positioned k-space systems with at
-// least one stargate, then wormhole systems with a class), all regions, and
+// least one stargate, then wormhole systems with a class and their position
+// seen from above, or 0, 0 when unknown), all regions, and
 // the stargate links between the returned systems as unordered pairs (lower
 // id first, each pair once).
 func (s *Store) MapData(ctx context.Context) ([]MapSystem, []StaticRegion, [][2]int32, error) {
@@ -245,7 +246,7 @@ func (s *Store) MapData(ctx context.Context) ([]MapSystem, []StaticRegion, [][2]
 		WHERE x IS NOT NULL AND y IS NOT NULL AND system_id < 31000000
 		AND EXISTS (SELECT 1 FROM system_neighbours n WHERE n.system_id = systems.system_id)
 		UNION ALL
-		SELECT s.system_id, s.name, s.security, s.region_id, 0, 0, `+whClassExpr+` FROM systems s
+		SELECT s.system_id, s.name, s.security, s.region_id, COALESCE(s.x, 0), COALESCE(s.y, 0), `+whClassExpr+` FROM systems s
 		LEFT JOIN regions r ON r.region_id = s.region_id
 		WHERE s.system_id BETWEEN 31000000 AND 31999999 AND `+whClassExpr+` IS NOT NULL
 		ORDER BY 1`)

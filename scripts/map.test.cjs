@@ -531,3 +531,34 @@ test("whTileColor goes from deep red to pale yellow and caps", () => {
   assert.strictEqual(m.whTileColor(50), m.whTileColor(8));
   assert.strictEqual(m.whTileColor(4), "rgba(255, 148, 95, 0.85)");
 });
+
+test("regionShape keeps a region's real shape, about a cell apart", () => {
+  const cell = 10;
+  // two clumps far apart (real units are huge), plus a far stray
+  const list = [];
+  for (let i = 0; i < 20; i++) list.push({ id: i + 1, x: 1e16 + (i % 5) * 1e14, y: 5e15 + Math.floor(i / 5) * 1e14 });
+  for (let i = 0; i < 20; i++) list.push({ id: i + 21, x: 3e16 + (i % 5) * 1e14, y: 5e15 + Math.floor(i / 5) * 1e14 });
+  list.push({ id: 99, x: 9e17, y: 5e15 });
+  const pts = m.regionShape(list, cell);
+  assert.strictEqual(pts.length, list.length);
+  // the two clumps stay apart, left and right
+  const left = pts.slice(0, 20), right = pts.slice(20, 40);
+  const avg = (ps) => ps.reduce((a, p) => a + p[0], 0) / ps.length;
+  assert.ok(avg(left) < avg(right) - 2 * cell, "clumps " + avg(left) + " " + avg(right));
+  // no two systems on top of each other
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest > 0.5 * cell, "closest " + closest);
+  // the stray is pulled in
+  const reach = Math.max(...pts.slice(0, 40).map((p) => Math.hypot(...p)));
+  assert.ok(Math.hypot(...pts[40]) <= reach * 3, "stray " + Math.hypot(...pts[40]));
+  // the same input, the same shape
+  assert.deepStrictEqual(plain(m.regionShape(list, cell)), plain(pts));
+});
+
+test("regionShape falls back to a spiral without positions", () => {
+  const list = [{ id: 1, x: 0, y: 0 }, { id: 2, x: 0, y: 0 }, { id: 3, x: 0, y: 0 }];
+  const pts = m.regionShape(list, 10);
+  assert.strictEqual(new Set(pts.map((p) => p.join())).size, 3);
+  for (const p of pts) assert.ok(Math.hypot(...p) < 20);
+});

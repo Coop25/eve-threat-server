@@ -184,6 +184,9 @@ function whCellSize(systems) {
 // WH_SPREAD is a region cloud's spiral step, in grid cells: systems sit
 // about one cell apart.
 const WH_SPREAD = 0.62;
+// WH_GAP is the usual gap between a wormhole system and its nearest
+// neighbour, in grid cells: known space's median on the map is about 1.
+const WH_GAP = 1.1;
 const WH_GOLDEN = Math.PI * (3 - Math.sqrt(5)); // the golden angle, radians
 
 /**
@@ -197,11 +200,92 @@ function whJitter(id, salt) {
 }
 
 /**
+ * regionShape gives each system of one wormhole region an offset from its
+ * cloud's centre, in map units. With real positions (x, y: the 3D position
+ * seen from above) the region keeps its own shape: centred on the median,
+ * scaled so the usual gap to a nearest neighbour is WH_GAP cells (as spaced
+ * as known space), far strays pulled in, and pairs that land too close
+ * nudged apart. Without them (or for one or two systems) it is a
+ * golden-angle spiral by name. list is sorted by name.
+ * @param {{id?:number,x:number,y:number}[]} list
+ * @param {number} cell
+ * @returns {[number, number][]}
+ */
+function regionShape(list, cell) {
+  const n = list.length;
+  const spiral = () =>
+    list.map((s, j) => {
+      const r = WH_SPREAD * cell * Math.sqrt(j + 0.5);
+      const a = j * WH_GOLDEN;
+      return /** @type {[number, number]} */ ([
+        r * Math.cos(a) + 0.3 * cell * whJitter(Number(s.id), 0x9e37),
+        r * Math.sin(a) + 0.3 * cell * whJitter(Number(s.id), 0x7f4a),
+      ]);
+    });
+  const real = list.every((s) => Number.isFinite(s.x) && Number.isFinite(s.y) && (s.x !== 0 || s.y !== 0));
+  if (!real || n < 3) return spiral();
+  // centred on the median, so a far stray does not drag the rest aside
+  /** @param {number[]} v */
+  const median = (v) => v.sort((a, b) => a - b)[Math.floor(v.length / 2)];
+  const mx = median(list.map((s) => s.x));
+  const my = median(list.map((s) => s.y));
+  // scaled so the typical gap to a system's nearest neighbour is about
+  // known space's on the map (WH_GAP cells)
+  const gaps = list.map((a) => {
+    let best = Infinity;
+    for (const b of list) if (b !== a) best = Math.min(best, Math.hypot(a.x - b.x, a.y - b.y));
+    return best;
+  });
+  const gap = median(gaps);
+  if (!(gap > 0)) return spiral();
+  const scale = (WH_GAP * cell) / gap;
+  const reach = median(list.map((s) => Math.hypot(s.x - mx, s.y - my))) * scale * 3;
+  /** @type {[number, number][]} */
+  const pts = list.map((s) => {
+    let dx = (s.x - mx) * scale, dy = (s.y - my) * scale;
+    const d = Math.hypot(dx, dy);
+    if (d > reach) {
+      // strays far past the body of the region come in to its edge
+      dx *= reach / d;
+      dy *= reach / d;
+    }
+    return [dx, dy];
+  });
+  // nudge apart pairs closer than minD, a few rounds (deterministic)
+  const minD = 0.75 * WH_GAP * cell;
+  for (let round = 0; round < 24; round++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        let dx = pts[j][0] - pts[i][0], dy = pts[j][1] - pts[i][1];
+        let d = Math.hypot(dx, dy);
+        if (d >= minD) continue;
+        if (d === 0) {
+          const a = (i * 7 + j * 13) * WH_GOLDEN;
+          dx = Math.cos(a);
+          dy = Math.sin(a);
+          d = 1;
+        }
+        const push = (minD - Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1])) / 2;
+        const ux = dx / d, uy = dy / d;
+        pts[i][0] -= ux * push;
+        pts[i][1] -= uy * push;
+        pts[j][0] += ux * push;
+        pts[j][1] += uy * push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return pts;
+}
+
+/**
  * layoutWormholes gives every wormhole system (one with a class) an x, y: a
  * block per class group, the blocks in WH_COLUMNS columns starting right of
- * known space and level with its top. Inside a block each region is a round
- * cloud of its systems (a golden-angle spiral by name, nudged a little),
- * the clouds in a square-ish grid by region ID. Returns a heading per block,
+ * known space and level with its top. Inside a block each region is a
+ * cloud of its systems in the region's own shape (regionShape), the clouds
+ * in a square-ish grid by region ID. Returns a heading per block,
  * above its centre, and each cloud's centre and radius (for its region
  * label).
  * @param {{name:string,class?:number,region_id?:number,id?:number,x:number,y:number}[]} systems
@@ -238,13 +322,23 @@ function layoutWormholes(systems) {
     return i >= 0 ? i : WH_GROUP_ORDER.length + Number(k);
   };
   const keys = [...groups.keys()].sort((a, b) => rank(a) - rank(b));
-  /** @param {number} n */
-  const radius = (n) => cell * (WH_SPREAD * Math.sqrt(n) + 0.6);
+  // Each region's shape (offsets from its centre) and radius, by region.
+  /** @type {Map<number, {pts:[number, number][], r:number}>} */
+  const shapes = new Map();
+  for (const g of groups.values()) {
+    for (const [rid, list] of g.regions) {
+      list.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+      const pts = regionShape(list, cell);
+      let r = 0;
+      for (const [dx, dy] of pts) r = Math.max(r, Math.hypot(dx, dy));
+      shapes.set(rid, { pts, r: r + 0.6 * cell });
+    }
+  }
   // Each block's cloud pitch and size, then one pitch for all blocks.
   const blocks = keys.map((key) => {
     const g = /** @type {{cls:number, regions:Map<number, any[]>}} */ (groups.get(key));
     let maxR = 0;
-    for (const list of g.regions.values()) maxR = Math.max(maxR, radius(list.length));
+    for (const rid of g.regions.keys()) maxR = Math.max(maxR, /** @type {{r:number}} */ (shapes.get(rid)).r);
     const cols = Math.ceil(Math.sqrt(g.regions.size));
     const rows = Math.ceil(g.regions.size / cols);
     const pitch = 2 * maxR + 3 * cell; // room for the region label under each cloud
@@ -267,16 +361,14 @@ function layoutWormholes(systems) {
     const rids = [...b.g.regions.keys()].sort((x, y) => x - y);
     rids.forEach((rid, k) => {
       const list = /** @type {any[]} */ (b.g.regions.get(rid));
-      list.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+      const shape = /** @type {{pts:[number, number][], r:number}} */ (shapes.get(rid));
       const cx = left + ((k % b.cols) + 0.5) * b.pitch;
       const cy = top - (Math.floor(k / b.cols) + 0.5) * b.pitch;
       list.forEach((s, j) => {
-        const r = WH_SPREAD * cell * Math.sqrt(j + 0.5);
-        const a = j * WH_GOLDEN;
-        s.x = cx + r * Math.cos(a) + 0.3 * cell * whJitter(s.id, 0x9e37);
-        s.y = cy + r * Math.sin(a) + 0.3 * cell * whJitter(s.id, 0x7f4a);
+        s.x = cx + shape.pts[j][0];
+        s.y = cy + shape.pts[j][1];
       });
-      clouds.push({ regionId: rid, color, x: cx, y: cy, r: radius(list.length) });
+      clouds.push({ regionId: rid, color, x: cx, y: cy, r: shape.r });
     });
     headings.push({ label: whLabel(b.g.cls), color, x: left + b.w / 2, y: top + 2 * cell });
   }
@@ -990,6 +1082,29 @@ function shownSystems() {
   return visibleSystems(mapState.systems, mapState.settings.showWormholes !== false);
 }
 
+/** @type {Map<string, HTMLCanvasElement>} a soft round haze per colour */
+const hazeSprites = new Map();
+
+/**
+ * hazeSprite is a small canvas holding a soft round haze in color, fading to
+ * nothing at its edge, drawn scaled around each wormhole system.
+ * @param {string} color
+ */
+function hazeSprite(color) {
+  let c = hazeSprites.get(color);
+  if (c) return c;
+  c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = /** @type {CanvasRenderingContext2D} */ (c.getContext("2d"));
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, color + "1f"); // about 12% alpha in the middle
+  grad.addColorStop(1, color + "00");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  hazeSprites.set(color, c);
+  return c;
+}
+
 /**
  * Draws the static layer (everything but the ping rings) into ctx, a context of
  * the layer canvas, and caches each system's screen position on the system.
@@ -1022,20 +1137,16 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   }
   ctx.stroke();
 
-  // wormhole region clouds: a faint disc in the class colour behind each
+  // wormhole region clouds: a faint haze in the class colour around every
+  // system, building up where they crowd, so each cloud takes its region's
+  // own shape
   const showWh = mapState.settings.showWormholes !== false;
   if (showWh) {
-    ctx.globalAlpha = 0.07;
-    for (const c of mapState.whClouds) {
-      const [sx, sy] = toScreen(view, c.x, c.y);
-      const r = c.r * view.scale;
-      if (sx < -r || sx > w + r || sy < -r || sy > h + r) continue;
-      ctx.fillStyle = c.color;
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, 2 * Math.PI);
-      ctx.fill();
+    const haze = 3 * mapState.whCell * view.scale;
+    for (const s of mapState.systems) {
+      if (!s.class || !onScreen(s, haze)) continue;
+      ctx.drawImage(hazeSprite(whColor(s.class)), s.sx - haze, s.sy - haze, 2 * haze, 2 * haze);
     }
-    ctx.globalAlpha = 1;
   }
 
   // heat glows, added together so overlapping hot systems brighten

@@ -14,12 +14,12 @@ func TestMapDataFiltersSystems(t *testing.T) {
 	systems := []StaticSystem{
 		{ID: 1, Name: "A", Security: 0.9, RegionID: 7, X: fp(1), Y: fp(2)},
 		{ID: 2, Name: "B", Security: 0.5, RegionID: 7, X: fp(3), Y: fp(4)},
-		{ID: 3, Name: "Lonely", Security: 0.5, RegionID: 7, X: fp(5), Y: fp(6)}, // no gates
-		{ID: 31000001, Name: "J1", Security: -1, X: fp(7), Y: fp(8)},            // wormhole
-		{ID: 31000002, Name: "J2", Security: -1, X: fp(9), Y: fp(10)},           // wormhole
-		{ID: 4, Name: "NoPos", Security: 0.5, RegionID: 7},                      // gated, unpositioned
-		{ID: 31000003, Name: "J3", Security: -1, RegionID: 11000001},            // classed by region
-		{ID: 31000004, Name: "J4", Security: -1, WormholeClass: 13},             // own class
+		{ID: 3, Name: "Lonely", Security: 0.5, RegionID: 7, X: fp(5), Y: fp(6)},           // no gates
+		{ID: 31000001, Name: "J1", Security: -1, X: fp(7), Y: fp(8)},                      // wormhole
+		{ID: 31000002, Name: "J2", Security: -1, X: fp(9), Y: fp(10)},                     // wormhole
+		{ID: 4, Name: "NoPos", Security: 0.5, RegionID: 7},                                // gated, unpositioned
+		{ID: 31000003, Name: "J3", Security: -1, RegionID: 11000001},                      // classed by region
+		{ID: 31000004, Name: "J4", Security: -1, WormholeClass: 13, X: fp(11), Y: fp(12)}, // own class, positioned
 	}
 	nbs := []StaticNeighbour{
 		{From: 1, To: 2}, {From: 2, To: 1},
@@ -42,6 +42,9 @@ func TestMapDataFiltersSystems(t *testing.T) {
 	}
 	if got[0].Class != 0 || got[2].Class != 5 || got[3].Class != 13 || got[2].X != 0 || got[2].RegionID != 11000001 {
 		t.Fatalf("classes = %+v", got)
+	}
+	if got[3].X != 11 || got[3].Y != 12 {
+		t.Fatalf("wormhole position = %+v", got[3])
 	}
 	if got[0].X != 1 || got[0].Y != 2 || got[0].Name != "A" || got[0].RegionID != 7 {
 		t.Fatalf("system = %+v", got[0])
