@@ -1244,6 +1244,9 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
   .map-live { margin-left: 0; }
   .map-panel { top: auto; height: 55%; left: 8px; right: 8px; bottom: 8px; width: auto; }
   .map-cards { top: 8px; right: 8px; }
+  .map-ctl { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+  .map-ctl:has(.map-find) { flex-basis: 100%; }
+  .map-find { flex: 1; width: auto; min-width: 0; }
 }
 
 /* ---------- sign-in page (static/login.html) ---------- */
