@@ -1191,6 +1191,16 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .map-hist { padding-top: 6px; }
 .map-who-ctl { flex-wrap: wrap; }
 .map-who-list { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.map-who-box { position: relative; }
+.map-who-menu {
+  position: absolute; top: calc(100% + 2px); left: 0; z-index: 20; min-width: 100%; width: max-content; max-width: 320px;
+  max-height: 260px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none;
+  background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+}
+.map-who-menu li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
+.map-who-menu li .n { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-who-menu li .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.map-who-menu li:hover, .map-who-menu li[aria-selected="true"] { background: var(--accent-tint); }
 .map-who-list:empty { display: none; }
 .map-who {
   display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; font: inherit; font-size: 13px;
