@@ -34,6 +34,13 @@
       <datalist id="map-find-options"></datalist>
     </div>
     <div class="map-ctl">
+      <span class="lbl" id="map-view-l">View</span>
+      <div class="seg" role="radiogroup" aria-labelledby="map-view-l">
+        <label><input type="radio" name="map-view" value="live"><span>Live</span></label>
+        <label><input type="radio" name="map-view" value="history"><span>History</span></label>
+      </div>
+    </div>
+    <div class="map-ctl" id="map-win-ctl">
       <span class="lbl" id="map-win-l">Heat</span>
       <div class="seg" role="radiogroup" aria-labelledby="map-win-l">
         <label><input type="radio" name="map-window" value="1h"><span>1h</span></label>
@@ -41,7 +48,7 @@
         <label><input type="radio" name="map-window" value="24h"><span>24h</span></label>
       </div>
     </div>
-    <div class="map-ctl">
+    <div class="map-ctl" id="map-mode-ctl">
       <span class="lbl" id="map-mode-l">Popups</span>
       <div class="seg" role="radiogroup" aria-labelledby="map-mode-l">
         <label><input type="radio" name="map-mode" value="notable"><span>Notable</span></label>
@@ -52,7 +59,7 @@
     <div class="map-ctl">
       <label class="chip" title="Wormhole systems, in a block per class to the right of New Eden"><input id="map-wh" type="checkbox"><span>Wormholes</span></label>
     </div>
-    <div class="map-ctl">
+    <div class="map-ctl" id="map-min-ctl">
       <label class="lbl" for="map-min">Min ISK</label>
       <span class="map-num"><input id="map-min" type="number" min="0" step="10" inputmode="numeric"><span aria-hidden="true">M</span></span>
     </div>
@@ -66,6 +73,28 @@
     </div>
     <span class="live map-live" id="map-live" hidden>Live</span>
   </form>
+  <div class="map-bar map-hist" id="map-hist" role="group" aria-label="History" hidden>
+    <div class="map-ctl">
+      <label class="lbl" for="map-from">From</label>
+      <input id="map-from" type="date">
+      <label class="lbl" for="map-to">to</label>
+      <input id="map-to" type="date">
+      <button type="button" class="btn btn-sm" data-preset="7d">7 days</button>
+      <button type="button" class="btn btn-sm" data-preset="30d">30 days</button>
+      <button type="button" class="btn btn-sm" data-preset="year">Year</button>
+    </div>
+    <div class="map-ctl map-play-ctl">
+      <button type="button" class="btn btn-sm map-play" id="map-play" aria-pressed="false">&#9654; Play</button>
+      <div class="seg" role="radiogroup" aria-label="Speed">
+        <label><input type="radio" name="map-speed" value="1" checked><span>1&times;</span></label>
+        <label><input type="radio" name="map-speed" value="2"><span>2&times;</span></label>
+        <label><input type="radio" name="map-speed" value="4"><span>4&times;</span></label>
+      </div>
+      <input id="map-slider" class="map-slider" type="range" min="0" max="0" value="0" aria-label="Timelapse step">
+      <button type="button" class="btn btn-sm" id="map-total">Total</button>
+      <span class="map-step" id="map-step" aria-live="polite"></span>
+    </div>
+  </div>
 
   <main class="map-main">
     <canvas id="map-canvas" aria-label="Galaxy map: drag to pan, scroll or pinch to zoom, click a system for its kills"></canvas>

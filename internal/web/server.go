@@ -96,7 +96,8 @@ type MapStore interface {
 	MapData(ctx context.Context) ([]store.MapSystem, []store.StaticRegion, [][2]int32, error)
 	MapHeat(ctx context.Context, since time.Time) ([]store.SystemHeat, error)
 	MapRecent(ctx context.Context, since time.Time) ([]store.RecentKill, error)
-	SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error)
+	SystemKills(ctx context.Context, systemID int32, since, until time.Time, limit int) ([]killmail.Killmail, error)
+	MapHistory(ctx context.Context, from, until time.Time, hourly bool) ([]store.HistoryBucket, error)
 	StaticBuild(ctx context.Context) (string, error)
 }
 
@@ -150,6 +151,7 @@ type Server struct {
 	tokenLimit *tokenLimiter
 	handler    http.Handler
 	labels     labelCache
+	history    *historyCache
 }
 
 // NewServer builds the router.
@@ -168,7 +170,7 @@ func NewServer(deps Deps) *Server {
 	}
 	// tokenLimit holds the scan rate buckets: per desktop token and per
 	// user for the paste box (keys "user:<id>").
-	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter()}
+	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter(), history: newHistoryCache()}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)
@@ -244,6 +246,7 @@ func (s *Server) routeLive() {
 		s.mux.Handle("GET /map", s.requirePage(http.HandlerFunc(s.handleMapPage)))
 		s.mux.Handle("GET /api/map/systems", lookup(s.handleMapSystems))
 		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
+		s.mux.Handle("GET /api/map/history", lookup(s.handleMapHistory))
 		s.mux.Handle("GET /api/map/systems/{id}/kills", lookup(s.handleMapSystemKills))
 		s.mux.Handle("GET /api/map/stream", lookup(s.handleMapStream))
 		if s.deps.Kills != nil {

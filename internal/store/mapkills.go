@@ -67,16 +67,16 @@ func (s *Store) MapRecent(ctx context.Context, since time.Time) ([]RecentKill, e
 	return out, rows.Err()
 }
 
-// SystemKills returns the newest map-counting kills in a system since the
-// given time, at most limit. Attackers are not populated.
-func (s *Store) SystemKills(ctx context.Context, systemID int32, since time.Time, limit int) ([]killmail.Killmail, error) {
+// SystemKills returns the newest map-counting kills in a system in
+// [since, until), at most limit. Attackers are not populated.
+func (s *Store) SystemKills(ctx context.Context, systemID int32, since, until time.Time, limit int) ([]killmail.Killmail, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT killmail_id, killmail_time, solar_system_id,
 		       victim_character_id, victim_corporation_id, victim_alliance_id, victim_ship_type_id,
 		       attacker_count, labels, npc, solo, awox, total_value
 		  FROM killmails
-		 WHERE solar_system_id = $1 AND killmail_time >= $2 AND `+mapKillFilter+`
-		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $3`, systemID, since, limit)
+		 WHERE solar_system_id = $1 AND killmail_time >= $2 AND killmail_time < $3 AND `+mapKillFilter+`
+		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $4`, systemID, since, until, limit)
 	if err != nil {
 		return nil, fmt.Errorf("system kills: %w", err)
 	}
@@ -93,6 +93,42 @@ func (s *Store) SystemKills(ctx context.Context, systemID int32, since time.Time
 			km.Labels = []string{}
 		}
 		out = append(out, km)
+	}
+	return out, rows.Err()
+}
+
+// HistoryBucket is one system's map-counting kills in one hour or day (UTC).
+type HistoryBucket struct {
+	Start        time.Time
+	SystemID     int32
+	Kills, Ganks int
+}
+
+// MapHistory counts map-counting kills per system per UTC hour (hourly) or
+// day in [from, until), ordered by bucket then system.
+func (s *Store) MapHistory(ctx context.Context, from, until time.Time, hourly bool) ([]HistoryBucket, error) {
+	unit := "day"
+	if hourly {
+		unit = "hour"
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT date_trunc('`+unit+`', killmail_time AT TIME ZONE 'UTC') AS b, solar_system_id,
+		       count(*), count(*) FILTER (WHERE 'ganked' = ANY(labels))
+		  FROM killmails WHERE killmail_time >= $1 AND killmail_time < $2 AND `+mapKillFilter+`
+		 GROUP BY 1, 2 ORDER BY 1, 2`, from, until)
+	if err != nil {
+		return nil, fmt.Errorf("map history: %w", err)
+	}
+	defer rows.Close()
+	var out []HistoryBucket
+	for rows.Next() {
+		var b HistoryBucket
+		if err := rows.Scan(&b.Start, &b.SystemID, &b.Kills, &b.Ganks); err != nil {
+			return nil, fmt.Errorf("scan map history: %w", err)
+		}
+		// date_trunc of a UTC wall time gives a zoneless timestamp; it is UTC.
+		b.Start = time.Date(b.Start.Year(), b.Start.Month(), b.Start.Day(), b.Start.Hour(), 0, 0, 0, time.UTC)
+		out = append(out, b)
 	}
 	return out, rows.Err()
 }

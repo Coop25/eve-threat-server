@@ -423,3 +423,44 @@ test("findTarget turns wormholes on only when needed", () => {
   assert.strictEqual(m.findTarget({ class: 5 }, { showWormholes: true }).showWormholes, true);
   assert.strictEqual(m.findTarget({}, { showWormholes: false }).showWormholes, false);
 });
+
+const HIST = {
+  from: "2026-12-01", to: "2026-12-03", step: "hour", start: "2026-12-01T00:00:00Z", steps: 72,
+  systems: [{ system_id: 1, kills: 300, ganks: 10 }, { system_id: 2, kills: 3, ganks: 0 }],
+  frames: Array.from({ length: 72 }, (_, i) => (i === 14 ? { s: [1, 2], k: [40, 1], g: [2, 0] } : { s: [], k: [], g: [] })),
+};
+
+test("historyPreset ranges end today", () => {
+  assert.deepStrictEqual(plain(m.historyPreset("7d", "2026-12-16")), { from: "2026-12-10", to: "2026-12-16" });
+  assert.deepStrictEqual(plain(m.historyPreset("30d", "2026-12-16")), { from: "2026-11-17", to: "2026-12-16" });
+  assert.deepStrictEqual(plain(m.historyPreset("year", "2026-12-16")), { from: "2025-12-17", to: "2026-12-16" });
+  assert.deepStrictEqual(plain(m.historyPreset("7d", "2026-03-02")), { from: "2026-02-24", to: "2026-03-02" });
+});
+
+test("frameCounts gives totals or one step", () => {
+  const tot = m.frameCounts(HIST, -1);
+  assert.deepStrictEqual(plain([...tot.entries()]), [[1, { kills: 300, ganks: 10 }], [2, { kills: 3, ganks: 0 }]]);
+  const f = m.frameCounts(HIST, 14);
+  assert.deepStrictEqual(plain(f.get(1)), { kills: 40, ganks: 2 });
+  assert.strictEqual(m.frameCounts(HIST, 0).size, 0);
+  assert.strictEqual(m.frameCounts({ systems: [], frames: [] }, -1).size, 0);
+  assert.strictEqual(m.frameCounts(HIST, 999).size, 0);
+});
+
+test("historyScale caps the hottest system and keeps frames comparable", () => {
+  const capped = m.historyScale(HIST, -1);
+  assert.ok(Math.abs(m.heatLevel(300, 10) * capped - 8) < 1e-9);
+  const frameScale = m.historyScale(HIST, 3);
+  assert.strictEqual(frameScale, m.historyScale(HIST, 14), "one scale for every frame");
+  assert.ok(m.heatLevel(40, 2) * frameScale <= 8 + 1e-9);
+  assert.strictEqual(m.historyScale({ systems: [{ system_id: 1, kills: 2, ganks: 0 }], frames: [] }, -1), 1, "never scales up");
+  assert.strictEqual(m.historyScale({ systems: [], frames: [] }, -1), 1);
+});
+
+test("stepLabel", () => {
+  assert.strictEqual(m.stepLabel(HIST, -1), "Total 2026-12-01 – 2026-12-03");
+  assert.strictEqual(m.stepLabel(HIST, 14), "2026-12-01 14:00 UTC");
+  assert.strictEqual(m.stepLabel(HIST, 25), "2026-12-02 01:00 UTC");
+  assert.strictEqual(m.stepLabel({ ...HIST, step: "day", start: "2026-11-01T00:00:00Z" }, 3), "2026-11-04");
+  assert.strictEqual(m.stepLabel({ ...HIST, from: "2026-12-05", to: "2026-12-05" }, -1), "Total 2026-12-05");
+});
