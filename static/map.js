@@ -772,6 +772,9 @@ const mapState = {
     /** the step shown; -1 is the whole range */ index: -1,
     /** @type {Map<number,{kills:number,ganks:number}>} */ counts: new Map(),
     scale: 1,
+    /** historyScale of the loaded answer for the totals and for the frames, worked out once */
+    totalScale: 1,
+    frameScale: 1,
     from: "",
     to: "",
     speed: 1,
@@ -1555,7 +1558,7 @@ function setHistIndex(index) {
   if (!h.resp) return;
   h.index = index;
   h.counts = frameCounts(h.resp, index);
-  h.scale = historyScale(h.resp, index);
+  h.scale = index < 0 ? h.totalScale : h.frameScale;
   /** @type {HTMLInputElement} */ (byId("map-slider")).value = String(Math.max(0, index));
   byId("map-step").textContent = stepLabel(h.resp, index);
   renderPanelCounts();
@@ -1609,6 +1612,8 @@ async function loadHistory() {
     h.from = from;
     h.to = to;
     h.resp = resp;
+    h.totalScale = historyScale(resp, -1);
+    h.frameScale = historyScale(resp, 0);
     /** @type {HTMLInputElement} */ (byId("map-slider")).max = String(Math.max(0, (resp.steps || 1) - 1));
     setHistIndex(-1);
     if (mapState.selected) void openSystemPanel(mapState.selected);
