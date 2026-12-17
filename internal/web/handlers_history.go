@@ -141,13 +141,19 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
-		entry, err = s.buildHistory(r, from, until, hourly)
+		// Another request for the same range may have filled the cache
+		// while this one waited for a turn.
+		if entry, ok = s.history.get(key, now); !ok {
+			entry, err = s.buildHistory(r, from, until, hourly)
+		}
 		<-s.history.sem
 		if err != nil {
 			log.Printf("map: history: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to load history")
 			return
 		}
+	}
+	if !ok {
 		ttl := historyTTL
 		if until.After(now) {
 			ttl = historyTodayTTL
