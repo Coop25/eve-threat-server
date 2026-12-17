@@ -85,8 +85,10 @@
     </div>
     <div class="map-ctl map-who-ctl">
       <label class="lbl" for="map-who">Involving</label>
-      <input id="map-who" class="map-near" type="search" list="map-who-options" placeholder="corp or alliance…" autocomplete="off" title="Show only kills a corporation or alliance took part in, as victim or attacker">
-      <datalist id="map-who-options"></datalist>
+      <span class="map-who-box">
+        <input id="map-who" class="map-near" type="search" placeholder="corp or alliance…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="map-who-menu" title="Show only kills a corporation or alliance took part in, as victim or attacker">
+        <ul class="map-who-menu" id="map-who-menu" role="listbox" aria-label="Corporations and alliances" hidden></ul>
+      </span>
       <span class="map-who-list" id="map-who-list"></span>
       <label class="chip" id="map-between-ctl" title="Only kills where one of them lost a ship to another of them (needs two or more)" hidden><input id="map-between" type="checkbox"><span>Only between them</span></label>
     </div>

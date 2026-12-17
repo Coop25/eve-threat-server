@@ -2002,21 +2002,66 @@ function renderWho() {
 function wireWho() {
   const h = mapState.hist;
   const box = /** @type {HTMLInputElement} */ (byId("map-who"));
-  /** @type {Map<string,{id:number,name:string,kind:string}>} the suggestions shown, by value */
-  let offered = new Map();
+  const menu = byId("map-who-menu");
+  /** @type {{id:number,name:string,kind:string}[]} the suggestions in the menu */
+  let offered = [];
+  /** @type {string[]} each suggestion's text (whoOptions value), lower-cased */
+  let offeredValues = [];
+  let active = -1; // the highlighted suggestion; -1 for none
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let timer;
+  // searchSeq drops stale suggestion searches; lookupSeq drops an Enter
+  // lookup only when a newer Enter replaces it (not on blur)
   let searchSeq = 0;
+  let lookupSeq = 0;
+
+  // The page draws its own suggestion menu: the browser's datalist does not
+  // reliably pop up for options filled in after a search (Firefox).
+  const closeMenu = () => {
+    offered = [];
+    offeredValues = [];
+    active = -1;
+    menu.hidden = true;
+    menu.innerHTML = "";
+    box.setAttribute("aria-expanded", "false");
+    box.removeAttribute("aria-activedescendant");
+  };
+  /** Highlights suggestion i (-1: none), scrolled into view for the keys. @param {number} i @param {boolean} [scroll] */
+  const highlight = (i, scroll = true) => {
+    active = i;
+    menu.querySelectorAll("[role=option]").forEach((el, j) => el.setAttribute("aria-selected", String(j === i)));
+    if (i >= 0) {
+      box.setAttribute("aria-activedescendant", "map-who-opt-" + i);
+      const el = byId("map-who-opt-" + i);
+      if (scroll && el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+    } else box.removeAttribute("aria-activedescendant");
+  };
   /** Offers entities as suggestions. @param {{id:number,name:string,kind:string}[]} entities */
   const showWho = (entities) => {
     const opts = whoOptions(entities);
-    offered = new Map(opts.map((o) => [o.value.toLowerCase(), o.entity]));
-    byId("map-who-options").innerHTML = opts.map((o) => '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(o.label) + "</option>").join("");
+    offered = opts.map((o) => o.entity);
+    offeredValues = opts.map((o) => o.value.toLowerCase());
+    if (!opts.length) {
+      closeMenu();
+      return;
+    }
+    menu.innerHTML = opts
+      .map(
+        (o, i) =>
+          '<li role="option" id="map-who-opt-' + i + '" data-i="' + i + '" aria-selected="false">' +
+          '<span class="n">' + escapeHtml(o.entity.name) + '</span><span class="k">' + escapeHtml(o.label) + "</span></li>",
+      )
+      .join("");
+    highlight(-1);
+    menu.hidden = false;
+    box.setAttribute("aria-expanded", "true");
   };
   /** @param {{id:number,name:string,kind:string}} e */
   const add = (e) => {
+    clearTimeout(timer);
+    searchSeq++; // a search still on its way must not reopen the menu
     box.value = "";
-    byId("map-who-options").innerHTML = "";
+    closeMenu();
     if (h.who.some((w) => w.id === e.id)) return;
     if (h.who.length >= HISTORY_MAX_WHO) {
       notify("At most " + HISTORY_MAX_WHO + " corporations and alliances.", true);
@@ -2026,20 +2071,26 @@ function wireWho() {
     renderWho();
     void loadHistory();
   };
-  // Adds the name in the box: a suggestion shown, else an exact name looked up.
+  // Enter: the highlighted suggestion, else the one exactly matching the
+  // box, else the exact name looked up (on ESI when not cached).
   const go = async () => {
     clearTimeout(timer);
-    const name = box.value.trim();
-    if (!name) return;
-    const known = offered.get(name.toLowerCase());
-    if (known) {
-      add(known);
+    if (active >= 0 && offered[active]) {
+      add(offered[active]);
       return;
     }
-    const seq = ++searchSeq;
+    const name = box.value.trim();
+    if (!name) return;
+    const lower = name.toLowerCase();
+    const same = offered.filter((e, i) => e.name.toLowerCase() === lower || offeredValues[i] === lower);
+    if (same.length === 1) {
+      add(same[0]);
+      return;
+    }
+    const seq = ++lookupSeq;
     try {
       const data = await api("/api/map/entities?exact=1&q=" + encodeURIComponent(name));
-      if (seq !== searchSeq) return;
+      if (seq !== lookupSeq) return;
       const exact = ((data && data.entities) || []).filter((/** @type {any} */ e) => e.name.toLowerCase() === name.toLowerCase());
       if (exact.length === 1) {
         add(exact[0]);
@@ -2054,22 +2105,20 @@ function wireWho() {
       notify("Could not look that name up: " + /** @type {Error} */ (e).message, true);
     }
   };
-  box.addEventListener("input", (e) => {
+  box.addEventListener("input", () => {
     clearTimeout(timer);
-    if (pickedSuggestion(e) && offered.has(box.value.trim().toLowerCase())) {
-      void go();
-      return;
-    }
+    highlight(-1); // Enter now means the typed text, not an old highlight
     const q = box.value.trim();
     if (q.length < 2) {
-      byId("map-who-options").innerHTML = "";
+      searchSeq++;
+      closeMenu();
       return;
     }
     timer = setTimeout(async () => {
       const seq = ++searchSeq;
       try {
         const data = await api("/api/map/entities?q=" + encodeURIComponent(q));
-        if (seq !== searchSeq) return;
+        if (seq !== searchSeq || document.activeElement !== box) return;
         showWho((data && data.entities) || []);
       } catch {
         // suggestions are a convenience; Enter still looks the name up
@@ -2077,14 +2126,38 @@ function wireWho() {
     }, 200);
   });
   box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!offered.length) return;
+      e.preventDefault();
+      const n = offered.length;
+      highlight(e.key === "ArrowDown" ? (active + 1) % n : (active <= 0 ? n : active) - 1);
+    } else if (e.key === "Enter") {
       e.preventDefault();
       void go();
     } else if (e.key === "Escape") {
-      e.stopPropagation(); // Esc here clears the box, not the panel
-      box.value = "";
-      byId("map-who-options").innerHTML = "";
+      e.stopPropagation(); // Esc here clears the menu or box, not the panel
+      if (!menu.hidden) closeMenu();
+      else box.value = "";
     }
+  });
+  // mousedown, not click: picking must happen before the box loses focus.
+  // Every press on the menu keeps the focus, so its scrollbar and padding
+  // work too.
+  menu.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const li = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-i]"));
+    const pick = li && offered[Number(li.dataset.i)];
+    if (pick) add(pick);
+  });
+  // the row under the pointer is the highlighted one, as for the keys
+  menu.addEventListener("mouseover", (e) => {
+    const li = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-i]"));
+    if (li && Number(li.dataset.i) !== active) highlight(Number(li.dataset.i), false);
+  });
+  box.addEventListener("blur", () => {
+    clearTimeout(timer);
+    searchSeq++;
+    closeMenu();
   });
   byId("map-who-list").addEventListener("click", (e) => {
     const btn = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest(".map-who"));
