@@ -148,6 +148,9 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		<-s.history.sem
 		if err != nil {
+			if r.Context().Err() != nil {
+				return // the page gave up (a new range or closed); not a server error
+			}
 			log.Printf("map: history: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to load history")
 			return
