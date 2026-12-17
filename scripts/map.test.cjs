@@ -551,7 +551,7 @@ test("regionShape keeps a region's real shape, about a cell apart", () => {
   assert.ok(closest > 0.5 * cell, "closest " + closest);
   // the stray is pulled in
   const reach = Math.max(...pts.slice(0, 40).map((p) => Math.hypot(...p)));
-  assert.ok(Math.hypot(...pts[40]) <= reach * 3, "stray " + Math.hypot(...pts[40]));
+  assert.ok(Math.hypot(...pts[40]) <= reach * 5, "stray " + Math.hypot(...pts[40]));
   // the same input, the same shape
   assert.deepStrictEqual(plain(m.regionShape(list, cell)), plain(pts));
 });
@@ -561,4 +561,47 @@ test("regionShape falls back to a spiral without positions", () => {
   const pts = m.regionShape(list, 10);
   assert.strictEqual(new Set(pts.map((p) => p.join())).size, 3);
   for (const p of pts) assert.ok(Math.hypot(...p) < 20);
+});
+
+test("layoutWormholes keeps a region split across class groups apart", () => {
+  const k = [{ id: 1, name: "A", x: 0, y: 0 }, { id: 2, name: "B", x: 1800, y: 0 }];
+  // region 11000001 is C5, but three of its systems carry their own class 13
+  const wh = [];
+  for (let i = 0; i < 5; i++) wh.push({ id: 31000000 + i, name: "J5" + i, class: 5, region_id: 11000001, x: 1e16 + i * 3e14, y: 2e16 + (i % 2) * 3e14 });
+  for (let i = 0; i < 3; i++) wh.push({ id: 31000100 + i, name: "J13" + i, class: 13, region_id: 11000001, x: 5e16 + i * 3e14, y: 2e16 });
+  const { headings, clouds } = m.layoutWormholes([...k, ...wh]);
+  assert.deepStrictEqual(plain(headings.map((h) => h.label)), ["C5", "Shattered"]);
+  assert.strictEqual(clouds.length, 2);
+  for (const s of wh) assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y), s.name);
+  assert.strictEqual(new Set(wh.map((s) => s.x + "," + s.y)).size, wh.length);
+});
+
+test("regionShape keeps the shape when a few systems have no position", () => {
+  const cell = 10;
+  const list = [];
+  for (let i = 0; i < 12; i++) list.push({ id: i + 1, x: 1e16 + (i % 4) * 1e15, y: 1e16 + Math.floor(i / 4) * 1e15 });
+  list.push({ id: 50, x: 0, y: 0 }); // no position (Thera-like)
+  const pts = m.regionShape(list, cell);
+  // the positioned ones keep their grid: a row runs left to right
+  assert.ok(pts[0][0] < pts[1][0] && pts[1][0] < pts[2][0] && pts[2][0] < pts[3][0], JSON.stringify(plain(pts.slice(0, 4))));
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
+});
+
+test("regionShape keeps far strays in order and apart", () => {
+  const cell = 10;
+  const list = [];
+  for (let i = 0; i < 16; i++) list.push({ id: i + 1, x: (i % 4) * 1e15, y: Math.floor(i / 4) * 1e15 });
+  for (let i = 0; i < 4; i++) list.push({ id: 100 + i, x: 1e18 * (i + 1), y: 0 }); // far, one direction
+  const pts = m.regionShape(list, cell);
+  const far = pts.slice(16).map((p) => p[0]);
+  // pulled in close together, so nudging may swap neighbours, but the
+  // farthest stays farther out than the nearest
+  assert.ok(far[far.length - 1] > far[0], "order " + far);
+  const body = Math.max(...pts.slice(0, 16).map((p) => Math.hypot(...p)));
+  for (const x of far) assert.ok(x < 10 * body, "pulled in " + x);
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
 });
