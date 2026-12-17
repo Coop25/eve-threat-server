@@ -58,12 +58,17 @@
       <datalist id="map-near-options"></datalist>
       <label class="lbl" for="map-jumps">within</label>
       <span class="map-num"><input id="map-jumps" type="number" min="0" max="20" step="1" inputmode="numeric"><span aria-hidden="true">jumps</span></span>
+      <button type="button" class="btn btn-sm" id="map-near-go" title="Show the Near system on the map">Locate</button>
     </div>
     <span class="live map-live" id="map-live" hidden>Live</span>
   </form>
 
   <main class="map-main">
     <canvas id="map-canvas" aria-label="Galaxy map: drag to pan, scroll or pinch to zoom, click a system for its kills"></canvas>
+    <div class="map-find">
+      <input id="map-find" type="search" list="map-find-options" placeholder="Find system…" autocomplete="off" aria-label="Find a system">
+      <datalist id="map-find-options"></datalist>
+    </div>
     <p class="map-status" id="map-status" role="status" hidden></p>
     <aside class="map-panel" id="map-panel" aria-labelledby="map-panel-name" hidden>
       <div class="map-panel-h">
