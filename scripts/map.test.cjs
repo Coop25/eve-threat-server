@@ -356,29 +356,61 @@ test("wormhole class labels and groups", () => {
   assert.strictEqual(m.whColor(14), m.whColor(17));
 });
 
-test("layoutWormholes places class blocks right of known space", () => {
+test("layoutWormholes places class blocks of region clouds right of known space", () => {
   const k1 = { id: 1, name: "A", x: 0, y: 0 };
   const k2 = { id: 2, name: "B", x: 300, y: 100 };
   const wh = [
-    { id: 31000001, name: "J2", class: 1, x: 0, y: 0 },
-    { id: 31000002, name: "J1", class: 1, x: 0, y: 0 },
-    { id: 31000003, name: "J3", class: 5, x: 0, y: 0 },
-    { id: 31000004, name: "J4", class: 14, x: 0, y: 0 },
+    { id: 31000001, name: "J2", class: 1, region_id: 11000001, x: 0, y: 0 },
+    { id: 31000002, name: "J1", class: 1, region_id: 11000001, x: 0, y: 0 },
+    { id: 31000005, name: "J5", class: 1, region_id: 11000002, x: 0, y: 0 },
+    { id: 31000003, name: "J3", class: 5, region_id: 11000020, x: 0, y: 0 },
+    { id: 31000004, name: "J4", class: 14, region_id: 11000033, x: 0, y: 0 },
   ];
-  const headings = m.layoutWormholes([k1, k2, ...wh]);
+  const { headings, clouds } = m.layoutWormholes([k1, k2, ...wh]);
   assert.deepStrictEqual(plain(headings.map((h) => h.label)), ["C1", "C5", "Drifter"]);
+  assert.deepStrictEqual(plain(clouds.map((c) => c.regionId)), [11000001, 11000002, 11000020, 11000033]);
+  assert.strictEqual(clouds[0].color, m.whColor(1), "clouds keep the class colour");
+  assert.strictEqual(clouds[2].color, m.whColor(5));
   assert.deepStrictEqual([k1.x, k1.y, k2.x, k2.y], [0, 0, 300, 100], "known space untouched");
   for (const s of wh) assert.ok(s.x > 300, s.name + " x " + s.x);
   const points = new Set(wh.map((s) => s.x + "," + s.y));
   assert.strictEqual(points.size, wh.length, "no two wormholes share a point");
-  const cell = 300 / 180;
-  assert.ok(Math.hypot(wh[0].x - wh[1].x, wh[0].y - wh[1].y) <= 2 * cell, "the two C1s sit together");
-  assert.ok(wh[1].x <= wh[0].x || wh[1].y > wh[0].y, "a block is ordered by name");
+  // every system lies inside its region's cloud
+  const byRegion = new Map(clouds.map((c) => [c.regionId, c]));
+  for (const s of wh) {
+    const c = byRegion.get(s.region_id);
+    assert.ok(Math.hypot(s.x - c.x, s.y - c.y) <= c.r, s.name + " outside its cloud");
+  }
+  // clouds do not overlap
+  for (let i = 0; i < clouds.length; i++) {
+    for (let j = i + 1; j < clouds.length; j++) {
+      const a = clouds[i], b = clouds[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r, a.regionId + " overlaps " + b.regionId);
+    }
+  }
   for (const h of headings) assert.ok(h.x > 300 && typeof h.color === "string");
+  // the same input lays out the same way
+  const again = wh.map((s) => ({ ...s }));
+  m.layoutWormholes([k1, k2, ...again]);
+  assert.deepStrictEqual(again.map((s) => [s.x, s.y]), wh.map((s) => [s.x, s.y]));
 });
 
-test("layoutWormholes with no wormholes returns no headings", () => {
-  assert.strictEqual(m.layoutWormholes([{ id: 1, name: "A", x: 0, y: 0 }]).length, 0);
+test("a big region cloud keeps its systems apart", () => {
+  const k = [{ id: 1, name: "A", x: 0, y: 0 }, { id: 2, name: "B", x: 1800, y: 0 }];
+  const wh = Array.from({ length: 120 }, (_, i) => ({ id: 31000000 + i, name: "J" + String(i).padStart(3, "0"), class: 3, region_id: 11000010, x: 0, y: 0 }));
+  const { clouds } = m.layoutWormholes([...k, ...wh]);
+  const cell = m.whCellSize([...k, ...wh]);
+  let closest = Infinity;
+  for (let i = 0; i < wh.length; i++) {
+    for (let j = i + 1; j < wh.length; j++) closest = Math.min(closest, Math.hypot(wh[i].x - wh[j].x, wh[i].y - wh[j].y));
+  }
+  assert.ok(closest > 0.5 * cell, "closest pair " + closest / cell + " cells");
+  assert.ok(clouds[0].r < 10 * cell, "radius " + clouds[0].r / cell + " cells");
+});
+
+test("layoutWormholes with no wormholes returns nothing", () => {
+  const out = m.layoutWormholes([{ id: 1, name: "A", x: 0, y: 0 }]);
+  assert.strictEqual(out.headings.length + out.clouds.length, 0);
 });
 
 test("renderKillCard shows the wormhole class, not security", () => {
@@ -487,13 +519,9 @@ test("whoOptions tells apart a corporation and an alliance with one name", () =>
   assert.strictEqual(opts[2].entity.id, 3);
 });
 
-test("whCellSize matches the wormhole grid's spacing", () => {
+test("whCellSize is a fixed fraction of known space's width", () => {
   const k1 = { name: "A", x: 0, y: 0 }, k2 = { name: "B", x: 1800, y: 900 };
-  const wh = [{ name: "J1", class: 1, x: 0, y: 0 }, { name: "J2", class: 1, x: 0, y: 0 }];
-  m.layoutWormholes([k1, k2, ...wh]);
-  const cell = m.whCellSize([k1, k2, ...wh]);
-  assert.strictEqual(cell, 10);
-  assert.ok(Math.abs(Math.hypot(wh[1].x - wh[0].x, wh[1].y - wh[0].y) - cell) < 1e-9);
+  assert.strictEqual(m.whCellSize([k1, k2, { name: "J1", class: 1, x: 5000, y: 0 }]), 10);
   assert.strictEqual(m.whCellSize([]), 1 / 180);
 });
 
@@ -502,4 +530,78 @@ test("whTileColor goes from deep red to pale yellow and caps", () => {
   assert.strictEqual(m.whTileColor(8), "rgba(255, 235, 140, 1.00)");
   assert.strictEqual(m.whTileColor(50), m.whTileColor(8));
   assert.strictEqual(m.whTileColor(4), "rgba(255, 148, 95, 0.85)");
+});
+
+test("regionShape keeps a region's real shape, about a cell apart", () => {
+  const cell = 10;
+  // two clumps far apart (real units are huge), plus a far stray
+  const list = [];
+  for (let i = 0; i < 20; i++) list.push({ id: i + 1, x: 1e16 + (i % 5) * 1e14, y: 5e15 + Math.floor(i / 5) * 1e14 });
+  for (let i = 0; i < 20; i++) list.push({ id: i + 21, x: 3e16 + (i % 5) * 1e14, y: 5e15 + Math.floor(i / 5) * 1e14 });
+  list.push({ id: 99, x: 9e17, y: 5e15 });
+  const pts = m.regionShape(list, cell);
+  assert.strictEqual(pts.length, list.length);
+  // the two clumps stay apart, left and right
+  const left = pts.slice(0, 20), right = pts.slice(20, 40);
+  const avg = (ps) => ps.reduce((a, p) => a + p[0], 0) / ps.length;
+  assert.ok(avg(left) < avg(right) - 2 * cell, "clumps " + avg(left) + " " + avg(right));
+  // no two systems on top of each other
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest > 0.5 * cell, "closest " + closest);
+  // the stray is pulled in
+  const reach = Math.max(...pts.slice(0, 40).map((p) => Math.hypot(...p)));
+  assert.ok(Math.hypot(...pts[40]) <= reach * 5, "stray " + Math.hypot(...pts[40]));
+  // the same input, the same shape
+  assert.deepStrictEqual(plain(m.regionShape(list, cell)), plain(pts));
+});
+
+test("regionShape falls back to a spiral without positions", () => {
+  const list = [{ id: 1, x: 0, y: 0 }, { id: 2, x: 0, y: 0 }, { id: 3, x: 0, y: 0 }];
+  const pts = m.regionShape(list, 10);
+  assert.strictEqual(new Set(pts.map((p) => p.join())).size, 3);
+  for (const p of pts) assert.ok(Math.hypot(...p) < 20);
+});
+
+test("layoutWormholes keeps a region split across class groups apart", () => {
+  const k = [{ id: 1, name: "A", x: 0, y: 0 }, { id: 2, name: "B", x: 1800, y: 0 }];
+  // region 11000001 is C5, but three of its systems carry their own class 13
+  const wh = [];
+  for (let i = 0; i < 5; i++) wh.push({ id: 31000000 + i, name: "J5" + i, class: 5, region_id: 11000001, x: 1e16 + i * 3e14, y: 2e16 + (i % 2) * 3e14 });
+  for (let i = 0; i < 3; i++) wh.push({ id: 31000100 + i, name: "J13" + i, class: 13, region_id: 11000001, x: 5e16 + i * 3e14, y: 2e16 });
+  const { headings, clouds } = m.layoutWormholes([...k, ...wh]);
+  assert.deepStrictEqual(plain(headings.map((h) => h.label)), ["C5", "Shattered"]);
+  assert.strictEqual(clouds.length, 2);
+  for (const s of wh) assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y), s.name);
+  assert.strictEqual(new Set(wh.map((s) => s.x + "," + s.y)).size, wh.length);
+});
+
+test("regionShape keeps the shape when a few systems have no position", () => {
+  const cell = 10;
+  const list = [];
+  for (let i = 0; i < 12; i++) list.push({ id: i + 1, x: 1e16 + (i % 4) * 1e15, y: 1e16 + Math.floor(i / 4) * 1e15 });
+  list.push({ id: 50, x: 0, y: 0 }); // no position (Thera-like)
+  const pts = m.regionShape(list, cell);
+  // the positioned ones keep their grid: a row runs left to right
+  assert.ok(pts[0][0] < pts[1][0] && pts[1][0] < pts[2][0] && pts[2][0] < pts[3][0], JSON.stringify(plain(pts.slice(0, 4))));
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
+});
+
+test("regionShape keeps far strays in order and apart", () => {
+  const cell = 10;
+  const list = [];
+  for (let i = 0; i < 16; i++) list.push({ id: i + 1, x: (i % 4) * 1e15, y: Math.floor(i / 4) * 1e15 });
+  for (let i = 0; i < 4; i++) list.push({ id: 100 + i, x: 1e18 * (i + 1), y: 0 }); // far, one direction
+  const pts = m.regionShape(list, cell);
+  const far = pts.slice(16).map((p) => p[0]);
+  // pulled in close together, so nudging may swap neighbours, but the
+  // farthest stays farther out than the nearest
+  assert.ok(far[far.length - 1] > far[0], "order " + far);
+  const body = Math.max(...pts.slice(0, 16).map((p) => Math.hypot(...p)));
+  for (const x of far) assert.ok(x < 10 * body, "pulled in " + x);
+  let closest = Infinity;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+  assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
 });
