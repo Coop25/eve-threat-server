@@ -1599,20 +1599,25 @@ async function loadHistory() {
     return;
   }
   pauseHistory();
-  h.from = from;
-  h.to = to;
   const seq = ++h.seq;
   byId("map-step").textContent = "Loading…";
   try {
     const resp = await api("/api/map/history?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to));
     if (seq !== h.seq) return;
+    // The range changes only with its answer, so the map, the counts and
+    // the panel's kill list always describe the same range.
+    h.from = from;
+    h.to = to;
     h.resp = resp;
     /** @type {HTMLInputElement} */ (byId("map-slider")).max = String(Math.max(0, (resp.steps || 1) - 1));
     setHistIndex(-1);
     if (mapState.selected) void openSystemPanel(mapState.selected);
   } catch (e) {
     if (seq !== h.seq) return;
-    byId("map-step").textContent = "";
+    // Still showing the previous range: put its dates and label back.
+    /** @type {HTMLInputElement} */ (byId("map-from")).value = h.from;
+    /** @type {HTMLInputElement} */ (byId("map-to")).value = h.to;
+    byId("map-step").textContent = h.resp ? stepLabel(h.resp, h.index) : "";
     notify("Could not load history: " + /** @type {Error} */ (e).message, true);
   }
 }
