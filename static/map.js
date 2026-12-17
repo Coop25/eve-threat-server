@@ -253,6 +253,42 @@ function nearCandidate(sys) {
   return !sys.class;
 }
 
+/**
+ * findSystems is the Find box's suggestions for q: names starting with it,
+ * then names containing it, each alphabetical, case-insensitive, at most
+ * limit.
+ * @template {{name:string}} T
+ * @param {T[]} systems
+ * @param {string} q
+ * @param {number} [limit]
+ * @returns {T[]}
+ */
+function findSystems(systems, q, limit = 10) {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return [];
+  /** @type {T[]} */ const starts = [];
+  /** @type {T[]} */ const contains = [];
+  for (const s of systems) {
+    const n = String(s.name).toLowerCase();
+    if (n.startsWith(needle)) starts.push(s);
+    else if (n.includes(needle)) contains.push(s);
+  }
+  /** @param {T} a @param {T} b */
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+  return starts.sort(byName).concat(contains.sort(byName)).slice(0, limit);
+}
+
+/**
+ * findTarget is the settings change needed to see sys: a wormhole system
+ * turns Wormholes on.
+ * @param {{class?:number}} sys
+ * @param {{showWormholes?:boolean}} settings
+ * @returns {{showWormholes:boolean}}
+ */
+function findTarget(sys, settings) {
+  return { showWormholes: settings.showWormholes !== false || !!sys.class };
+}
+
 const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
 
 /**
@@ -622,6 +658,7 @@ const MAP_STREAM_RETRY_MS = 5000;
 const HEAT_REFRESH_MS = 5 * 60 * 1000;
 const AGE_OUT_EVERY_MS = 30 * 1000;
 const PING_MS = 2000;
+const PULSE_MS = 2500;
 const CARD_MAX = 5;
 const CARD_FADE_MS = 10 * 1000;
 const CARD_FADE_OUT_MS = 600;
@@ -659,6 +696,7 @@ const mapState = {
   height: 0,
   /** @type {CanvasRenderingContext2D|null} */ ctx: null,
   /** @type {{systemId:number,start:number,red:boolean}[]} */ pings: [],
+  /** @type {{systemId:number,start:number}|null} the Find/Locate pulse */ pulse: null,
   /** @type {any} */ selected: null,
   /** @type {any[]} */ panelKills: [],
   panelSeq: 0,
@@ -780,6 +818,20 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   // system dots by security (wormholes by class)
   const dot = Math.min(4, 1.2 + 0.3 * zoom);
   const showWh = mapState.settings.showWormholes !== false;
+
+  // the Near bubble: every system within N jumps of the Near system, tinted
+  if (mapState.nearJumps) {
+    ctx.fillStyle = "rgba(82, 196, 226, 0.35)";
+    ctx.beginPath();
+    const r = dot + 5;
+    for (const id of mapState.nearJumps.keys()) {
+      const s = mapState.sysById.get(id);
+      if (!s || !onScreen(s, r) || !shouldShowKill(s, mapState.settings)) continue;
+      ctx.moveTo(s.sx + r, s.sy);
+      ctx.arc(s.sx, s.sy, r, 0, 2 * Math.PI);
+    }
+    ctx.fill();
+  }
   for (const [color, list] of mapState.byColor) {
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -902,7 +954,21 @@ function drawMap(now) {
     ctx.arc(s.sx, s.sy, 4 + 26 * t, 0, 2 * Math.PI);
     ctx.stroke();
   }
-  if (mapState.pings.length) scheduleMapFrame();
+  // the Find/Locate pulse: three staggered cyan rings
+  const pulse = mapState.pulse;
+  const ps = pulse && mapState.sysById.get(pulse.systemId);
+  if (pulse && ps && now - pulse.start < PULSE_MS) {
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 3; i++) {
+      const t = (now - pulse.start - i * (PULSE_MS / 6)) / (PULSE_MS / 2);
+      if (t < 0 || t > 1) continue;
+      ctx.strokeStyle = `rgba(82, 196, 226, ${1 - t})`;
+      ctx.beginPath();
+      ctx.arc(ps.sx, ps.sy, 6 + 40 * t, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  } else if (pulse) mapState.pulse = null;
+  if (mapState.pings.length || mapState.pulse) scheduleMapFrame();
 }
 
 /** Sizes the canvas to its box at the device pixel ratio, keeping the view centred. */
@@ -1019,6 +1085,29 @@ function focusMapSystem(systemId) {
   mapState.view = centerOn({ ...mapState.view, scale }, s.x, s.y, mapState.width, mapState.height);
   mapState.moved = true;
   scheduleMapDraw();
+}
+
+/**
+ * Takes the map to a system: shows wormholes if it is one, centres and zooms
+ * in on it, pulses it and opens its panel.
+ * @param {any} sys
+ */
+function locateSystem(sys) {
+  const want = findTarget(sys, mapState.settings);
+  if (want.showWormholes !== (mapState.settings.showWormholes !== false)) {
+    mapState.settings.showWormholes = want.showWormholes;
+    saveMapSettings();
+    fillMapSettings();
+  }
+  focusMapSystem(sys.id);
+  mapState.pulse = { systemId: sys.id, start: performance.now() };
+  scheduleMapFrame();
+  void openSystemPanel(sys);
+  // On narrow screens the panel is a bottom sheet over the canvas centre:
+  // move the system up to the middle of what is still visible.
+  const pr = byId("map-panel").getBoundingClientRect();
+  const cr = byId("map-canvas").getBoundingClientRect();
+  if (pr.height && pr.top > cr.top + cr.height / 3) panMap(0, -(cr.bottom - pr.top) / 2);
 }
 
 /** Pops a card for a kill: newest on top, at most 5, fading after 10 s unless hovered. @param {any} kill */
@@ -1258,8 +1347,13 @@ function wireMapSettings() {
     recomputeNear();
   });
   const near = byId("map-near");
-  near.addEventListener("input", suggestNearSystems);
-  near.addEventListener("change", () => {
+  near.addEventListener("input", (e) => {
+    // picking a suggestion applies it now, not when the box loses focus
+    if (pickedSuggestion(e) && mapState.sysByName.has(near.value.trim().toLowerCase())) applyNear();
+    else suggestNearSystems();
+  });
+  near.addEventListener("change", applyNear);
+  function applyNear() {
     const name = near.value.trim();
     if (!name) {
       s.nearSystem = null;
@@ -1280,7 +1374,7 @@ function wireMapSettings() {
     }
     saveMapSettings();
     recomputeNear();
-  });
+  }
   byId("map-wh").addEventListener("change", () => {
     s.showWormholes = /** @type {HTMLInputElement} */ (byId("map-wh")).checked;
     saveMapSettings();
@@ -1294,8 +1388,58 @@ function wireMapSettings() {
     }
     scheduleMapDraw();
   });
+  byId("map-near-go").addEventListener("click", () => {
+    const sys = s.nearSystem && mapState.sysById.get(s.nearSystem);
+    if (sys) locateSystem(sys);
+    else notify("Set a Near system first.", true);
+  });
   // Enter in a field applies it instead of submitting the form.
   byId("map-settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
+}
+
+/**
+ * pickedSuggestion says whether an input event came from choosing a datalist
+ * option: Chromium fires only "input" (insertReplacementText) then, and
+ * "change" not until the box loses focus; Firefox fires a plain Event.
+ * @param {Event} e
+ */
+function pickedSuggestion(e) {
+  return typeof InputEvent === "undefined" || !(e instanceof InputEvent) || e.inputType === "insertReplacementText";
+}
+
+function wireMapFind() {
+  const box = /** @type {HTMLInputElement} */ (byId("map-find"));
+  let located = "";
+  const go = () => {
+    const name = box.value.trim();
+    if (!name || name.toLowerCase() === located) return;
+    const sys = mapState.sysByName.get(name.toLowerCase());
+    if (!sys) {
+      if (mapState.sysById.size) notify("No system called " + name + " on the map.", true);
+      return;
+    }
+    box.value = sys.name;
+    located = sys.name.toLowerCase();
+    locateSystem(sys);
+  };
+  box.addEventListener("input", (e) => {
+    located = "";
+    if (pickedSuggestion(e) && mapState.sysByName.has(box.value.trim().toLowerCase())) {
+      go();
+      return;
+    }
+    byId("map-find-options").innerHTML = findSystems(mapState.systems, box.value)
+      .map((s) => '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.class ? whLabel(s.class) : secRound(s.security).toFixed(1)) + "</option>")
+      .join("");
+  });
+  box.addEventListener("change", go);
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation(); // Esc here clears the box, not the panel
+    box.value = "";
+    located = "";
+    byId("map-find-options").innerHTML = "";
+  });
 }
 
 async function loadMapTopbar() {
@@ -1346,6 +1490,7 @@ function startMap() {
   mapState.settings = s;
   fillMapSettings();
   wireMapSettings();
+  wireMapFind();
 
   const canvas = byId("map-canvas");
   mapState.ctx = canvas.getContext("2d");

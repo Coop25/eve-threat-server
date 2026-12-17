@@ -30,6 +30,10 @@
 
   <form class="map-bar" id="map-settings" autocomplete="off" aria-label="Map settings">
     <div class="map-ctl">
+      <input id="map-find" class="map-near map-find" type="search" list="map-find-options" placeholder="Find system…" autocomplete="off" aria-label="Find a system">
+      <datalist id="map-find-options"></datalist>
+    </div>
+    <div class="map-ctl">
       <span class="lbl" id="map-win-l">Heat</span>
       <div class="seg" role="radiogroup" aria-labelledby="map-win-l">
         <label><input type="radio" name="map-window" value="1h"><span>1h</span></label>
@@ -58,6 +62,7 @@
       <datalist id="map-near-options"></datalist>
       <label class="lbl" for="map-jumps">within</label>
       <span class="map-num"><input id="map-jumps" type="number" min="0" max="20" step="1" inputmode="numeric"><span aria-hidden="true">jumps</span></span>
+      <button type="button" class="btn btn-sm" id="map-near-go" title="Show the Near system on the map">Locate</button>
     </div>
     <span class="live map-live" id="map-live" hidden>Live</span>
   </form>
