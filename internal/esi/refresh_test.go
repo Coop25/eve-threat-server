@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,7 +43,10 @@ func TestRefresherWaitIsRandomWithinBoundsAndBacksOff(t *testing.T) {
 	}
 }
 
-// affiliationServer answers /characters/affiliation/ (corp = id+1000,
+// tqOnline is /status/ while Tranquility is up.
+const tqOnline = `{"players":20000,"server_version":"3857798","start_time":"2026-12-15T11:05:33Z"}`
+
+// affiliationServer answers /status/ (online), /characters/affiliation/ (corp = id+1000,
 // alliance 77) and /universe/names/, recording each affiliation call.
 func affiliationServer(t *testing.T) (*httptest.Server, func() [][]int64) {
 	var mu sync.Mutex
@@ -51,6 +55,8 @@ func affiliationServer(t *testing.T) (*httptest.Server, func() [][]int64) {
 		var ids []int64
 		_ = json.NewDecoder(r.Body).Decode(&ids)
 		switch r.URL.Path {
+		case "/status/":
+			_, _ = w.Write([]byte(tqOnline))
 		case "/characters/affiliation/":
 			mu.Lock()
 			calls = append(calls, ids)
@@ -208,6 +214,10 @@ func TestRefresherRunRecordsStatus(t *testing.T) {
 	}
 	fail := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status/" {
+			_, _ = w.Write([]byte(tqOnline))
+			return
+		}
 		if fail {
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 			return
@@ -279,5 +289,149 @@ func TestRefresherFillsTheCallOldestFirstOnceOneIsDue(t *testing.T) {
 	r.opt.Batch = 1
 	if _, err := r.Wave(ctx); err != nil || fmt.Sprint(calls()[1]) != "[5]" {
 		t.Fatalf("calls %v, want the 8h-old one alone", calls())
+	}
+}
+
+func TestRefresherHoldsWavesWhileTranquilityIsOffline(t *testing.T) {
+	st := store.NewTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	if err := st.SaveCharacters(ctx, []store.Character{{ID: 1, Name: "Old", CorporationID: 1, AffiliationCheckedAt: now.Add(-48 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	// /status/ answers: up, down, staff only, open. The first wave fails
+	// on its affiliation call, to see that the hold keeps that failure.
+	answers := []string{"up", "503", "vip", "up"}
+	var mu sync.Mutex
+	statusCalls, affCalls := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/status/":
+			a := answers[min(statusCalls, len(answers)-1)]
+			statusCalls++
+			switch a {
+			case "503":
+				http.Error(w, `{"error":"The datasource tranquility is temporarily unavailable"}`, http.StatusServiceUnavailable)
+			case "vip":
+				_, _ = w.Write([]byte(`{"players":3,"server_version":"1","start_time":"2026-12-15T11:20:00Z","vip":true}`))
+			default:
+				_, _ = w.Write([]byte(tqOnline))
+			}
+		case "/characters/affiliation/":
+			affCalls++
+			if affCalls == 1 {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			if statusCalls < len(answers) {
+				t.Errorf("affiliation call while Tranquility was down")
+			}
+			_, _ = w.Write([]byte(`[{"character_id":1,"corporation_id":5,"alliance_id":0}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer srv.Close()
+	r := NewRefresher(NewClient(srv.URL, testUA, nil), st, RefreshOptions{Batch: 10, MinWait: 5 * time.Minute, MaxWait: 5 * time.Minute})
+	r.Now = func() time.Time { return now }
+	var waits []time.Duration
+	var statuses []RefreshStatus
+	r.Sleep = func(ctx context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		statuses = append(statuses, r.Status())
+		if len(waits) == 5 {
+			return context.Canceled // the wait after the good wave
+		}
+		return nil
+	}
+	if err := r.Run(ctx); err != context.Canceled {
+		t.Fatalf("run = %v", err)
+	}
+	// 5m, failed wave: 10m (backoff), held twice: OfflineRetry each, then
+	// the good wave resets the wait to 5m.
+	want := []time.Duration{5 * time.Minute, 10 * time.Minute, OfflineRetry, OfflineRetry, 5 * time.Minute}
+	if fmt.Sprint(waits) != fmt.Sprint(want) {
+		t.Fatalf("waits = %v, want %v", waits, want)
+	}
+	if affCalls != 2 {
+		t.Fatalf("affiliation calls = %d, want the failed one and one once Tranquility was up", affCalls)
+	}
+	failed := statuses[1]
+	if failed.Failures != 1 || failed.LastError == "" || failed.Offline != "" {
+		t.Fatalf("after the failed wave: %+v", failed)
+	}
+	for i, why := range []string{"503", "VIP"} {
+		s := statuses[2+i]
+		if !strings.Contains(s.Offline, why) || s.Failures != 1 || s.LastError != failed.LastError || !s.LastWave.Equal(failed.LastWave) ||
+			!s.NextWave.Equal(now.Add(OfflineRetry)) {
+			t.Fatalf("held (%s): %+v, want the failed wave kept and the next try in %v", why, s, OfflineRetry)
+		}
+	}
+	if s := statuses[4]; s.Offline != "" || s.LastError != "" || s.Failures != 0 || s.Checked != 1 {
+		t.Fatalf("after the good wave: %+v", s)
+	}
+}
+
+func TestRefresherAsksForStatusOnlyWhenAWaveWouldCall(t *testing.T) {
+	st := store.NewTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
+	if err := st.SaveCharacters(ctx, []store.Character{{ID: 1, Name: "Fresh", CorporationID: 1, AffiliationCheckedAt: now.Add(-2 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	r := NewRefresher(NewClient(srv.URL, testUA, nil), st, RefreshOptions{Batch: 10})
+	r.Now = func() time.Time { return now }
+	if n, err := r.Wave(ctx); n != 0 || err != nil || calls != 0 {
+		t.Fatalf("nothing due: wave = %d %v with %d ESI calls, want none", n, err, calls)
+	}
+}
+
+func TestTranquilityDownOnlyOnDowntimeAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		body string
+		down string
+	}{
+		{503, "down", "503"},
+		{504, "timeout", "504"},
+		{200, `{"players":3,"vip":true}`, "VIP"},
+		{200, tqOnline, ""},
+		{502, "bad gateway", ""}, // a blip: the wave decides
+		{404, "not found", ""},   // a proxy without /status/ must not stop the waves
+		{429, "slow down", ""},
+		{200, `not json`, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.code)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		r := NewRefresher(NewClient(srv.URL, testUA, nil), nil, RefreshOptions{Batch: 10})
+		got := r.tranquilityDown(context.Background())
+		srv.Close()
+		if (tc.down == "") != (got == "") || !strings.Contains(got, tc.down) {
+			t.Errorf("HTTP %d %s: down = %q, want %q", tc.code, tc.body, got, tc.down)
+		}
+	}
+}
+
+func TestServerStatusDecodes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/status/" || r.Header.Get("Content-Type") != "" {
+			t.Errorf("request %s %s, content type %q", r.Method, r.URL.Path, r.Header.Get("Content-Type"))
+		}
+		_, _ = w.Write([]byte(`{"server_version":"3857798","players":4469,"vip":false,"start_time":"2026-12-17T11:05:33Z"}`))
+	}))
+	defer srv.Close()
+	st, err := NewClient(srv.URL, testUA, nil).ServerStatus(context.Background())
+	if err != nil || st.Players != 4469 || st.VIP || st.ServerVersion != "3857798" || !st.StartTime.Equal(time.Date(2026, 12, 17, 11, 5, 33, 0, time.UTC)) {
+		t.Fatalf("status = %+v %v", st, err)
 	}
 }

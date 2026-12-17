@@ -98,6 +98,21 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // post sends body as JSON and decodes a 2xx response into out.
 func (c *Client) post(ctx context.Context, path string, body, out any) error {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, path, payload, out)
+}
+
+// get decodes a 2xx response to GET path into out.
+func (c *Client) get(ctx context.Context, path string, out any) error {
+	return c.do(ctx, http.MethodGet, path, nil, out)
+}
+
+// do sends one request (payload, when not nil, as JSON), waiting out a
+// pause first, and decodes a 2xx response into out.
+func (c *Client) do(ctx context.Context, method, path string, payload []byte, out any) error {
 	c.mu.Lock()
 	wait := c.pauseUntil.Sub(c.Now())
 	c.mu.Unlock()
@@ -107,15 +122,17 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 		}
 	}
 
-	payload, err := json.Marshal(body)
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(payload))
-	if err != nil {
-		return err
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.http.Do(req)
@@ -471,4 +488,22 @@ func (c *Client) LookupID(ctx context.Context, kind, name string) (id int64, can
 		}
 	}
 	return 0, "", false, nil
+}
+
+// ServerStatus is Tranquility's state from GET /status/.
+type ServerStatus struct {
+	Players       int       `json:"players"`
+	ServerVersion string    `json:"server_version"`
+	StartTime     time.Time `json:"start_time"`
+	// VIP is true while the server is up but open to CCP staff only, as at
+	// the end of a long downtime.
+	VIP bool `json:"vip"`
+}
+
+// ServerStatus asks ESI whether Tranquility is up. During downtime ESI
+// answers it with an error (503 or 504) or not at all.
+func (c *Client) ServerStatus(ctx context.Context) (ServerStatus, error) {
+	var st ServerStatus
+	err := c.get(ctx, "/status/", &st)
+	return st, err
 }
