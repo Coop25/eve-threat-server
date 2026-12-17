@@ -3,7 +3,7 @@
 // so scripts/map.test.cjs can load them in node.
 
 const SETTINGS_KEY = "map-settings";
-const DEFAULT_SETTINGS = { window: "1h", mode: "notable", minValue: 100000000, nearSystem: null, nearJumps: 5 };
+const DEFAULT_SETTINGS = { window: "1h", mode: "notable", minValue: 100000000, nearSystem: null, nearJumps: 5, showWormholes: true };
 
 /**
  * makeView fits every system into width x height with a 5 % margin.
@@ -119,6 +119,138 @@ function regionCentroids(systems) {
   const out = new Map();
   for (const [id, c] of sums) out.set(id, { x: c.x / c.n, y: c.y / c.n });
   return out;
+}
+
+// Wormhole (J-space) systems carry a class (EVE Ref wormhole_class_id) and
+// no map position; layoutWormholes places them in a block per class, right
+// of known space.
+const WH_GROUP_ORDER = ["1", "2", "3", "4", "5", "6", "12", "13", "drifter"];
+/** @type {Record<string, string>} */
+const WH_COLORS = {
+  1: "#7fb3d5", 2: "#6fc2b0", 3: "#a3c46c", 4: "#d8b45a", 5: "#e08a4c", 6: "#e0605a",
+  12: "#c77dff", 13: "#9aa5b1", drifter: "#e05fa0",
+};
+const WH_COLOR_OTHER = "#8899aa";
+const WH_CELL_DIV = 180; // known-space width / this = one wormhole grid cell
+const WH_COLUMNS = 3;
+
+/**
+ * whGroup is the block a wormhole class is drawn in: Drifter classes 14-18
+ * share one.
+ * @param {number} cls
+ */
+function whGroup(cls) {
+  return cls >= 14 && cls <= 18 ? "drifter" : String(cls);
+}
+
+/** @param {number} cls */
+function whLabel(cls) {
+  if (cls >= 1 && cls <= 6) return "C" + cls;
+  if (cls === 12) return "Thera";
+  if (cls === 13) return "Shattered";
+  if (cls >= 14 && cls <= 18) return "Drifter";
+  return "Class " + cls;
+}
+
+/** @param {number} cls */
+function whColor(cls) {
+  return WH_COLORS[whGroup(cls)] || WH_COLOR_OTHER;
+}
+
+/**
+ * knownSpace is the systems with a real map position (no wormhole class).
+ * @template {{class?:number}} T
+ * @param {T[]} systems
+ * @returns {T[]}
+ */
+function knownSpace(systems) {
+  return systems.filter((s) => !s.class);
+}
+
+/**
+ * layoutWormholes gives every wormhole system (one with a class) an x, y:
+ * a square-ish block per class group, its systems by name, the blocks in
+ * WH_COLUMNS columns starting right of known space and level with its top.
+ * Returns a heading per block, above its centre.
+ * @param {{name:string,class?:number,x:number,y:number}[]} systems
+ * @returns {{label:string,color:string,x:number,y:number}[]}
+ */
+function layoutWormholes(systems) {
+  let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of knownSpace(systems)) {
+    if (s.x < minX) minX = s.x;
+    if (s.x > maxX) maxX = s.x;
+    if (s.y > maxY) maxY = s.y;
+  }
+  if (minX === Infinity) minX = maxX = maxY = 0;
+  const width = Math.max(maxX - minX, 1);
+  const cell = width / WH_CELL_DIV;
+  /** @type {Map<string, {cls:number, list:any[]}>} */
+  const groups = new Map();
+  for (const s of systems) {
+    if (!s.class) continue;
+    const key = whGroup(s.class);
+    const g = groups.get(key);
+    if (g) {
+      g.list.push(s);
+      g.cls = Math.min(g.cls, s.class);
+    } else groups.set(key, { cls: s.class, list: [s] });
+  }
+  const rank = (/** @type {string} */ k) => {
+    const i = WH_GROUP_ORDER.indexOf(k);
+    return i >= 0 ? i : WH_GROUP_ORDER.length + Number(k);
+  };
+  const keys = [...groups.keys()].sort((a, b) => rank(a) - rank(b));
+  let maxSide = 1;
+  for (const g of groups.values()) maxSide = Math.max(maxSide, Math.ceil(Math.sqrt(g.list.length)));
+  const pitchX = (maxSide + 4) * cell;
+  const pitchY = (maxSide + 7) * cell; // room for the heading
+  const left0 = maxX + 0.08 * width;
+  const headings = [];
+  keys.forEach((key, i) => {
+    const g = /** @type {{cls:number, list:any[]}} */ (groups.get(key));
+    const side = Math.ceil(Math.sqrt(g.list.length));
+    const left = left0 + (i % WH_COLUMNS) * pitchX;
+    const top = maxY - Math.floor(i / WH_COLUMNS) * pitchY;
+    g.list.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    g.list.forEach((s, j) => {
+      s.x = left + (j % side) * cell;
+      s.y = top - Math.floor(j / side) * cell;
+    });
+    headings.push({ label: whLabel(g.cls), color: whColor(g.cls), x: left + ((side - 1) * cell) / 2, y: top + 2.5 * cell });
+  });
+  return headings;
+}
+
+/**
+ * visibleSystems is the systems drawn: all, or known space only when
+ * wormholes are hidden.
+ * @template {{class?:number}} T
+ * @param {T[]} systems
+ * @param {boolean} showWormholes
+ * @returns {T[]}
+ */
+function visibleSystems(systems, showWormholes) {
+  return showWormholes ? systems : knownSpace(systems);
+}
+
+/**
+ * shouldShowKill says whether a kill in sys may ping, pop up or glow: not
+ * when it is a wormhole system and wormholes are hidden.
+ * @param {{class?:number}|undefined} sys
+ * @param {{showWormholes?:boolean}} settings
+ */
+function shouldShowKill(sys, settings) {
+  return !(sys && sys.class && settings.showWormholes === false);
+}
+
+/**
+ * nearCandidate says whether a system can be the Near system: wormhole
+ * systems have no gates, so nothing is ever within jumps of one.
+ * @param {{class?:number}} sys
+ */
+function nearCandidate(sys) {
+  return !sys.class;
 }
 
 const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
@@ -425,7 +557,7 @@ function renderKillCard(kill, sysById) {
   const ship = v.ship_name || (v.ship_type_id ? "Type " + v.ship_type_id : "Unknown ship");
   const who = v.character_name || (v.character_id ? "Capsuleer " + v.character_id : "Unknown");
   const sysName = sys ? sys.name : String(kill.system_id);
-  const sec = sys ? ` <span class="kill-sec" style="color:${secColor(sys.security)}">${secRound(sys.security).toFixed(1)}</span>` : "";
+  const sec = sys ? " " + sysBadge(sys) : "";
   const whoHtml = v.character_id ? zkLink("character/" + v.character_id, who) : escapeHtml(who);
   const affil = [];
   if (v.corporation_id || v.corporation_name) {
@@ -444,6 +576,15 @@ function renderKillCard(kill, sysById) {
     `<div class="kill-where">${zkLink("system/" + kill.system_id, sysName)}${sec}${region} &middot; ${escapeHtml(attackers)} &middot; ${escapeHtml(formatAge(kill.time))}</div>` +
     (chips ? `<div class="kill-chips">${chips}</div>` : "") +
     `</div>`;
+}
+
+/**
+ * sysBadge is a system's security, or its wormhole class, as a coloured span.
+ * @param {{security:number,class?:number}} sys
+ */
+function sysBadge(sys) {
+  if (sys.class) return `<span class="kill-sec" style="color:${whColor(sys.class)}">${escapeHtml(whLabel(sys.class))}</span>`;
+  return `<span class="kill-sec" style="color:${secColor(sys.security)}">${secRound(sys.security).toFixed(1)}</span>`;
 }
 
 /**
@@ -504,6 +645,7 @@ const mapState = {
   /** @type {Map<string, any>} */ sysByName: new Map(),
   /** @type {Map<number, string>} */ regionNames: new Map(),
   /** @type {Map<number, {x:number,y:number}>} */ centroids: new Map(),
+  /** @type {{label:string,color:string,x:number,y:number}[]} */ whHeadings: [],
   /** @type {Map<number, number[]>} */ adj: new Map(),
   /** @type {any[][]} */ gates: [],
   /** @type {Map<string, any[]>} */ byColor: new Map(),
@@ -559,7 +701,8 @@ function initMapData(data) {
   mapState.sysById = new Map(mapState.systems.map((s) => [s.id, s]));
   mapState.sysByName = new Map(mapState.systems.map((s) => [String(s.name).toLowerCase(), s]));
   mapState.regionNames = new Map((data.regions || []).map((/** @type {any} */ r) => [r.id, r.name]));
-  mapState.centroids = regionCentroids(mapState.systems);
+  mapState.whHeadings = layoutWormholes(mapState.systems);
+  mapState.centroids = regionCentroids(knownSpace(mapState.systems));
   mapState.adj = buildAdjacency(data.gates || []);
   mapState.gates = [];
   for (const [a, b] of data.gates || []) {
@@ -569,13 +712,18 @@ function initMapData(data) {
   }
   mapState.byColor = new Map();
   for (const s of mapState.systems) {
-    const c = secColor(s.security);
+    const c = s.class ? whColor(s.class) : secColor(s.security);
     const list = mapState.byColor.get(c);
     if (list) list.push(s);
     else mapState.byColor.set(c, [s]);
   }
-  mapState.view = makeView(mapState.systems, mapState.width, mapState.height);
+  mapState.view = makeView(knownSpace(mapState.systems), mapState.width, mapState.height);
   mapState.fit = mapState.view.scale;
+}
+
+/** The systems drawn and clickable now. */
+function shownSystems() {
+  return visibleSystems(mapState.systems, mapState.settings.showWormholes !== false);
 }
 
 /**
@@ -616,7 +764,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   for (const [id, c] of mapState.heat.counts) {
     const level = heatLevel(c.kills, c.ganks);
     const s = mapState.sysById.get(id);
-    if (level <= 0 || !s) continue;
+    if (level <= 0 || !s || !shouldShowKill(s, mapState.settings)) continue;
     const r = (5 + 5 * level) * glowScale;
     if (!onScreen(s, r)) continue;
     const a = Math.min(0.75, 0.12 + 0.08 * level);
@@ -629,13 +777,14 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   }
   ctx.globalCompositeOperation = "source-over";
 
-  // system dots by security
+  // system dots by security (wormholes by class)
   const dot = Math.min(4, 1.2 + 0.3 * zoom);
+  const showWh = mapState.settings.showWormholes !== false;
   for (const [color, list] of mapState.byColor) {
     ctx.fillStyle = color;
     ctx.beginPath();
     for (const s of list) {
-      if (!onScreen(s, dot)) continue;
+      if (!onScreen(s, dot) || (s.class && !showWh)) continue;
       ctx.moveTo(s.sx + dot, s.sy);
       ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
     }
@@ -670,11 +819,25 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     }
   }
 
+  // wormhole class headings, at every zoom so J-space can be found
+  if (showWh) {
+    ctx.font = "600 15px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(10, 14, 19, 0.8)";
+    for (const hd of mapState.whHeadings) {
+      const [sx, sy] = toScreen(view, hd.x, hd.y);
+      if (sx < -100 || sx > w + 100 || sy < -20 || sy > h + 20) continue;
+      ctx.fillStyle = hd.color;
+      ctx.strokeText(hd.label.toUpperCase(), sx, sy);
+      ctx.fillText(hd.label.toUpperCase(), sx, sy);
+    }
+  }
+
   // system names when zoomed in, placed so none overlap: the selected and
   // Near systems first, then the hottest; names with no room are left out
   if (zoom >= NAME_ZOOM) {
     ctx.font = "12px 'Barlow Semi Condensed', 'Segoe UI', sans-serif";
-    const visible = mapState.systems.filter((s) => onScreen(s, 60));
+    const visible = shownSystems().filter((s) => onScreen(s, 60));
     /** @param {any} s */
     const rank = (s) => {
       if (s === mapState.selected) return Infinity;
@@ -752,7 +915,7 @@ function sizeMapCanvas() {
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   if (mapState.view && !mapState.moved) {
-    mapState.view = makeView(mapState.systems, w, h);
+    mapState.view = makeView(knownSpace(mapState.systems), w, h);
     mapState.fit = mapState.view.scale;
   } else if (mapState.view) {
     mapState.view = { ...mapState.view, ox: mapState.view.ox + (w - mapState.width) / 2, oy: mapState.view.oy + (h - mapState.height) / 2 };
@@ -803,7 +966,7 @@ function wireMapCanvas(canvas) {
     const cur = at(e);
     const prev = pointers.get(e.pointerId);
     if (!prev) {
-      if (mapState.view) canvas.style.cursor = nearestSystem(mapState.view, mapState.systems, cur.x, cur.y, CLICK_PX) ? "pointer" : "";
+      if (mapState.view) canvas.style.cursor = nearestSystem(mapState.view, shownSystems(), cur.x, cur.y, CLICK_PX) ? "pointer" : "";
       return;
     }
     if (pointers.size === 1) {
@@ -825,7 +988,7 @@ function wireMapCanvas(canvas) {
     if (!pointers.delete(e.pointerId)) return;
     if (e.type !== "pointerup" || pointers.size || moved > DRAG_PX || !mapState.view) return;
     const p = at(e);
-    const sys = nearestSystem(mapState.view, mapState.systems, p.x, p.y, CLICK_PX);
+    const sys = nearestSystem(mapState.view, shownSystems(), p.x, p.y, CLICK_PX);
     if (sys) void openSystemPanel(sys);
   };
   canvas.addEventListener("pointerup", up);
@@ -905,6 +1068,10 @@ function onMapKill(kill) {
   const prev = seen ? { system_id: seen.system_id, ganked: seen.ganked, total_value: seen.value } : null;
   const merge = mergeKill(mapState.heat, kill);
   if (!merge.isNew && !merge.becameGank) return;
+  if (!shouldShowKill(mapState.sysById.get(kill.system_id), mapState.settings)) {
+    scheduleMapDraw(); // counted, but hidden until wormholes are shown
+    return;
+  }
   addMapPing(kill.system_id, !!kill.ganked);
   scheduleMapDraw(); // the merge changed the heat, so the cached layer is stale
   if (shouldPop(prev, kill, mapState.settings, mapState.nearJumps, merge)) showKillPopup(kill);
@@ -938,9 +1105,10 @@ async function openSystemPanel(sys) {
   mapState.selected = sys;
   mapState.panelKills = [];
   const seq = ++mapState.panelSeq;
-  const sec = secRound(sys.security).toFixed(1);
-  byId("map-panel-name").innerHTML = `${escapeHtml(sys.name)} <span class="kill-sec" style="color:${secColor(sys.security)}">${escapeHtml(sec)}</span>`;
+  byId("map-panel-name").innerHTML = `${escapeHtml(sys.name)} ${sysBadge(sys)}`;
+  const kind = sys.class ? escapeHtml(whLabel(sys.class) + " wormhole") + " &middot; " : "";
   byId("map-panel-sub").innerHTML =
+    kind +
     escapeHtml(mapState.regionNames.get(sys.region_id) || "") +
     ` &middot; <a href="https://zkillboard.com/system/${encodeURIComponent(sys.id)}/" target="_blank" rel="noopener">zKillboard</a>`;
   renderPanelCounts();
@@ -1034,6 +1202,7 @@ function fillMapSettings() {
   setChoice("map-mode", s.mode);
   byId("map-min").value = String(Math.round(s.minValue / 1e6));
   byId("map-jumps").value = String(s.nearJumps);
+  /** @type {HTMLInputElement} */ (byId("map-wh")).checked = s.showWormholes !== false;
   const near = s.nearSystem && mapState.sysById.get(s.nearSystem);
   byId("map-near").value = near ? near.name : "";
 }
@@ -1051,7 +1220,7 @@ function suggestNearSystems() {
     try {
       const found = await api("/api/systems?q=" + encodeURIComponent(q));
       byId("map-near-options").innerHTML = (found || [])
-        .filter((/** @type {any} */ s) => mapState.sysById.size === 0 || mapState.sysById.has(s.id))
+        .filter((/** @type {any} */ s) => mapState.sysById.size === 0 || (mapState.sysById.has(s.id) && nearCandidate(mapState.sysById.get(s.id))))
         .map((/** @type {any} */ s) => '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.security.toFixed(1)) + "</option>")
         .join("");
     } catch {
@@ -1100,11 +1269,22 @@ function wireMapSettings() {
         fillMapSettings();
         return;
       }
+      if (!nearCandidate(sys)) {
+        notify(sys.name + " is a wormhole system, so nothing is ever within jumps of it.", true);
+        fillMapSettings();
+        return;
+      }
       s.nearSystem = sys.id;
       near.value = sys.name;
     }
     saveMapSettings();
     recomputeNear();
+  });
+  byId("map-wh").addEventListener("change", () => {
+    s.showWormholes = /** @type {HTMLInputElement} */ (byId("map-wh")).checked;
+    saveMapSettings();
+    if (mapState.selected && !shouldShowKill(mapState.selected, s)) closeSystemPanel();
+    scheduleMapDraw();
   });
   // Enter in a field applies it instead of submitting the form.
   byId("map-settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());

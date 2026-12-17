@@ -6,6 +6,8 @@ const m = loadPage(["common.js", "map.js"]);
 const EVIL = "<img src=x onerror=alert(1)>";
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const HOUR = 3600 * 1000;
+// Values made inside the page's vm context are from another realm.
+const plain = (v) => JSON.parse(JSON.stringify(v));
 
 function kill(over = {}) {
   return {
@@ -171,7 +173,7 @@ test("renderKillCard names the region after the system", () => {
 });
 
 test("loadSettings defaults", () => {
-  const defaults = { window: "1h", mode: "notable", minValue: 100000000, nearSystem: null, nearJumps: 5 };
+  const defaults = { window: "1h", mode: "notable", minValue: 100000000, nearSystem: null, nearJumps: 5, showWormholes: true };
   assert.deepStrictEqual({ ...m.loadSettings({ getItem: () => null, setItem() {} }) }, defaults);
   assert.deepStrictEqual({ ...m.loadSettings({ getItem: () => "{not json", setItem() {} }) }, defaults);
   assert.deepStrictEqual({ ...m.loadSettings({ getItem: () => "null", setItem() {} }) }, defaults);
@@ -342,4 +344,64 @@ test("placeLabels keeps labels off other systems' dots but not their own", () =>
   // a dot sits where the right-hand label would go
   const out = m.placeLabels(items, [{ id: 1, x: 100, y: 100 }, { id: 2, x: 120, y: 100 }], 5, 2);
   assert.deepStrictEqual({ ...out[0] }, { id: 1, x: 95, y: 100, align: "right" });
+});
+
+test("wormhole class labels and groups", () => {
+  const want = { 1: ["C1", "1"], 6: ["C6", "6"], 12: ["Thera", "12"], 13: ["Shattered", "13"], 14: ["Drifter", "drifter"], 18: ["Drifter", "drifter"], 99: ["Class 99", "99"] };
+  for (const [cls, [label, group]] of Object.entries(want)) {
+    assert.strictEqual(m.whLabel(Number(cls)), label, cls);
+    assert.strictEqual(m.whGroup(Number(cls)), group, cls);
+  }
+  assert.notStrictEqual(m.whColor(1), m.whColor(5));
+  assert.strictEqual(m.whColor(14), m.whColor(17));
+});
+
+test("layoutWormholes places class blocks right of known space", () => {
+  const k1 = { id: 1, name: "A", x: 0, y: 0 };
+  const k2 = { id: 2, name: "B", x: 300, y: 100 };
+  const wh = [
+    { id: 31000001, name: "J2", class: 1, x: 0, y: 0 },
+    { id: 31000002, name: "J1", class: 1, x: 0, y: 0 },
+    { id: 31000003, name: "J3", class: 5, x: 0, y: 0 },
+    { id: 31000004, name: "J4", class: 14, x: 0, y: 0 },
+  ];
+  const headings = m.layoutWormholes([k1, k2, ...wh]);
+  assert.deepStrictEqual(plain(headings.map((h) => h.label)), ["C1", "C5", "Drifter"]);
+  assert.deepStrictEqual([k1.x, k1.y, k2.x, k2.y], [0, 0, 300, 100], "known space untouched");
+  for (const s of wh) assert.ok(s.x > 300, s.name + " x " + s.x);
+  const points = new Set(wh.map((s) => s.x + "," + s.y));
+  assert.strictEqual(points.size, wh.length, "no two wormholes share a point");
+  const cell = 300 / 180;
+  assert.ok(Math.hypot(wh[0].x - wh[1].x, wh[0].y - wh[1].y) <= 2 * cell, "the two C1s sit together");
+  assert.ok(wh[1].x <= wh[0].x || wh[1].y > wh[0].y, "a block is ordered by name");
+  for (const h of headings) assert.ok(h.x > 300 && typeof h.color === "string");
+});
+
+test("layoutWormholes with no wormholes returns no headings", () => {
+  assert.strictEqual(m.layoutWormholes([{ id: 1, name: "A", x: 0, y: 0 }]).length, 0);
+});
+
+test("renderKillCard shows the wormhole class, not security", () => {
+  const k = kill({ system_id: 31000003 });
+  const html = m.renderKillCard(k, new Map([[31000003, { id: 31000003, name: "J3", security: -0.99, class: 5 }]]));
+  assert.ok(html.includes(">C5<"), html);
+  assert.ok(!html.includes("-1.0"), html);
+});
+
+test("wormhole visibility, popups and Near", () => {
+  const ks = { id: 1, class: undefined };
+  const wh = { id: 31000001, class: 3 };
+  assert.deepStrictEqual(plain(m.visibleSystems([ks, wh], true)), plain([ks, wh]));
+  assert.deepStrictEqual(plain(m.visibleSystems([ks, wh], false)), plain([ks]));
+  assert.strictEqual(m.shouldShowKill(wh, { showWormholes: false }), false);
+  assert.strictEqual(m.shouldShowKill(wh, { showWormholes: true }), true);
+  assert.strictEqual(m.shouldShowKill(ks, { showWormholes: false }), true);
+  assert.strictEqual(m.nearCandidate(ks), true);
+  assert.strictEqual(m.nearCandidate(wh), false);
+  assert.strictEqual(m.loadSettings({ getItem: () => null }).showWormholes, true);
+  assert.strictEqual(m.loadSettings({ getItem: () => '{"showWormholes":false}' }).showWormholes, false);
+});
+
+test("knownSpace leaves out wormholes", () => {
+  assert.deepStrictEqual(plain(m.knownSpace([{ id: 1 }, { id: 2, class: 4 }])), [{ id: 1 }]);
 });

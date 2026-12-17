@@ -18,8 +18,8 @@ func TestMapDataFiltersSystems(t *testing.T) {
 		{ID: 31000001, Name: "J1", Security: -1, X: fp(7), Y: fp(8)},            // wormhole
 		{ID: 31000002, Name: "J2", Security: -1, X: fp(9), Y: fp(10)},           // wormhole
 		{ID: 4, Name: "NoPos", Security: 0.5, RegionID: 7},                      // gated, unpositioned
-		{ID: 31000003, Name: "J3", Security: -1, RegionID: 11000001},             // classed by region
-		{ID: 31000004, Name: "J4", Security: -1, WormholeClass: 13},              // own class
+		{ID: 31000003, Name: "J3", Security: -1, RegionID: 11000001},            // classed by region
+		{ID: 31000004, Name: "J4", Security: -1, WormholeClass: 13},             // own class
 	}
 	nbs := []StaticNeighbour{
 		{From: 1, To: 2}, {From: 2, To: 1},
