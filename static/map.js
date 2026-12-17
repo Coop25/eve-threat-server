@@ -1619,9 +1619,12 @@ async function loadHistory() {
     if (mapState.selected) void openSystemPanel(mapState.selected);
   } catch (e) {
     if (seq !== h.seq) return;
-    // Still showing the previous range: put its dates and label back.
-    /** @type {HTMLInputElement} */ (byId("map-from")).value = h.from;
-    /** @type {HTMLInputElement} */ (byId("map-to")).value = h.to;
+    // Still showing the previous range: put its dates and label back. On
+    // the first load there is none, so the boxes keep what was asked for.
+    if (h.from) {
+      /** @type {HTMLInputElement} */ (byId("map-from")).value = h.from;
+      /** @type {HTMLInputElement} */ (byId("map-to")).value = h.to;
+    }
     byId("map-step").textContent = h.resp ? stepLabel(h.resp, h.index) : "";
     notify("Could not load history: " + /** @type {Error} */ (e).message, true);
   }
