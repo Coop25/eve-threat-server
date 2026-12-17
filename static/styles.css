@@ -1182,12 +1182,17 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 }
 .map-ctl { display: flex; align-items: center; gap: 8px; }
 .map-ctl .seg span { padding: 4px 10px; }
-.map-bar input[type="number"], .map-near {
+.map-bar input[type="number"], .map-bar input[type="date"], .map-near {
   height: 28px; padding: 0 6px; background: var(--input-bg); border: 1px solid var(--line-2);
 }
 .map-bar input[type="number"] { width: 64px; }
 .map-near { width: 140px; }
 .map-find { width: 170px; }
+.map-hist { padding-top: 6px; }
+.map-play-ctl { flex: 1; min-width: min(100%, 420px); }
+.map-play { min-width: 74px; }
+.map-slider { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.map-step { min-width: 13em; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
 .map-num { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
 .map-live { margin-left: auto; font-size: 12px; text-transform: uppercase; }
 .map-main { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); }

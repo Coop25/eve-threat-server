@@ -765,6 +765,19 @@ const mapState = {
   /** @type {CanvasRenderingContext2D|null} */ ctx: null,
   /** @type {{systemId:number,start:number,red:boolean}[]} */ pings: [],
   /** @type {{systemId:number,start:number}|null} the Find/Locate pulse */ pulse: null,
+  /** "live" (the default on load) or "history" */
+  mode: "live",
+  hist: {
+    /** @type {any} the /api/map/history answer shown, or null */ resp: null,
+    /** the step shown; -1 is the whole range */ index: -1,
+    /** @type {Map<number,{kills:number,ganks:number}>} */ counts: new Map(),
+    scale: 1,
+    from: "",
+    to: "",
+    speed: 1,
+    /** @type {ReturnType<typeof setInterval>|undefined} */ timer: undefined,
+    seq: 0,
+  },
   /** @type {any} */ selected: null,
   /** @type {any[]} */ panelKills: [],
   panelSeq: 0,
@@ -827,6 +840,16 @@ function initMapData(data) {
   mapState.fit = mapState.view.scale;
 }
 
+/**
+ * The heat shown now: live counts, or the History view's (scaled so the
+ * hottest system stays readable).
+ * @returns {{counts: Map<number,{kills:number,ganks:number}>, scale: number}}
+ */
+function activeHeat() {
+  if (mapState.mode === "history") return { counts: mapState.hist.counts, scale: mapState.hist.scale };
+  return { counts: mapState.heat.counts, scale: 1 };
+}
+
 /** The systems drawn and clickable now. */
 function shownSystems() {
   return visibleSystems(mapState.systems, mapState.settings.showWormholes !== false);
@@ -867,8 +890,9 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   // heat glows, added together so overlapping hot systems brighten
   ctx.globalCompositeOperation = "lighter";
   const glowScale = Math.min(2.5, Math.max(0.8, Math.sqrt(zoom)));
-  for (const [id, c] of mapState.heat.counts) {
-    const level = heatLevel(c.kills, c.ganks);
+  const active = activeHeat();
+  for (const [id, c] of active.counts) {
+    const level = heatLevel(c.kills, c.ganks) * active.scale;
     const s = mapState.sysById.get(id);
     if (level <= 0 || !s || !shouldShowKill(s, mapState.settings)) continue;
     const r = (5 + 5 * level) * glowScale;
@@ -962,7 +986,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     const rank = (s) => {
       if (s === mapState.selected) return Infinity;
       if (s === near) return Number.MAX_VALUE;
-      const c = mapState.heat.counts.get(s.id);
+      const c = active.counts.get(s.id);
       return c ? c.kills + 2 * c.ganks : 0;
     };
     visible.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
@@ -1226,6 +1250,7 @@ function onMapKill(kill) {
   const prev = seen ? { system_id: seen.system_id, ganked: seen.ganked, total_value: seen.value } : null;
   const merge = mergeKill(mapState.heat, kill);
   if (!merge.isNew && !merge.becameGank) return;
+  if (mapState.mode === "history") return; // counted for Live; no pings or popups in History
   if (!shouldShowKill(mapState.sysById.get(kill.system_id), mapState.settings)) {
     scheduleMapDraw(); // counted, but hidden until wormholes are shown
     return;
@@ -1245,17 +1270,20 @@ function onMapKill(kill) {
 function renderPanelCounts() {
   const s = mapState.selected;
   if (!s) return;
-  const c = mapState.heat.counts.get(s.id) || { kills: 0, ganks: 0 };
+  const c = activeHeat().counts.get(s.id) || { kills: 0, ganks: 0 };
   const kills = c.kills === 1 ? "1 kill" : c.kills + " kills";
   const ganks = c.ganks === 1 ? "1 gank" : c.ganks + " ganks";
-  byId("map-panel-counts").textContent = `Last ${mapState.settings.window}: ${kills}, ${ganks}`;
+  const when = mapState.mode === "history" && mapState.hist.resp ? stepLabel(mapState.hist.resp, mapState.hist.index) : "Last " + mapState.settings.window;
+  byId("map-panel-counts").textContent = `${when}: ${kills}, ${ganks}`;
 }
 
 function renderPanelKills() {
   const el = byId("map-panel-kills");
   el.innerHTML = mapState.panelKills.length
     ? mapState.panelKills.map((k) => renderKillCard(k, mapState.sysById)).join("")
-    : '<p class="map-panel-empty">No capsuleer kills here in the last 24 hours.</p>';
+    : mapState.mode === "history"
+      ? '<p class="map-panel-empty">No capsuleer kills here in this range.</p>'
+      : '<p class="map-panel-empty">No capsuleer kills here in the last 24 hours.</p>';
 }
 
 /** @param {any} sys */
@@ -1274,7 +1302,9 @@ async function openSystemPanel(sys) {
   byId("map-panel").hidden = false;
   scheduleMapDraw();
   try {
-    const data = await api("/api/map/systems/" + encodeURIComponent(sys.id) + "/kills");
+    const h = mapState.hist;
+    const range = mapState.mode === "history" && h.from && h.to ? "?from=" + encodeURIComponent(h.from) + "&to=" + encodeURIComponent(h.to) : "";
+    const data = await api("/api/map/systems/" + encodeURIComponent(sys.id) + "/kills" + range);
     if (seq !== mapState.panelSeq) return;
     // live kills that arrived while loading stay on top
     const ids = new Set(mapState.panelKills.map((k) => k.killmail_id));
@@ -1510,6 +1540,141 @@ function wireMapFind() {
   });
 }
 
+// ---------- History mode (page) ----------
+
+const HISTORY_STEP_MS = 400; // per step at 1x
+
+/** Today's UTC date, YYYY-MM-DD. */
+function utcToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Shows step index (-1: the whole range) of the loaded History. @param {number} index */
+function setHistIndex(index) {
+  const h = mapState.hist;
+  if (!h.resp) return;
+  h.index = index;
+  h.counts = frameCounts(h.resp, index);
+  h.scale = historyScale(h.resp, index);
+  /** @type {HTMLInputElement} */ (byId("map-slider")).value = String(Math.max(0, index));
+  byId("map-step").textContent = stepLabel(h.resp, index);
+  renderPanelCounts();
+  scheduleMapDraw();
+}
+
+function pauseHistory() {
+  const h = mapState.hist;
+  clearInterval(h.timer);
+  h.timer = undefined;
+  const btn = byId("map-play");
+  btn.innerHTML = "&#9654; Play";
+  btn.setAttribute("aria-pressed", "false");
+}
+
+function playHistory() {
+  const h = mapState.hist;
+  if (!h.resp || !h.resp.steps) return;
+  clearInterval(h.timer);
+  if (h.index < 0 || h.index >= h.resp.steps - 1) setHistIndex(0);
+  h.timer = setInterval(() => {
+    if (h.index >= h.resp.steps - 1) {
+      pauseHistory();
+      return;
+    }
+    setHistIndex(h.index + 1);
+  }, HISTORY_STEP_MS / h.speed);
+  const btn = byId("map-play");
+  btn.innerHTML = "&#10074;&#10074; Pause";
+  btn.setAttribute("aria-pressed", "true");
+}
+
+/** Loads the History range in the From and To boxes and shows its totals. */
+async function loadHistory() {
+  const h = mapState.hist;
+  const from = /** @type {HTMLInputElement} */ (byId("map-from")).value;
+  const to = /** @type {HTMLInputElement} */ (byId("map-to")).value;
+  if (!from || !to) return;
+  if (from > to) {
+    notify("The From date must not be after the To date.", true);
+    return;
+  }
+  pauseHistory();
+  h.from = from;
+  h.to = to;
+  const seq = ++h.seq;
+  byId("map-step").textContent = "Loading…";
+  try {
+    const resp = await api("/api/map/history?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to));
+    if (seq !== h.seq) return;
+    h.resp = resp;
+    /** @type {HTMLInputElement} */ (byId("map-slider")).max = String(Math.max(0, (resp.steps || 1) - 1));
+    setHistIndex(-1);
+    if (mapState.selected) void openSystemPanel(mapState.selected);
+  } catch (e) {
+    if (seq !== h.seq) return;
+    byId("map-step").textContent = "";
+    notify("Could not load history: " + /** @type {Error} */ (e).message, true);
+  }
+}
+
+/** Switches between Live and History. @param {string} mode */
+function setMapMode(mode) {
+  const history = mode === "history";
+  mapState.mode = history ? "history" : "live";
+  setChoice("map-view", mapState.mode);
+  byId("map-hist").hidden = !history;
+  byId("map-win-ctl").hidden = history;
+  byId("map-mode-ctl").hidden = history;
+  byId("map-min-ctl").hidden = history; // Min ISK only picks popups
+  if (!history) pauseHistory();
+  if (history && !mapState.hist.resp) {
+    const r = historyPreset("7d", utcToday());
+    /** @type {HTMLInputElement} */ (byId("map-from")).value = r.from;
+    /** @type {HTMLInputElement} */ (byId("map-to")).value = r.to;
+    void loadHistory();
+  }
+  renderPanelCounts();
+  if (mapState.selected) void openSystemPanel(mapState.selected);
+  scheduleMapDraw();
+  // The bars changed height: the canvas box did too.
+  sizeMapCanvas();
+}
+
+function wireHistory() {
+  for (const r of radioGroup("map-view")) r.addEventListener("change", () => setMapMode(choiceValue("map-view")));
+  const today = utcToday();
+  const min = historyPreset("year", today).from;
+  for (const id of ["map-from", "map-to"]) {
+    const el = /** @type {HTMLInputElement} */ (byId(id));
+    el.min = min;
+    el.max = today;
+    el.addEventListener("change", () => void loadHistory());
+  }
+  for (const b of Array.from(document.querySelectorAll("#map-hist [data-preset]"))) {
+    b.addEventListener("click", () => {
+      const r = historyPreset(/** @type {HTMLElement} */ (b).dataset.preset || "7d", utcToday());
+      /** @type {HTMLInputElement} */ (byId("map-from")).value = r.from;
+      /** @type {HTMLInputElement} */ (byId("map-to")).value = r.to;
+      void loadHistory();
+    });
+  }
+  byId("map-play").addEventListener("click", () => (mapState.hist.timer ? pauseHistory() : playHistory()));
+  for (const r of radioGroup("map-speed")) {
+    r.addEventListener("change", () => {
+      mapState.hist.speed = Number(choiceValue("map-speed")) || 1;
+      if (mapState.hist.timer) playHistory();
+    });
+  }
+  byId("map-slider").addEventListener("input", () => {
+    pauseHistory();
+    setHistIndex(Number(/** @type {HTMLInputElement} */ (byId("map-slider")).value) || 0);
+  });
+  byId("map-total").addEventListener("click", () => {
+    pauseHistory();
+    setHistIndex(-1);
+  });
+}
+
 async function loadMapTopbar() {
   try {
     const me = await api("/api/me");
@@ -1559,6 +1724,8 @@ function startMap() {
   fillMapSettings();
   wireMapSettings();
   wireMapFind();
+  wireHistory();
+  setChoice("map-view", "live");
 
   const canvas = byId("map-canvas");
   mapState.ctx = canvas.getContext("2d");
