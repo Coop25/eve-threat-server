@@ -130,3 +130,45 @@ func TestMapHistory(t *testing.T) {
 	}
 	c.mustStatus(400, "GET", "/api/map/systems/30000001/kills?from="+day(1)+"&to="+day(1), "")
 }
+
+func TestHistoryCacheBytes(t *testing.T) {
+	c := newHistoryCache()
+	now := time.Now()
+	big := make([]byte, historyCacheBytes/2+1)
+	c.put("a", historyEntry{gz: big, expires: now.Add(time.Minute)}, now)
+	c.put("b", historyEntry{gz: big, expires: now.Add(2 * time.Minute)}, now)
+	if _, ok := c.get("a", now); ok {
+		t.Fatal("a kept past the byte cap")
+	}
+	if _, ok := c.get("b", now); !ok || c.size != len(big) {
+		t.Fatalf("b missing or size %d", c.size)
+	}
+	c.put("b", historyEntry{gz: []byte("x"), expires: now.Add(time.Minute)}, now)
+	if c.size != 1 {
+		t.Fatalf("replacing b: size %d", c.size)
+	}
+	c.put("huge", historyEntry{gz: make([]byte, historyCacheBytes+1), expires: now.Add(time.Minute)}, now)
+	if _, ok := c.get("huge", now); ok {
+		t.Fatal("an answer over the cap was cached")
+	}
+	if _, ok := c.get("b", now.Add(2*time.Minute)); ok {
+		t.Fatal("expired entry served")
+	}
+}
+
+func TestMapHistoryPlainForNonGzipClient(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn(e.newClient(), adminID)
+	today := time.Now().UTC().Truncate(24 * time.Hour).Format(time.DateOnly)
+	req, _ := http.NewRequest("GET", e.app.URL+"/api/map/history?from="+today+"&to="+today, nil)
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var h historyResp
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil || resp.Header.Get("Content-Encoding") != "" || h.Steps != 24 {
+		t.Fatalf("plain: %v %q %+v", err, resp.Header.Get("Content-Encoding"), h)
+	}
+}

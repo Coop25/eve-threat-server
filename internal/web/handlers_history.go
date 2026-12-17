@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -24,8 +25,9 @@ const (
 	// includes today is reused for historyTodayTTL only.
 	historyTTL      = 5 * time.Minute
 	historyTodayTTL = time.Minute
-	// historyCacheMax is the most cached ranges.
-	historyCacheMax = 16
+	// historyCacheBytes caps the cache's total size (gzipped answers); a
+	// year of daily frames is a few MB.
+	historyCacheBytes = 32 << 20
 	// historyQueries is the most history queries that run at once.
 	historyQueries = 2
 )
@@ -54,15 +56,16 @@ func parseHistoryRange(q url.Values, now time.Time) (from, until time.Time, hour
 }
 
 type historyEntry struct {
-	plain, gz []byte
-	expires   time.Time
+	gz      []byte // the gzipped JSON answer
+	expires time.Time
 }
 
-// historyCache keeps recent History answers (encoded, plain and gzipped) and
-// limits how many history queries run at once.
+// historyCache keeps recent History answers, gzipped, up to
+// historyCacheBytes in all, and limits how many history queries run at once.
 type historyCache struct {
 	mu      sync.Mutex
 	entries map[string]historyEntry
+	size    int
 	sem     chan struct{}
 }
 
@@ -80,24 +83,39 @@ func (c *historyCache) get(key string, now time.Time) (historyEntry, bool) {
 	return e, true
 }
 
+// put stores e, dropping expired entries and then the soonest to expire
+// until it fits; an answer bigger than the whole cache is not kept.
 func (c *historyCache) put(key string, e historyEntry, now time.Time) {
+	if len(e.gz) > historyCacheBytes {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.drop(key)
 	for k, old := range c.entries {
 		if now.After(old.expires) {
-			delete(c.entries, k)
+			c.drop(k)
 		}
 	}
-	for len(c.entries) >= historyCacheMax {
+	for c.size+len(e.gz) > historyCacheBytes {
 		var oldest string
 		for k, old := range c.entries {
 			if oldest == "" || old.expires.Before(c.entries[oldest].expires) {
 				oldest = k
 			}
 		}
-		delete(c.entries, oldest)
+		c.drop(oldest)
 	}
 	c.entries[key] = e
+	c.size += len(e.gz)
+}
+
+// drop removes key; the caller holds mu.
+func (c *historyCache) drop(key string) {
+	if old, ok := c.entries[key]; ok {
+		c.size -= len(old.gz)
+		delete(c.entries, key)
+	}
 }
 
 type historyFrameJSON struct {
@@ -145,7 +163,13 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(entry.gz)
 		return
 	}
-	_, _ = w.Write(entry.plain)
+	// Rare: a client without gzip gets it unpacked on the way out.
+	zr, err := gzip.NewReader(bytes.NewReader(entry.gz))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load history")
+		return
+	}
+	_, _ = io.Copy(w, zr)
 }
 
 func (s *Server) buildHistory(r *http.Request, from, until time.Time, hourly bool) (historyEntry, error) {
@@ -205,5 +229,5 @@ func (s *Server) buildHistory(r *http.Request, from, until time.Time, hourly boo
 	if err := zw.Close(); err != nil {
 		return historyEntry{}, err
 	}
-	return historyEntry{plain: plain, gz: gz.Bytes()}, nil
+	return historyEntry{gz: gz.Bytes()}, nil
 }
