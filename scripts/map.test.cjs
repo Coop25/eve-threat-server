@@ -356,29 +356,61 @@ test("wormhole class labels and groups", () => {
   assert.strictEqual(m.whColor(14), m.whColor(17));
 });
 
-test("layoutWormholes places class blocks right of known space", () => {
+test("layoutWormholes places class blocks of region clouds right of known space", () => {
   const k1 = { id: 1, name: "A", x: 0, y: 0 };
   const k2 = { id: 2, name: "B", x: 300, y: 100 };
   const wh = [
-    { id: 31000001, name: "J2", class: 1, x: 0, y: 0 },
-    { id: 31000002, name: "J1", class: 1, x: 0, y: 0 },
-    { id: 31000003, name: "J3", class: 5, x: 0, y: 0 },
-    { id: 31000004, name: "J4", class: 14, x: 0, y: 0 },
+    { id: 31000001, name: "J2", class: 1, region_id: 11000001, x: 0, y: 0 },
+    { id: 31000002, name: "J1", class: 1, region_id: 11000001, x: 0, y: 0 },
+    { id: 31000005, name: "J5", class: 1, region_id: 11000002, x: 0, y: 0 },
+    { id: 31000003, name: "J3", class: 5, region_id: 11000020, x: 0, y: 0 },
+    { id: 31000004, name: "J4", class: 14, region_id: 11000033, x: 0, y: 0 },
   ];
-  const headings = m.layoutWormholes([k1, k2, ...wh]);
+  const { headings, clouds } = m.layoutWormholes([k1, k2, ...wh]);
   assert.deepStrictEqual(plain(headings.map((h) => h.label)), ["C1", "C5", "Drifter"]);
+  assert.deepStrictEqual(plain(clouds.map((c) => c.regionId)), [11000001, 11000002, 11000020, 11000033]);
+  assert.strictEqual(clouds[0].color, m.whColor(1), "clouds keep the class colour");
+  assert.strictEqual(clouds[2].color, m.whColor(5));
   assert.deepStrictEqual([k1.x, k1.y, k2.x, k2.y], [0, 0, 300, 100], "known space untouched");
   for (const s of wh) assert.ok(s.x > 300, s.name + " x " + s.x);
   const points = new Set(wh.map((s) => s.x + "," + s.y));
   assert.strictEqual(points.size, wh.length, "no two wormholes share a point");
-  const cell = 300 / 180;
-  assert.ok(Math.hypot(wh[0].x - wh[1].x, wh[0].y - wh[1].y) <= 2 * cell, "the two C1s sit together");
-  assert.ok(wh[1].x <= wh[0].x || wh[1].y > wh[0].y, "a block is ordered by name");
+  // every system lies inside its region's cloud
+  const byRegion = new Map(clouds.map((c) => [c.regionId, c]));
+  for (const s of wh) {
+    const c = byRegion.get(s.region_id);
+    assert.ok(Math.hypot(s.x - c.x, s.y - c.y) <= c.r, s.name + " outside its cloud");
+  }
+  // clouds do not overlap
+  for (let i = 0; i < clouds.length; i++) {
+    for (let j = i + 1; j < clouds.length; j++) {
+      const a = clouds[i], b = clouds[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r, a.regionId + " overlaps " + b.regionId);
+    }
+  }
   for (const h of headings) assert.ok(h.x > 300 && typeof h.color === "string");
+  // the same input lays out the same way
+  const again = wh.map((s) => ({ ...s }));
+  m.layoutWormholes([k1, k2, ...again]);
+  assert.deepStrictEqual(again.map((s) => [s.x, s.y]), wh.map((s) => [s.x, s.y]));
 });
 
-test("layoutWormholes with no wormholes returns no headings", () => {
-  assert.strictEqual(m.layoutWormholes([{ id: 1, name: "A", x: 0, y: 0 }]).length, 0);
+test("a big region cloud keeps its systems apart", () => {
+  const k = [{ id: 1, name: "A", x: 0, y: 0 }, { id: 2, name: "B", x: 1800, y: 0 }];
+  const wh = Array.from({ length: 120 }, (_, i) => ({ id: 31000000 + i, name: "J" + String(i).padStart(3, "0"), class: 3, region_id: 11000010, x: 0, y: 0 }));
+  const { clouds } = m.layoutWormholes([...k, ...wh]);
+  const cell = m.whCellSize([...k, ...wh]);
+  let closest = Infinity;
+  for (let i = 0; i < wh.length; i++) {
+    for (let j = i + 1; j < wh.length; j++) closest = Math.min(closest, Math.hypot(wh[i].x - wh[j].x, wh[i].y - wh[j].y));
+  }
+  assert.ok(closest > 0.5 * cell, "closest pair " + closest / cell + " cells");
+  assert.ok(clouds[0].r < 10 * cell, "radius " + clouds[0].r / cell + " cells");
+});
+
+test("layoutWormholes with no wormholes returns nothing", () => {
+  const out = m.layoutWormholes([{ id: 1, name: "A", x: 0, y: 0 }]);
+  assert.strictEqual(out.headings.length + out.clouds.length, 0);
 });
 
 test("renderKillCard shows the wormhole class, not security", () => {
@@ -487,13 +519,9 @@ test("whoOptions tells apart a corporation and an alliance with one name", () =>
   assert.strictEqual(opts[2].entity.id, 3);
 });
 
-test("whCellSize matches the wormhole grid's spacing", () => {
+test("whCellSize is a fixed fraction of known space's width", () => {
   const k1 = { name: "A", x: 0, y: 0 }, k2 = { name: "B", x: 1800, y: 900 };
-  const wh = [{ name: "J1", class: 1, x: 0, y: 0 }, { name: "J2", class: 1, x: 0, y: 0 }];
-  m.layoutWormholes([k1, k2, ...wh]);
-  const cell = m.whCellSize([k1, k2, ...wh]);
-  assert.strictEqual(cell, 10);
-  assert.ok(Math.abs(Math.hypot(wh[1].x - wh[0].x, wh[1].y - wh[0].y) - cell) < 1e-9);
+  assert.strictEqual(m.whCellSize([k1, k2, { name: "J1", class: 1, x: 5000, y: 0 }]), 10);
   assert.strictEqual(m.whCellSize([]), 1 / 180);
 });
 

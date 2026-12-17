@@ -181,13 +181,31 @@ function whCellSize(systems) {
   return Math.max(minX === Infinity ? 0 : maxX - minX, 1) / WH_CELL_DIV;
 }
 
+// WH_SPREAD is a region cloud's spiral step, in grid cells: systems sit
+// about one cell apart.
+const WH_SPREAD = 0.62;
+const WH_GOLDEN = Math.PI * (3 - Math.sqrt(5)); // the golden angle, radians
+
 /**
- * layoutWormholes gives every wormhole system (one with a class) an x, y:
- * a square-ish block per class group, its systems by name, the blocks in
- * WH_COLUMNS columns starting right of known space and level with its top.
- * Returns a heading per block, above its centre.
- * @param {{name:string,class?:number,x:number,y:number}[]} systems
- * @returns {{label:string,color:string,x:number,y:number}[]}
+ * whJitter is a fixed nudge in [-0.5, 0.5) per system ID and axis, so a
+ * cloud's spiral looks scattered rather than drawn.
+ * @param {number} id
+ * @param {number} salt
+ */
+function whJitter(id, salt) {
+  return (Math.imul((Number(id) || 0) ^ salt, 2654435761) >>> 0) / 4294967296 - 0.5;
+}
+
+/**
+ * layoutWormholes gives every wormhole system (one with a class) an x, y: a
+ * block per class group, the blocks in WH_COLUMNS columns starting right of
+ * known space and level with its top. Inside a block each region is a round
+ * cloud of its systems (a golden-angle spiral by name, nudged a little),
+ * the clouds in a square-ish grid by region ID. Returns a heading per block,
+ * above its centre, and each cloud's centre and radius (for its region
+ * label).
+ * @param {{name:string,class?:number,region_id?:number,id?:number,x:number,y:number}[]} systems
+ * @returns {{headings:{label:string,color:string,x:number,y:number}[], clouds:{regionId:number,color:string,x:number,y:number,r:number}[]}}
  */
 function layoutWormholes(systems) {
   let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -199,41 +217,70 @@ function layoutWormholes(systems) {
   if (minX === Infinity) minX = maxX = maxY = 0;
   const width = Math.max(maxX - minX, 1);
   const cell = width / WH_CELL_DIV;
-  /** @type {Map<string, {cls:number, list:any[]}>} */
+  /** @type {Map<string, {cls:number, regions:Map<number, any[]>}>} */
   const groups = new Map();
   for (const s of systems) {
     if (!s.class) continue;
     const key = whGroup(s.class);
-    const g = groups.get(key);
-    if (g) {
-      g.list.push(s);
-      g.cls = Math.min(g.cls, s.class);
-    } else groups.set(key, { cls: s.class, list: [s] });
+    let g = groups.get(key);
+    if (!g) {
+      g = { cls: s.class, regions: new Map() };
+      groups.set(key, g);
+    }
+    g.cls = Math.min(g.cls, s.class);
+    const rid = Number(s.region_id) || 0;
+    const list = g.regions.get(rid);
+    if (list) list.push(s);
+    else g.regions.set(rid, [s]);
   }
   const rank = (/** @type {string} */ k) => {
     const i = WH_GROUP_ORDER.indexOf(k);
     return i >= 0 ? i : WH_GROUP_ORDER.length + Number(k);
   };
   const keys = [...groups.keys()].sort((a, b) => rank(a) - rank(b));
-  let maxSide = 1;
-  for (const g of groups.values()) maxSide = Math.max(maxSide, Math.ceil(Math.sqrt(g.list.length)));
-  const pitchX = (maxSide + 4) * cell;
-  const pitchY = (maxSide + 7) * cell; // room for the heading
+  /** @param {number} n */
+  const radius = (n) => cell * (WH_SPREAD * Math.sqrt(n) + 0.6);
+  // Each block's cloud pitch and size, then one pitch for all blocks.
+  const blocks = keys.map((key) => {
+    const g = /** @type {{cls:number, regions:Map<number, any[]>}} */ (groups.get(key));
+    let maxR = 0;
+    for (const list of g.regions.values()) maxR = Math.max(maxR, radius(list.length));
+    const cols = Math.ceil(Math.sqrt(g.regions.size));
+    const rows = Math.ceil(g.regions.size / cols);
+    const pitch = 2 * maxR + 3 * cell; // room for the region label under each cloud
+    return { g, cols, pitch, w: cols * pitch, h: rows * pitch };
+  });
+  let maxW = 1, maxH = 1;
+  for (const b of blocks) {
+    maxW = Math.max(maxW, b.w);
+    maxH = Math.max(maxH, b.h);
+  }
+  const pitchX = maxW + 4 * cell;
+  const pitchY = maxH + 6 * cell; // room for the heading
   const left0 = maxX + 0.08 * width;
   const headings = [];
-  keys.forEach((key, i) => {
-    const g = /** @type {{cls:number, list:any[]}} */ (groups.get(key));
-    const side = Math.ceil(Math.sqrt(g.list.length));
+  const clouds = [];
+  for (const [i, b] of blocks.entries()) {
     const left = left0 + (i % WH_COLUMNS) * pitchX;
     const top = maxY - Math.floor(i / WH_COLUMNS) * pitchY;
-    g.list.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    g.list.forEach((s, j) => {
-      s.x = left + (j % side) * cell;
-      s.y = top - Math.floor(j / side) * cell;
+    const color = whColor(b.g.cls);
+    const rids = [...b.g.regions.keys()].sort((x, y) => x - y);
+    rids.forEach((rid, k) => {
+      const list = /** @type {any[]} */ (b.g.regions.get(rid));
+      list.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+      const cx = left + ((k % b.cols) + 0.5) * b.pitch;
+      const cy = top - (Math.floor(k / b.cols) + 0.5) * b.pitch;
+      list.forEach((s, j) => {
+        const r = WH_SPREAD * cell * Math.sqrt(j + 0.5);
+        const a = j * WH_GOLDEN;
+        s.x = cx + r * Math.cos(a) + 0.3 * cell * whJitter(s.id, 0x9e37);
+        s.y = cy + r * Math.sin(a) + 0.3 * cell * whJitter(s.id, 0x7f4a);
+      });
+      clouds.push({ regionId: rid, color, x: cx, y: cy, r: radius(list.length) });
     });
-    headings.push({ label: whLabel(g.cls), color: whColor(g.cls), x: left + ((side - 1) * cell) / 2, y: top + 2.5 * cell });
-  });
-  return headings;
+    headings.push({ label: whLabel(b.g.cls), color, x: left + b.w / 2, y: top + 2 * cell });
+  }
+  return { headings, clouds };
 }
 
 /**
@@ -493,9 +540,9 @@ function placeLabels(items, dots, gap, r) {
 const WH_TILE_FULL = 8;
 
 /**
- * whTileColor is the fill of a wormhole system's heat tile. J-space is drawn
- * as a packed grid, where glows run together and clash with the class
- * colours, so its heat is a solid square per system instead: deep red for a
+ * whTileColor is the fill of a wormhole system's heat disc. J-space is drawn
+ * in dense region clouds, where glows run together and clash with the class
+ * colours, so its heat is a solid disc per system instead: deep red for a
  * kill, through orange, to pale yellow at WH_TILE_FULL and above.
  * @param {number} level heatLevel, already scaled
  */
@@ -824,7 +871,8 @@ const mapState = {
   /** @type {Map<number, string>} */ regionNames: new Map(),
   /** @type {Map<number, {x:number,y:number}>} */ centroids: new Map(),
   /** @type {{label:string,color:string,x:number,y:number}[]} */ whHeadings: [],
-  /** the wormhole grid's cell, in map units (whCellSize) */
+  /** @type {{regionId:number,color:string,x:number,y:number,r:number}[]} a cloud per wormhole region */ whClouds: [],
+  /** the wormhole layout's cell (about one system's spacing), in map units (whCellSize) */
   whCell: 0,
   /** @type {Map<number, number[]>} */ adj: new Map(),
   /** @type {any[][]} */ gates: [],
@@ -904,7 +952,9 @@ function initMapData(data) {
   mapState.sysById = new Map(mapState.systems.map((s) => [s.id, s]));
   mapState.sysByName = new Map(mapState.systems.map((s) => [String(s.name).toLowerCase(), s]));
   mapState.regionNames = new Map((data.regions || []).map((/** @type {any} */ r) => [r.id, r.name]));
-  mapState.whHeadings = layoutWormholes(mapState.systems);
+  const wh = layoutWormholes(mapState.systems);
+  mapState.whHeadings = wh.headings;
+  mapState.whClouds = wh.clouds;
   mapState.whCell = whCellSize(mapState.systems);
   mapState.centroids = regionCentroids(knownSpace(mapState.systems));
   mapState.adj = buildAdjacency(data.gates || []);
@@ -972,6 +1022,22 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   }
   ctx.stroke();
 
+  // wormhole region clouds: a faint disc in the class colour behind each
+  const showWh = mapState.settings.showWormholes !== false;
+  if (showWh) {
+    ctx.globalAlpha = 0.07;
+    for (const c of mapState.whClouds) {
+      const [sx, sy] = toScreen(view, c.x, c.y);
+      const r = c.r * view.scale;
+      if (sx < -r || sx > w + r || sy < -r || sy > h + r) continue;
+      ctx.fillStyle = c.color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // heat glows, added together so overlapping hot systems brighten
   ctx.globalCompositeOperation = "lighter";
   const glowScale = Math.min(2.5, Math.max(0.8, Math.sqrt(zoom)));
@@ -994,7 +1060,6 @@ function drawMapLayer(ctx, view, w, h, dpr) {
 
   // system dots by security (wormholes by class)
   const dot = Math.min(4, 1.2 + 0.3 * zoom);
-  const showWh = mapState.settings.showWormholes !== false;
 
   // the Near bubble: every system within N jumps of the Near system, tinted
   if (mapState.nearJumps) {
@@ -1020,18 +1085,28 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     ctx.fill();
   }
 
-  // wormhole heat: a tile per hot system over its dot, filling its grid
-  // cell (with a hairline gap so neighbours stay apart)
+  // wormhole heat: a disc per hot system over its dot, about as wide as
+  // the spacing between systems in its cloud, in a dark gap and a light
+  // ring so it stands out on the orange and red classes too
   if (showWh) {
-    const cellPx = mapState.whCell * view.scale;
-    const side = Math.max(4, cellPx - Math.max(1, cellPx * 0.08));
+    const rad = Math.max(3, mapState.whCell * view.scale * 0.5);
     for (const [id, c] of active.counts) {
       const s = mapState.sysById.get(id);
-      if (!s || !s.class || !onScreen(s, side)) continue;
+      if (!s || !s.class || !onScreen(s, rad + 3)) continue;
       const level = heatLevel(c.kills, c.ganks) * active.scale;
       if (level <= 0) continue;
+      ctx.beginPath();
+      ctx.arc(s.sx, s.sy, rad, 0, 2 * Math.PI);
       ctx.fillStyle = whTileColor(level);
-      ctx.fillRect(s.sx - side / 2, s.sy - side / 2, side, side);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "rgba(10, 14, 19, 0.9)";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s.sx, s.sy, rad + 1.75, 0, 2 * Math.PI);
+      ctx.lineWidth = 1.25;
+      ctx.strokeStyle = "rgba(255, 244, 214, 0.9)";
+      ctx.stroke();
     }
   }
 
@@ -1074,6 +1149,21 @@ function drawMapLayer(ctx, view, w, h, dpr) {
       ctx.fillStyle = hd.color;
       ctx.strokeText(hd.label.toUpperCase(), sx, sy);
       ctx.fillText(hd.label.toUpperCase(), sx, sy);
+    }
+    // each cloud's region name under it, once the clouds are apart
+    if (zoom >= REGION_ZOOM_MIN) {
+      ctx.font = "600 12px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+      ctx.globalAlpha = 0.75;
+      for (const c of mapState.whClouds) {
+        const [sx, sy] = toScreen(view, c.x, c.y - c.r - 0.9 * mapState.whCell);
+        if (sx < -100 || sx > w + 100 || sy < -20 || sy > h + 20) continue;
+        const label = String(mapState.regionNames.get(c.regionId) || "");
+        if (!label) continue;
+        ctx.fillStyle = c.color;
+        ctx.strokeText(label, sx, sy);
+        ctx.fillText(label, sx, sy);
+      }
+      ctx.globalAlpha = 1;
     }
   }
 
