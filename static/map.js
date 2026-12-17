@@ -2005,35 +2005,42 @@ function wireWho() {
   const menu = byId("map-who-menu");
   /** @type {{id:number,name:string,kind:string}[]} the suggestions in the menu */
   let offered = [];
+  /** @type {string[]} each suggestion's text (whoOptions value), lower-cased */
+  let offeredValues = [];
   let active = -1; // the highlighted suggestion; -1 for none
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let timer;
+  // searchSeq drops stale suggestion searches; lookupSeq drops an Enter
+  // lookup only when a newer Enter replaces it (not on blur)
   let searchSeq = 0;
+  let lookupSeq = 0;
 
   // The page draws its own suggestion menu: the browser's datalist does not
   // reliably pop up for options filled in after a search (Firefox).
   const closeMenu = () => {
     offered = [];
+    offeredValues = [];
     active = -1;
     menu.hidden = true;
     menu.innerHTML = "";
     box.setAttribute("aria-expanded", "false");
     box.removeAttribute("aria-activedescendant");
   };
-  const highlight = (/** @type {number} */ i) => {
+  /** Highlights suggestion i (-1: none), scrolled into view for the keys. @param {number} i @param {boolean} [scroll] */
+  const highlight = (i, scroll = true) => {
     active = i;
     menu.querySelectorAll("[role=option]").forEach((el, j) => el.setAttribute("aria-selected", String(j === i)));
     if (i >= 0) {
       box.setAttribute("aria-activedescendant", "map-who-opt-" + i);
       const el = byId("map-who-opt-" + i);
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+      if (scroll && el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
     } else box.removeAttribute("aria-activedescendant");
   };
   /** Offers entities as suggestions. @param {{id:number,name:string,kind:string}[]} entities */
   const showWho = (entities) => {
     const opts = whoOptions(entities);
     offered = opts.map((o) => o.entity);
-    active = -1;
+    offeredValues = opts.map((o) => o.value.toLowerCase());
     if (!opts.length) {
       closeMenu();
       return;
@@ -2045,6 +2052,7 @@ function wireWho() {
           '<span class="n">' + escapeHtml(o.entity.name) + '</span><span class="k">' + escapeHtml(o.label) + "</span></li>",
       )
       .join("");
+    highlight(-1);
     menu.hidden = false;
     box.setAttribute("aria-expanded", "true");
   };
@@ -2073,15 +2081,16 @@ function wireWho() {
     }
     const name = box.value.trim();
     if (!name) return;
-    const same = offered.filter((e) => e.name.toLowerCase() === name.toLowerCase());
+    const lower = name.toLowerCase();
+    const same = offered.filter((e, i) => e.name.toLowerCase() === lower || offeredValues[i] === lower);
     if (same.length === 1) {
       add(same[0]);
       return;
     }
-    const seq = ++searchSeq;
+    const seq = ++lookupSeq;
     try {
       const data = await api("/api/map/entities?exact=1&q=" + encodeURIComponent(name));
-      if (seq !== searchSeq) return;
+      if (seq !== lookupSeq) return;
       const exact = ((data && data.entities) || []).filter((/** @type {any} */ e) => e.name.toLowerCase() === name.toLowerCase());
       if (exact.length === 1) {
         add(exact[0]);
@@ -2098,6 +2107,7 @@ function wireWho() {
   };
   box.addEventListener("input", () => {
     clearTimeout(timer);
+    highlight(-1); // Enter now means the typed text, not an old highlight
     const q = box.value.trim();
     if (q.length < 2) {
       searchSeq++;
@@ -2130,13 +2140,19 @@ function wireWho() {
       else box.value = "";
     }
   });
-  // mousedown, not click: picking must happen before the box loses focus
+  // mousedown, not click: picking must happen before the box loses focus.
+  // Every press on the menu keeps the focus, so its scrollbar and padding
+  // work too.
   menu.addEventListener("mousedown", (e) => {
-    const li = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-i]"));
-    if (!li) return;
     e.preventDefault();
-    const pick = offered[Number(li.dataset.i)];
+    const li = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-i]"));
+    const pick = li && offered[Number(li.dataset.i)];
     if (pick) add(pick);
+  });
+  // the row under the pointer is the highlighted one, as for the keys
+  menu.addEventListener("mouseover", (e) => {
+    const li = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest("[data-i]"));
+    if (li && Number(li.dataset.i) !== active) highlight(Number(li.dataset.i), false);
   });
   box.addEventListener("blur", () => {
     clearTimeout(timer);
