@@ -18,13 +18,15 @@ func TestMapDataFiltersSystems(t *testing.T) {
 		{ID: 31000001, Name: "J1", Security: -1, X: fp(7), Y: fp(8)},            // wormhole
 		{ID: 31000002, Name: "J2", Security: -1, X: fp(9), Y: fp(10)},           // wormhole
 		{ID: 4, Name: "NoPos", Security: 0.5, RegionID: 7},                      // gated, unpositioned
+		{ID: 31000003, Name: "J3", Security: -1, RegionID: 11000001},            // classed by region
+		{ID: 31000004, Name: "J4", Security: -1, WormholeClass: 13},             // own class
 	}
 	nbs := []StaticNeighbour{
 		{From: 1, To: 2}, {From: 2, To: 1},
 		{From: 31000001, To: 31000002}, {From: 31000002, To: 31000001},
 		{From: 2, To: 4}, {From: 4, To: 2},
 	}
-	if err := s.ReplaceStatic(ctx, "b", systems, []StaticRegion{{ID: 7, Name: "Seven"}}, nbs, nil); err != nil {
+	if err := s.ReplaceStatic(ctx, "b", systems, []StaticRegion{{ID: 7, Name: "Seven"}, {ID: 11000001, Name: "A-R00001", WormholeClass: 5}}, nbs, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, regions, gates, err := s.MapData(ctx)
@@ -35,13 +37,16 @@ func TestMapDataFiltersSystems(t *testing.T) {
 	for _, m := range got {
 		ids = append(ids, m.ID)
 	}
-	if !reflect.DeepEqual(ids, []int32{1, 2}) {
-		t.Fatalf("ids = %v, want [1 2]", ids)
+	if !reflect.DeepEqual(ids, []int32{1, 2, 31000003, 31000004}) {
+		t.Fatalf("ids = %v, want [1 2 31000003 31000004]", ids)
+	}
+	if got[0].Class != 0 || got[2].Class != 5 || got[3].Class != 13 || got[2].X != 0 || got[2].RegionID != 11000001 {
+		t.Fatalf("classes = %+v", got)
 	}
 	if got[0].X != 1 || got[0].Y != 2 || got[0].Name != "A" || got[0].RegionID != 7 {
 		t.Fatalf("system = %+v", got[0])
 	}
-	if !reflect.DeepEqual(regions, []StaticRegion{{ID: 7, Name: "Seven"}}) {
+	if !reflect.DeepEqual(regions, []StaticRegion{{ID: 7, Name: "Seven"}, {ID: 11000001, Name: "A-R00001"}}) {
 		t.Fatalf("regions = %+v", regions)
 	}
 	if !reflect.DeepEqual(gates, [][2]int32{{1, 2}}) {

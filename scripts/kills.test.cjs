@@ -321,3 +321,9 @@ test("hot systems: two or more kills in the last 15 minutes, busiest first", () 
   assert.match(k.kfHotHtml([], 0), /Quiet/);
   assert.ok(!k.kfHotHtml([{ ...hot[0], system_name: EVIL }], 0).includes(EVIL));
 });
+
+test("kfInFeed keeps the feed to known space", () => {
+  assert.strictEqual(k.kfInFeed(kill({ system_id: 30000142 })), true);
+  assert.strictEqual(k.kfInFeed(kill({ system_id: 31000005 })), false);
+  assert.strictEqual(k.kfInFeed(kill({ system_id: 31002604 })), false);
+});

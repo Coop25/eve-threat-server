@@ -21,7 +21,8 @@ func seedMap(t *testing.T, e *env) {
 	if err := e.st.ReplaceStatic(context.Background(), "map-test", []store.StaticSystem{
 		{ID: 30000001, Name: "Tanoo", Security: 0.8, RegionID: 10000001, X: &x1, Y: &y1},
 		{ID: 30000002, Name: "Sasta", Security: 0.4, RegionID: 10000001, X: &x2, Y: &y2},
-	}, []store.StaticRegion{{ID: 10000001, Name: "Derelik"}},
+		{ID: 31000005, Name: "Thera", Security: -0.99, RegionID: 11000031, WormholeClass: 12},
+	}, []store.StaticRegion{{ID: 10000001, Name: "Derelik"}, {ID: 11000031, Name: "K-R00033"}},
 		[]store.StaticNeighbour{{From: 30000001, To: 30000002}, {From: 30000002, To: 30000001}}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +61,7 @@ func TestMapSystemsData(t *testing.T) {
 			Name     string  `json:"name"`
 			Security float64 `json:"security"`
 			RegionID int32   `json:"region_id"`
+			Class    *int16  `json:"class"`
 			X, Y     float64
 		} `json:"systems"`
 		Regions []struct {
@@ -71,9 +73,12 @@ func TestMapSystemsData(t *testing.T) {
 	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/systems", "")), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Systems) != 2 || out.Systems[0].Name != "Tanoo" || out.Systems[0].RegionID != 10000001 ||
-		len(out.Regions) != 1 || out.Regions[0].Name != "Derelik" || len(out.Gates) == 0 {
+	if len(out.Systems) != 3 || out.Systems[0].Name != "Tanoo" || out.Systems[0].RegionID != 10000001 ||
+		len(out.Regions) != 2 || out.Regions[0].Name != "Derelik" || len(out.Gates) == 0 {
 		t.Fatalf("out = %+v", out)
+	}
+	if out.Systems[0].Class != nil || out.Systems[2].Name != "Thera" || out.Systems[2].Class == nil || *out.Systems[2].Class != 12 {
+		t.Fatalf("classes = %+v", out.Systems)
 	}
 }
 

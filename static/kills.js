@@ -182,6 +182,15 @@ function kfSeed(s, data, now) {
 }
 
 /**
+ * kfInFeed says whether a live kill belongs in the feed: the shared map stream
+ * also carries wormhole kills, and the feed is known space only.
+ * @param {any} kill
+ */
+function kfInFeed(kill) {
+  return !(kill.system_id >= 31000000 && kill.system_id <= 31999999);
+}
+
+/**
  * kfApply takes one streamed kill: a new one is counted (when it is from
  * today) and listed; a repeat delivery applies only what changed. Returns
  * "buffered" before the first seed, "update" for a kill already listed, else
@@ -711,6 +720,7 @@ function kfRender() {
 
 /** @param {any} kill */
 function kfOnKill(kill) {
+  if (!kfInFeed(kill)) return;
   const s = kf.state;
   const r = kfApply(s, kill, Date.now());
   if (r === "new") {

@@ -17,21 +17,29 @@ type StaticSystem struct {
 	RegionID        int32
 	// X and Y are the EVE Ref 2D map position; nil when the archive has none.
 	X, Y *float64
+	// WormholeClass is the system's own wormhole class; 0 for none (the
+	// region's then applies).
+	WormholeClass int16
 }
 
 // StaticRegion is one region id and its English name.
 type StaticRegion struct {
 	ID   int32
 	Name string
+	// WormholeClass is the region's wormhole class; 0 for none.
+	WormholeClass int16
 }
 
-// MapSystem is a positioned, gated k-space system for the galaxy map.
+// MapSystem is a galaxy-map system: a positioned, gated k-space system, or
+// a wormhole system with a class (no position: the page lays those out).
 type MapSystem struct {
 	ID       int32
 	Name     string
 	Security float64
 	RegionID int32
 	X, Y     float64
+	// Class is the wormhole class; 0 for k-space.
+	Class int16
 }
 
 // StaticNeighbour is a directed stargate link between two systems.
@@ -77,18 +85,18 @@ func (s *Store) ReplaceStatic(ctx context.Context, build string, systems []Stati
 	}
 	sysRows := make([][]any, len(systems))
 	for i, x := range systems {
-		sysRows[i] = []any{x.ID, x.Name, x.Security, x.ConstellationID, x.RegionID, x.X, x.Y}
+		sysRows[i] = []any{x.ID, x.Name, x.Security, x.ConstellationID, x.RegionID, x.X, x.Y, nullClass(x.WormholeClass)}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"systems"},
-		[]string{"system_id", "name", "security", "constellation_id", "region_id", "x", "y"}, pgx.CopyFromRows(sysRows)); err != nil {
+		[]string{"system_id", "name", "security", "constellation_id", "region_id", "x", "y", "wormhole_class"}, pgx.CopyFromRows(sysRows)); err != nil {
 		return fmt.Errorf("copy systems: %w", err)
 	}
 	regionRows := make([][]any, len(regions))
 	for i, r := range regions {
-		regionRows[i] = []any{r.ID, r.Name}
+		regionRows[i] = []any{r.ID, r.Name, nullClass(r.WormholeClass)}
 	}
 	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"regions"},
-		[]string{"region_id", "name"}, pgx.CopyFromRows(regionRows)); err != nil {
+		[]string{"region_id", "name", "wormhole_class"}, pgx.CopyFromRows(regionRows)); err != nil {
 		return fmt.Errorf("copy regions: %w", err)
 	}
 	nbRows := make([][]any, len(neighbours))
@@ -115,6 +123,40 @@ func (s *Store) ReplaceStatic(ctx context.Context, build string, systems []Stati
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// nullClass stores a wormhole class of 0 (none) as NULL.
+func nullClass(c int16) *int16 {
+	if c == 0 {
+		return nil
+	}
+	return &c
+}
+
+// whClassExpr is a system's effective wormhole class: its own, else its
+// region's (systems s, regions r).
+const whClassExpr = `COALESCE(s.wormhole_class, r.wormhole_class)`
+
+// SystemWormholeClasses returns the effective wormhole class of every system
+// that has one.
+func (s *Store) SystemWormholeClasses(ctx context.Context) (map[int32]int16, error) {
+	rows, err := s.pool.Query(ctx, `SELECT s.system_id, `+whClassExpr+` FROM systems s
+		LEFT JOIN regions r ON r.region_id = s.region_id
+		WHERE `+whClassExpr+` IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("query wormhole classes: %w", err)
+	}
+	defer rows.Close()
+	out := map[int32]int16{}
+	for rows.Next() {
+		var id int32
+		var c int16
+		if err := rows.Scan(&id, &c); err != nil {
+			return nil, fmt.Errorf("scan wormhole class: %w", err)
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
 }
 
 // LoadStatic reads all static tables back.
@@ -195,20 +237,25 @@ func (s *Store) RegionNames(ctx context.Context) (map[int32]string, error) {
 }
 
 // MapData returns the galaxy-map systems (positioned k-space systems with at
-// least one stargate), all regions, and the stargate links between the
-// returned systems as unordered pairs (lower id first, each pair once).
+// least one stargate, then wormhole systems with a class), all regions, and
+// the stargate links between the returned systems as unordered pairs (lower
+// id first, each pair once).
 func (s *Store) MapData(ctx context.Context) ([]MapSystem, []StaticRegion, [][2]int32, error) {
-	rows, err := s.pool.Query(ctx, `SELECT system_id, name, security, region_id, x, y FROM systems
+	rows, err := s.pool.Query(ctx, `SELECT system_id, name, security, region_id, x, y, 0::smallint FROM systems
 		WHERE x IS NOT NULL AND y IS NOT NULL AND system_id < 31000000
 		AND EXISTS (SELECT 1 FROM system_neighbours n WHERE n.system_id = systems.system_id)
-		ORDER BY system_id`)
+		UNION ALL
+		SELECT s.system_id, s.name, s.security, s.region_id, 0, 0, `+whClassExpr+` FROM systems s
+		LEFT JOIN regions r ON r.region_id = s.region_id
+		WHERE s.system_id BETWEEN 31000000 AND 31999999 AND `+whClassExpr+` IS NOT NULL
+		ORDER BY 1`)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("query map systems: %w", err)
 	}
 	var systems []MapSystem
 	for rows.Next() {
 		var m MapSystem
-		if err := rows.Scan(&m.ID, &m.Name, &m.Security, &m.RegionID, &m.X, &m.Y); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Security, &m.RegionID, &m.X, &m.Y, &m.Class); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}
