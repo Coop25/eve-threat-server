@@ -405,3 +405,21 @@ test("wormhole visibility, popups and Near", () => {
 test("knownSpace leaves out wormholes", () => {
   assert.deepStrictEqual(plain(m.knownSpace([{ id: 1 }, { id: 2, class: 4 }])), [{ id: 1 }]);
 });
+
+test("findSystems: prefix matches first, then contains, capped", () => {
+  const sys = ["Jita", "Perimeter", "Ajita", "jitaX", "Amarr", "Dodixie"].map((name, i) => ({ id: i + 1, name }));
+  assert.deepStrictEqual(plain(m.findSystems(sys, "jita").map((s) => s.name)), ["Jita", "jitaX", "Ajita"]);
+  assert.deepStrictEqual(plain(m.findSystems(sys, "  JITA ").map((s) => s.name)), ["Jita", "jitaX", "Ajita"]);
+  assert.strictEqual(m.findSystems(sys, "").length, 0);
+  assert.strictEqual(m.findSystems(sys, "   ").length, 0);
+  assert.strictEqual(m.findSystems(sys, "zzz").length, 0);
+  assert.strictEqual(m.findSystems(sys, "a", 2).length, 2);
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: i, name: "J1" + String(i).padStart(5, "0") }));
+  assert.strictEqual(m.findSystems(many, "J1").length, 10);
+});
+
+test("findTarget turns wormholes on only when needed", () => {
+  assert.strictEqual(m.findTarget({ class: 5 }, { showWormholes: false }).showWormholes, true);
+  assert.strictEqual(m.findTarget({ class: 5 }, { showWormholes: true }).showWormholes, true);
+  assert.strictEqual(m.findTarget({}, { showWormholes: false }).showWormholes, false);
+});

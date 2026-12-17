@@ -253,6 +253,42 @@ function nearCandidate(sys) {
   return !sys.class;
 }
 
+/**
+ * findSystems is the Find box's suggestions for q: names starting with it,
+ * then names containing it, each alphabetical, case-insensitive, at most
+ * limit.
+ * @template {{name:string}} T
+ * @param {T[]} systems
+ * @param {string} q
+ * @param {number} [limit]
+ * @returns {T[]}
+ */
+function findSystems(systems, q, limit = 10) {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return [];
+  /** @type {T[]} */ const starts = [];
+  /** @type {T[]} */ const contains = [];
+  for (const s of systems) {
+    const n = String(s.name).toLowerCase();
+    if (n.startsWith(needle)) starts.push(s);
+    else if (n.includes(needle)) contains.push(s);
+  }
+  /** @param {T} a @param {T} b */
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+  return starts.sort(byName).concat(contains.sort(byName)).slice(0, limit);
+}
+
+/**
+ * findTarget is the settings change needed to see sys: a wormhole system
+ * turns Wormholes on.
+ * @param {{class?:number}} sys
+ * @param {{showWormholes?:boolean}} settings
+ * @returns {{showWormholes:boolean}}
+ */
+function findTarget(sys, settings) {
+  return { showWormholes: settings.showWormholes !== false || !!sys.class };
+}
+
 const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
 
 /**
