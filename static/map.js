@@ -1103,6 +1103,11 @@ function locateSystem(sys) {
   mapState.pulse = { systemId: sys.id, start: performance.now() };
   scheduleMapFrame();
   void openSystemPanel(sys);
+  // On narrow screens the panel is a bottom sheet over the canvas centre:
+  // move the system up to the middle of what is still visible.
+  const pr = byId("map-panel").getBoundingClientRect();
+  const cr = byId("map-canvas").getBoundingClientRect();
+  if (pr.height && pr.top > cr.top + cr.height / 3) panMap(0, -(cr.bottom - pr.top) / 2);
 }
 
 /** Pops a card for a kill: newest on top, at most 5, fading after 10 s unless hovered. @param {any} kill */
