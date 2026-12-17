@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/Coop25/eve-threat-server/internal/store"
@@ -31,7 +32,12 @@ func TestWriteFixture(t *testing.T) {
 "30000001":{"solar_system_id":30000001,"name":{"en":"Alpha"},"security_status":0.8583,"constellation_id":20000001,"region_id":10000001,"stargates_to_system_ids":[30000002]},
 "30000002":{"solar_system_id":30000002,"name":{"en":"Beta"},"security_status":0.4,"constellation_id":20000001,"region_id":10000001,"stargates_to_system_ids":[30000001,30000003]},
 "30000003":{"solar_system_id":30000003,"name":{"en":"Gamma"},"security_status":0.1,"constellation_id":20000001,"region_id":10000001,"stargates_to_system_ids":[30000002,30000004]},
-"30000004":{"solar_system_id":30000004,"name":{"en":"Delta"},"security_status":-0.3,"constellation_id":20000002,"region_id":10000001,"stargates_to_system_ids":[30000003]}}`},
+"30000004":{"solar_system_id":30000004,"name":{"en":"Delta"},"security_status":-0.3,"constellation_id":20000002,"region_id":10000001,"stargates_to_system_ids":[30000003]},
+"31000001":{"solar_system_id":31000001,"name":{"en":"J100001"},"security_status":-0.99,"constellation_id":21000001,"region_id":11000001,"stargates_to_system_ids":[]},
+"31000005":{"solar_system_id":31000005,"name":{"en":"Thera"},"security_status":-0.99,"constellation_id":21000324,"region_id":11000001,"wormhole_class_id":12,"stargates_to_system_ids":[]}}`},
+		{"reference-data/regions.json", `{
+"10000001":{"region_id":10000001,"name":{"en":"Derelik"}},
+"11000001":{"region_id":11000001,"name":{"en":"A-R00001"},"wormhole_class_id":5}}`},
 		{"reference-data/categories.json", `{"6":{"category_id":6,"name":{"en":"Ship"}},"65":{"category_id":65,"name":{"en":"Structure"}}}`},
 		{"reference-data/groups.json", `{
 "463":{"group_id":463,"category_id":6,"name":{"en":"Mining Barge"}},
@@ -132,6 +138,18 @@ func TestLoadFixture(t *testing.T) {
 	}
 	if _, ok := snap.SystemByName("nowhere"); ok {
 		t.Fatal("unexpected match")
+	}
+}
+
+func TestLoadWormholeClass(t *testing.T) {
+	st, _ := loadedSnapshot(t)
+	got, err := st.SystemWormholeClasses(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int32]int16{31000001: 5, 31000005: 12}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("classes = %v, want %v", got, want)
 	}
 }
 

@@ -25,11 +25,13 @@ type refSystem struct {
 	RegionID        int32                   `json:"region_id"`
 	Stargates       []int32                 `json:"stargates_to_system_ids"`
 	Position2D      *struct{ X, Y float64 } `json:"position2_d"`
+	WormholeClass   int16                   `json:"wormhole_class_id"`
 }
 
 type refRegion struct {
-	ID   int32             `json:"region_id"`
-	Name map[string]string `json:"name"`
+	ID            int32             `json:"region_id"`
+	Name          map[string]string `json:"name"`
+	WormholeClass int16             `json:"wormhole_class_id"`
 }
 
 type refType struct {
@@ -148,7 +150,8 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 					return fmt.Errorf("system %d has no name.en", s.ID)
 				}
 				sys := store.StaticSystem{ID: s.ID, Name: s.Name["en"],
-					Security: *s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID}
+					Security: *s.Security, ConstellationID: s.ConstellationID, RegionID: s.RegionID,
+					WormholeClass: s.WormholeClass}
 				if s.Position2D != nil {
 					sys.X, sys.Y = &s.Position2D.X, &s.Position2D.Y
 				}
@@ -174,7 +177,7 @@ func Load(ctx context.Context, httpClient *http.Client, url string, st *store.St
 				if r.Name["en"] == "" {
 					return nil
 				}
-				regions = append(regions, store.StaticRegion{ID: r.ID, Name: r.Name["en"]})
+				regions = append(regions, store.StaticRegion{ID: r.ID, Name: r.Name["en"], WormholeClass: r.WormholeClass})
 				return nil
 			})
 		case "types.json":
