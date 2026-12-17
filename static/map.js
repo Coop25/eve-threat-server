@@ -168,6 +168,20 @@ function knownSpace(systems) {
 }
 
 /**
+ * whCellSize is the spacing of the wormhole grid in map units: a fixed
+ * fraction of known space's width.
+ * @param {{class?:number,x:number}[]} systems
+ */
+function whCellSize(systems) {
+  let minX = Infinity, maxX = -Infinity;
+  for (const s of knownSpace(systems)) {
+    if (s.x < minX) minX = s.x;
+    if (s.x > maxX) maxX = s.x;
+  }
+  return Math.max(minX === Infinity ? 0 : maxX - minX, 1) / WH_CELL_DIV;
+}
+
+/**
  * layoutWormholes gives every wormhole system (one with a class) an x, y:
  * a square-ish block per class group, its systems by name, the blocks in
  * WH_COLUMNS columns starting right of known space and level with its top.
@@ -472,6 +486,25 @@ function placeLabels(items, dots, gap, r) {
     }
   }
   return out;
+}
+
+// WH_TILE_FULL is the heat level at which a wormhole heat tile is at its
+// hottest colour: about a busy live system (HISTORY_LEVEL_CAP).
+const WH_TILE_FULL = 8;
+
+/**
+ * whTileColor is the fill of a wormhole system's heat tile. J-space is drawn
+ * as a packed grid, where glows run together and clash with the class
+ * colours, so its heat is a solid square per system instead: deep red for a
+ * kill, through orange, to pale yellow at WH_TILE_FULL and above.
+ * @param {number} level heatLevel, already scaled
+ */
+function whTileColor(level) {
+  const t = Math.max(0, Math.min(1, level / WH_TILE_FULL));
+  const g = Math.round(60 + 175 * t);
+  const b = Math.round(50 + 90 * t);
+  const a = (0.7 + 0.3 * t).toFixed(2);
+  return `rgba(255, ${g}, ${b}, ${a})`;
 }
 
 /**
@@ -791,6 +824,8 @@ const mapState = {
   /** @type {Map<number, string>} */ regionNames: new Map(),
   /** @type {Map<number, {x:number,y:number}>} */ centroids: new Map(),
   /** @type {{label:string,color:string,x:number,y:number}[]} */ whHeadings: [],
+  /** the wormhole grid's cell, in map units (whCellSize) */
+  whCell: 0,
   /** @type {Map<number, number[]>} */ adj: new Map(),
   /** @type {any[][]} */ gates: [],
   /** @type {Map<string, any[]>} */ byColor: new Map(),
@@ -870,6 +905,7 @@ function initMapData(data) {
   mapState.sysByName = new Map(mapState.systems.map((s) => [String(s.name).toLowerCase(), s]));
   mapState.regionNames = new Map((data.regions || []).map((/** @type {any} */ r) => [r.id, r.name]));
   mapState.whHeadings = layoutWormholes(mapState.systems);
+  mapState.whCell = whCellSize(mapState.systems);
   mapState.centroids = regionCentroids(knownSpace(mapState.systems));
   mapState.adj = buildAdjacency(data.gates || []);
   mapState.gates = [];
@@ -943,7 +979,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   for (const [id, c] of active.counts) {
     const level = heatLevel(c.kills, c.ganks) * active.scale;
     const s = mapState.sysById.get(id);
-    if (level <= 0 || !s || !shouldShowKill(s, mapState.settings)) continue;
+    if (level <= 0 || !s || s.class || !shouldShowKill(s, mapState.settings)) continue;
     const r = (5 + 5 * level) * glowScale;
     if (!onScreen(s, r)) continue;
     const a = Math.min(0.75, 0.12 + 0.08 * level);
@@ -982,6 +1018,21 @@ function drawMapLayer(ctx, view, w, h, dpr) {
       ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
     }
     ctx.fill();
+  }
+
+  // wormhole heat: a tile per hot system over its dot, filling its grid
+  // cell (with a hairline gap so neighbours stay apart)
+  if (showWh) {
+    const cellPx = mapState.whCell * view.scale;
+    const side = Math.max(4, cellPx - Math.max(1, cellPx * 0.08));
+    for (const [id, c] of active.counts) {
+      const s = mapState.sysById.get(id);
+      if (!s || !s.class || !onScreen(s, side)) continue;
+      const level = heatLevel(c.kills, c.ganks) * active.scale;
+      if (level <= 0) continue;
+      ctx.fillStyle = whTileColor(level);
+      ctx.fillRect(s.sx - side / 2, s.sy - side / 2, side, side);
+    }
   }
 
   // the Near system and the selected one

@@ -486,3 +486,20 @@ test("whoOptions tells apart a corporation and an alliance with one name", () =>
   assert.deepStrictEqual(opts.map((o) => o.label), ["Alliance", "Corporation", "Alliance"]);
   assert.strictEqual(opts[2].entity.id, 3);
 });
+
+test("whCellSize matches the wormhole grid's spacing", () => {
+  const k1 = { name: "A", x: 0, y: 0 }, k2 = { name: "B", x: 1800, y: 900 };
+  const wh = [{ name: "J1", class: 1, x: 0, y: 0 }, { name: "J2", class: 1, x: 0, y: 0 }];
+  m.layoutWormholes([k1, k2, ...wh]);
+  const cell = m.whCellSize([k1, k2, ...wh]);
+  assert.strictEqual(cell, 10);
+  assert.ok(Math.abs(Math.hypot(wh[1].x - wh[0].x, wh[1].y - wh[0].y) - cell) < 1e-9);
+  assert.strictEqual(m.whCellSize([]), 1 / 180);
+});
+
+test("whTileColor goes from deep red to pale yellow and caps", () => {
+  assert.strictEqual(m.whTileColor(0), "rgba(255, 60, 50, 0.70)");
+  assert.strictEqual(m.whTileColor(8), "rgba(255, 235, 140, 1.00)");
+  assert.strictEqual(m.whTileColor(50), m.whTileColor(8));
+  assert.strictEqual(m.whTileColor(4), "rgba(255, 148, 95, 0.85)");
+});
