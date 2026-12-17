@@ -525,13 +525,6 @@ test("whCellSize is a fixed fraction of known space's width", () => {
   assert.strictEqual(m.whCellSize([]), 1 / 180);
 });
 
-test("whTileColor goes from deep red to pale yellow and caps", () => {
-  assert.strictEqual(m.whTileColor(0), "rgba(255, 60, 50, 0.70)");
-  assert.strictEqual(m.whTileColor(8), "rgba(255, 235, 140, 1.00)");
-  assert.strictEqual(m.whTileColor(50), m.whTileColor(8));
-  assert.strictEqual(m.whTileColor(4), "rgba(255, 148, 95, 0.85)");
-});
-
 test("regionShape keeps a region's real shape, about a cell apart", () => {
   const cell = 10;
   // two clumps far apart (real units are huge), plus a far stray

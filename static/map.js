@@ -640,25 +640,6 @@ function placeLabels(items, dots, gap, r) {
   return out;
 }
 
-// WH_TILE_FULL is the heat level at which a wormhole heat tile is at its
-// hottest colour: about a busy live system (HISTORY_LEVEL_CAP).
-const WH_TILE_FULL = 8;
-
-/**
- * whTileColor is the fill of a wormhole system's heat disc. J-space is drawn
- * in dense region clouds, where glows run together and clash with the class
- * colours, so its heat is a solid disc per system instead: deep red for a
- * kill, through orange, to pale yellow at WH_TILE_FULL and above.
- * @param {number} level heatLevel, already scaled
- */
-function whTileColor(level) {
-  const t = Math.max(0, Math.min(1, level / WH_TILE_FULL));
-  const g = Math.round(60 + 175 * t);
-  const b = Math.round(50 + 90 * t);
-  const a = (0.7 + 0.3 * t).toFixed(2);
-  return `rgba(255, ${g}, ${b}, ${a})`;
-}
-
 /**
  * heatLevel is the log-scaled heat weight: kills + 2 x ganks.
  * @param {number} kills
@@ -1169,7 +1150,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   for (const [id, c] of active.counts) {
     const level = heatLevel(c.kills, c.ganks) * active.scale;
     const s = mapState.sysById.get(id);
-    if (level <= 0 || !s || s.class || !shouldShowKill(s, mapState.settings)) continue;
+    if (level <= 0 || !s || !shouldShowKill(s, mapState.settings)) continue;
     const r = (5 + 5 * level) * glowScale;
     if (!onScreen(s, r)) continue;
     const a = Math.min(0.75, 0.12 + 0.08 * level);
@@ -1207,32 +1188,6 @@ function drawMapLayer(ctx, view, w, h, dpr) {
       ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
     }
     ctx.fill();
-  }
-
-  // wormhole heat: a disc per hot system over its dot, no wider than the
-  // spacing between systems in its cloud, in a dark gap and a light
-  // ring so it stands out on the orange and red classes too
-  if (showWh) {
-    // within half the closest spacing regionShape allows, ring included
-    const rad = Math.max(3, 0.375 * WH_GAP * mapState.whCell * view.scale - 2.4);
-    for (const [id, c] of active.counts) {
-      const s = mapState.sysById.get(id);
-      if (!s || !s.class || !onScreen(s, rad + 3)) continue;
-      const level = heatLevel(c.kills, c.ganks) * active.scale;
-      if (level <= 0) continue;
-      ctx.beginPath();
-      ctx.arc(s.sx, s.sy, rad, 0, 2 * Math.PI);
-      ctx.fillStyle = whTileColor(level);
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "rgba(10, 14, 19, 0.9)";
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(s.sx, s.sy, rad + 1.75, 0, 2 * Math.PI);
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = "rgba(255, 244, 214, 0.9)";
-      ctx.stroke();
-    }
   }
 
   // the Near system and the selected one
