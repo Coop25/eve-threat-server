@@ -30,13 +30,16 @@ type StaticRegion struct {
 	WormholeClass int16
 }
 
-// MapSystem is a positioned, gated k-space system for the galaxy map.
+// MapSystem is a galaxy-map system: a positioned, gated k-space system, or
+// a wormhole system with a class (no position: the page lays those out).
 type MapSystem struct {
 	ID       int32
 	Name     string
 	Security float64
 	RegionID int32
 	X, Y     float64
+	// Class is the wormhole class; 0 for k-space.
+	Class int16
 }
 
 // StaticNeighbour is a directed stargate link between two systems.
@@ -234,20 +237,25 @@ func (s *Store) RegionNames(ctx context.Context) (map[int32]string, error) {
 }
 
 // MapData returns the galaxy-map systems (positioned k-space systems with at
-// least one stargate), all regions, and the stargate links between the
-// returned systems as unordered pairs (lower id first, each pair once).
+// least one stargate, then wormhole systems with a class), all regions, and
+// the stargate links between the returned systems as unordered pairs (lower
+// id first, each pair once).
 func (s *Store) MapData(ctx context.Context) ([]MapSystem, []StaticRegion, [][2]int32, error) {
-	rows, err := s.pool.Query(ctx, `SELECT system_id, name, security, region_id, x, y FROM systems
+	rows, err := s.pool.Query(ctx, `SELECT system_id, name, security, region_id, x, y, 0::smallint FROM systems
 		WHERE x IS NOT NULL AND y IS NOT NULL AND system_id < 31000000
 		AND EXISTS (SELECT 1 FROM system_neighbours n WHERE n.system_id = systems.system_id)
-		ORDER BY system_id`)
+		UNION ALL
+		SELECT s.system_id, s.name, s.security, s.region_id, 0, 0, `+whClassExpr+` FROM systems s
+		LEFT JOIN regions r ON r.region_id = s.region_id
+		WHERE s.system_id BETWEEN 31000000 AND 31999999 AND `+whClassExpr+` IS NOT NULL
+		ORDER BY 1`)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("query map systems: %w", err)
 	}
 	var systems []MapSystem
 	for rows.Next() {
 		var m MapSystem
-		if err := rows.Scan(&m.ID, &m.Name, &m.Security, &m.RegionID, &m.X, &m.Y); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Security, &m.RegionID, &m.X, &m.Y, &m.Class); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}

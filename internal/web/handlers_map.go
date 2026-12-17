@@ -32,6 +32,9 @@ type mapSystemJSON struct {
 	RegionID int32   `json:"region_id"`
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
+	// Class is the wormhole class, absent for k-space; wormhole systems have
+	// no position (x, y are 0) and the page lays them out by class.
+	Class int16 `json:"class,omitempty"`
 }
 
 type mapRegionJSON struct {
@@ -102,7 +105,7 @@ func (s *Server) handleMapSystems(w http.ResponseWriter, r *http.Request) {
 		out.Gates = [][2]int32{}
 	}
 	for _, sy := range systems {
-		out.Systems = append(out.Systems, mapSystemJSON{sy.ID, sy.Name, sy.Security, sy.RegionID, sy.X, sy.Y})
+		out.Systems = append(out.Systems, mapSystemJSON{sy.ID, sy.Name, sy.Security, sy.RegionID, sy.X, sy.Y, sy.Class})
 	}
 	for _, rg := range regions {
 		out.Regions = append(out.Regions, mapRegionJSON{rg.ID, rg.Name})
