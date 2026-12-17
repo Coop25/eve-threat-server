@@ -30,6 +30,10 @@
 
   <form class="map-bar" id="map-settings" autocomplete="off" aria-label="Map settings">
     <div class="map-ctl">
+      <input id="map-find" class="map-near map-find" type="search" list="map-find-options" placeholder="Find system…" autocomplete="off" aria-label="Find a system">
+      <datalist id="map-find-options"></datalist>
+    </div>
+    <div class="map-ctl">
       <span class="lbl" id="map-win-l">Heat</span>
       <div class="seg" role="radiogroup" aria-labelledby="map-win-l">
         <label><input type="radio" name="map-window" value="1h"><span>1h</span></label>
@@ -65,10 +69,6 @@
 
   <main class="map-main">
     <canvas id="map-canvas" aria-label="Galaxy map: drag to pan, scroll or pinch to zoom, click a system for its kills"></canvas>
-    <div class="map-find">
-      <input id="map-find" type="search" list="map-find-options" placeholder="Find system…" autocomplete="off" aria-label="Find a system">
-      <datalist id="map-find-options"></datalist>
-    </div>
     <p class="map-status" id="map-status" role="status" hidden></p>
     <aside class="map-panel" id="map-panel" aria-labelledby="map-panel-name" hidden>
       <div class="map-panel-h">
