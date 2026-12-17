@@ -525,13 +525,6 @@ test("whCellSize is a fixed fraction of known space's width", () => {
   assert.strictEqual(m.whCellSize([]), 1 / 180);
 });
 
-test("whTileColor goes from deep red to pale yellow and caps", () => {
-  assert.strictEqual(m.whTileColor(0), "rgba(255, 60, 50, 0.70)");
-  assert.strictEqual(m.whTileColor(8), "rgba(255, 235, 140, 1.00)");
-  assert.strictEqual(m.whTileColor(50), m.whTileColor(8));
-  assert.strictEqual(m.whTileColor(4), "rgba(255, 148, 95, 0.85)");
-});
-
 test("regionShape keeps a region's real shape, about a cell apart", () => {
   const cell = 10;
   // two clumps far apart (real units are huge), plus a far stray
@@ -604,4 +597,45 @@ test("regionShape keeps far strays in order and apart", () => {
   let closest = Infinity;
   for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
   assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
+});
+
+test("glows covers wormholes with heat when they are shown", () => {
+  const wh = { id: 31000001, class: 5 };
+  const ks = { id: 30000142 };
+  assert.strictEqual(m.glows(wh, 2, { showWormholes: true }), true);
+  assert.strictEqual(m.glows(ks, 2, { showWormholes: false }), true);
+  assert.strictEqual(m.glows(wh, 2, { showWormholes: false }), false);
+  assert.strictEqual(m.glows(wh, 0, { showWormholes: true }), false);
+  assert.strictEqual(m.glows(undefined, 2, { showWormholes: true }), false);
+});
+
+test("shelfPack fills rows up to the width and centres them", () => {
+  const items = [3, 3, 3, 5].map((w) => ({ w, dx: -1, dy: -1 }));
+  const out = plain(m.shelfPack(items, (it) => it.w, () => 2, 7));
+  // rows [3, 3], [3], [5]: each centred on the widest (6)
+  assert.deepStrictEqual(out, { w: 6, h: 6 });
+  assert.deepStrictEqual(items.map((it) => [it.dx, it.dy]), [[0, 0], [3, 0], [1.5, 2], [0.5, 4]]);
+  // an item wider than the row gets a row of its own
+  const wide = [{ w: 10, dx: 0, dy: 0 }, { w: 2, dx: 0, dy: 0 }];
+  assert.deepStrictEqual(plain(m.shelfPack(wide, (it) => it.w, () => 1, 4)), { w: 10, h: 2 });
+  assert.strictEqual(wide[1].dx, 4, "centred under the wide one");
+});
+
+test("layoutWormholes blocks do not overlap and small ones leave room for headings", () => {
+  const k = [{ id: 1, name: "A", x: 0, y: 0 }, { id: 2, name: "B", x: 1800, y: 900 }];
+  const plan = { 1: [80, 90, 100], 2: [70, 75], 5: [95, 85, 90, 100], 12: [1], 13: [25], 14: [1] };
+  const wh = [];
+  let id = 31000000, rid = 11000000;
+  for (const [cls, regions] of Object.entries(plan)) for (const n of regions) { rid++; for (let i = 0; i < n; i++) wh.push({ id: id++, name: "J" + id, class: Number(cls), region_id: rid, x: 0, y: 0 }); }
+  const { headings, clouds } = m.layoutWormholes([...k, ...wh]);
+  const cell = m.whCellSize([...k, ...wh]);
+  for (let i = 0; i < clouds.length; i++) for (let j = i + 1; j < clouds.length; j++) {
+    const a = clouds[i], b = clouds[j];
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r, a.regionId + " overlaps " + b.regionId);
+  }
+  // headings on one row are at least the minimum block width apart
+  for (let i = 0; i < headings.length; i++) for (let j = i + 1; j < headings.length; j++) {
+    const a = headings[i], b = headings[j];
+    if (Math.abs(a.y - b.y) < 1e-6) assert.ok(Math.abs(a.x - b.x) >= 26 * cell - 1e-6, a.label + " / " + b.label);
+  }
 });
