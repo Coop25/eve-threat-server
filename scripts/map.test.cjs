@@ -598,3 +598,13 @@ test("regionShape keeps far strays in order and apart", () => {
   for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) closest = Math.min(closest, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
   assert.ok(closest >= 0.75 * 1.1 * cell * 0.99, "closest " + closest);
 });
+
+test("glows covers wormholes with heat when they are shown", () => {
+  const wh = { id: 31000001, class: 5 };
+  const ks = { id: 30000142 };
+  assert.strictEqual(m.glows(wh, 2, { showWormholes: true }), true);
+  assert.strictEqual(m.glows(ks, 2, { showWormholes: false }), true);
+  assert.strictEqual(m.glows(wh, 2, { showWormholes: false }), false);
+  assert.strictEqual(m.glows(wh, 0, { showWormholes: true }), false);
+  assert.strictEqual(m.glows(undefined, 2, { showWormholes: true }), false);
+});

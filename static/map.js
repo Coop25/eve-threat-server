@@ -641,6 +641,17 @@ function placeLabels(items, dots, gap, r) {
 }
 
 /**
+ * glows says whether a system with heat level gets a heat glow: any shown
+ * system with heat, wormholes included (they are spaced like known space).
+ * @param {{class?:number}|undefined} sys
+ * @param {number} level
+ * @param {{showWormholes?:boolean}} settings
+ */
+function glows(sys, level, settings) {
+  return level > 0 && !!sys && shouldShowKill(sys, settings);
+}
+
+/**
  * heatLevel is the log-scaled heat weight: kills + 2 x ganks.
  * @param {number} kills
  * @param {number} ganks
@@ -1150,7 +1161,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   for (const [id, c] of active.counts) {
     const level = heatLevel(c.kills, c.ganks) * active.scale;
     const s = mapState.sysById.get(id);
-    if (level <= 0 || !s || !shouldShowKill(s, mapState.settings)) continue;
+    if (!glows(s, level, mapState.settings)) continue;
     const r = (5 + 5 * level) * glowScale;
     if (!onScreen(s, r)) continue;
     const a = Math.min(0.75, 0.12 + 0.08 * level);
