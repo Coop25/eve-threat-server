@@ -167,7 +167,7 @@ func (s *Server) handleMapSystemKills(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid system id")
 		return
 	}
-	kms, err := s.deps.Map.SystemKills(r.Context(), int32(id), s.deps.Now().Add(-systemKillsWindow), systemKillsLimit)
+	kms, err := s.deps.Map.SystemKills(r.Context(), int32(id), s.deps.Now().Add(-systemKillsWindow), s.deps.Now().Add(time.Minute), systemKillsLimit)
 	if err != nil {
 		log.Printf("map: system kills: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to load kills")
