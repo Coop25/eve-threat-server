@@ -1031,6 +1031,7 @@ function showKillPopup(kill) {
   const el = document.createElement("div");
   el.className = "map-card";
   el.dataset.kill = id;
+  el.dataset.system = String(kill.system_id);
   el.title = "Click to centre the map on this system";
   el.innerHTML = renderKillCard(kill, mapState.sysById);
   box.prepend(el);
@@ -1284,6 +1285,13 @@ function wireMapSettings() {
     s.showWormholes = /** @type {HTMLInputElement} */ (byId("map-wh")).checked;
     saveMapSettings();
     if (mapState.selected && !shouldShowKill(mapState.selected, s)) closeSystemPanel();
+    // pings and cards already up for now-hidden systems go too
+    /** @param {number} id */
+    const hidden = (id) => !shouldShowKill(mapState.sysById.get(id), s);
+    mapState.pings = mapState.pings.filter((p) => !hidden(p.systemId));
+    for (const card of Array.from(byId("map-cards").children)) {
+      if (hidden(Number(/** @type {HTMLElement} */ (card).dataset.system))) card.remove();
+    }
     scheduleMapDraw();
   });
   // Enter in a field applies it instead of submitting the form.

@@ -59,7 +59,8 @@ fights?" isn't readable).
 - **Layout (client, `map.js`, pure and unit-tested):** blocks to the right of
   New Eden's bounding box, in order C1…C6, Thera, Shattered, Drifter. Each
   block is a square-ish grid of its systems sorted by name, with a class
-  heading drawn above it at the same zoom levels as region names. Spacing is
+  heading drawn above it at every zoom, so J-space can be found from the
+  opening view (builder's call; first written as "region-name zooms"). Spacing is
   scaled from k-space's typical system spacing so dots read the same size.
   The initial view still fits New Eden only; you pan right to reach J-space.
 - **Drawing:** wormhole dots in one color per class (not the security scale).
