@@ -34,8 +34,10 @@ type mapSystemJSON struct {
 	RegionID int32   `json:"region_id"`
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
-	// Class is the wormhole class, absent for k-space; wormhole systems have
-	// no position (x, y are 0) and the page lays them out by class.
+	// Class is the wormhole class, absent for k-space. A wormhole system's
+	// x, y are its 3D position seen from above (0, 0 when unknown), in
+	// another scale from k-space: the page lays J-space out itself and uses
+	// them only for each region's shape.
 	Class int16 `json:"class,omitempty"`
 }
 
