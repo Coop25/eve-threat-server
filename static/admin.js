@@ -505,7 +505,9 @@ function affiliationTile(a, now) {
   const stale = Number(a.stale) || 0;
   const fresh = Math.max(0, total - stale);
   const failing = Number(a.failures) > 0;
-  const chip = failing ? "Failing" : total === 0 ? "Empty" : stale === 0 ? "Up to date" : "Catching up";
+  // Held back while Tranquility is down: a wait, not a failure.
+  const offline = Boolean(a.offline);
+  const chip = offline ? "Tranquility offline" : failing ? "Failing" : total === 0 ? "Empty" : stale === 0 ? "Up to date" : "Catching up";
   // A live countdown: tickCountdowns updates it every second between loads.
   const next = a.next_wave
     ? '<time class="aff-next" data-at="' + escapeHtml(a.next_wave) + '" datetime="' + escapeHtml(a.next_wave) + '">' +
@@ -521,11 +523,12 @@ function affiliationTile(a, now) {
   const staleAfter = shortDuration(Number(a.stale_after_seconds) || 0);
   const minAge = shortDuration(Number(a.min_age_seconds) || 0);
   return healthTile(
-    failing ? "caution" : total === 0 ? "unknown" : "quiet", "Corp refresh", chip,
+    offline ? "unknown" : failing ? "caution" : total === 0 ? "unknown" : "quiet", "Corp refresh", chip,
     '<div class="ht-val">' + escapeHtml(fmtCount(stale)) + "<small>of " + escapeHtml(fmtCount(total)) + " due</small></div>" +
       '<div class="adm-bar" role="progressbar" aria-label="Capsuleers with fresh corp data" aria-valuemin="0" aria-valuemax="' + escapeHtml(total) +
       '" aria-valuenow="' + escapeHtml(fresh) + '"><i style="flex:' + fresh + '"></i></div>' +
       '<dl class="ht-rows">' +
+      (offline ? healthRow("Tranquility", "offline \u00b7 " + escapeHtml(a.offline)) : "") +
       healthRow("Next wave", next) +
       healthRow("Last wave", escapeHtml(last), a.last_error ? "bad" : "") +
       healthRow("Caught up", escapeHtml(caughtUp), stale === 0 ? "ok" : "") +

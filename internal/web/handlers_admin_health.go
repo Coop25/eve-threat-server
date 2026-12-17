@@ -158,6 +158,9 @@ type affiliationHealth struct {
 	LastError         string     `json:"last_error"`
 	Failures          int        `json:"failures"`
 	Checked           int        `json:"checked"`
+	// Offline is why waves are held back while Tranquility is down; "" when
+	// they are not.
+	Offline string `json:"offline"`
 }
 
 type gapJSON struct {
@@ -358,6 +361,7 @@ func (s *Server) affiliationHealth(ctx context.Context, src HealthSource, now ti
 		StaleAfterSeconds: int64(st.StaleAfter / time.Second), MinAgeSeconds: int64(st.MinAge / time.Second), Batch: st.Batch,
 		MinWaitSeconds: int64(st.MinWait / time.Second), MaxWaitSeconds: int64(st.MaxWait / time.Second),
 		LastChecked: st.LastChecked, LastError: st.LastError, Failures: st.Failures, Checked: st.Checked,
+		Offline: st.Offline,
 	}
 	total, stale, oldest, ok, err := src.AffiliationAges(ctx, now.Add(-st.StaleAfter))
 	if err != nil {

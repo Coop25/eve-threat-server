@@ -436,7 +436,8 @@ func TestAdminHealthAffiliations(t *testing.T) {
 
 	next := time.Date(2026, 12, 11, 12, 7, 0, 0, time.UTC)
 	ref := fakeRefresher{Batch: 1000, MinWait: 5 * time.Minute, MaxWait: 20 * time.Minute, StaleAfter: 24 * time.Hour, MinAge: time.Hour,
-		NextWave: next, LastChecked: 0, Failures: 2, LastError: "esi: HTTP 502", Checked: 3000}
+		NextWave: next, LastChecked: 0, Failures: 2, LastError: "esi: HTTP 502", Checked: 3000,
+		Offline: "ESI status answered HTTP 503"}
 	h := newHealthEnv(t, nil, nil, func(d *Deps) { d.Affiliations = ref })
 	a, ok := h.get()["affiliations"].(map[string]any)
 	if !ok {
@@ -446,6 +447,7 @@ func TestAdminHealthAffiliations(t *testing.T) {
 		"total": 50000.0, "stale": 1200.0, "oldest": "2026-12-09T00:00:00Z", "stale_after_seconds": 86400.0, "min_age_seconds": 3600.0,
 		"batch": 1000.0, "min_wait_seconds": 300.0, "max_wait_seconds": 1200.0, "next_wave": "2026-12-11T12:07:00Z",
 		"last_wave": nil, "last_checked": 0.0, "last_error": "esi: HTTP 502", "failures": 2.0, "checked": 3000.0,
+		"offline": "ESI status answered HTTP 503",
 	} {
 		if a[k] != want {
 			t.Errorf("%s = %v, want %v", k, a[k], want)
