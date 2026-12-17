@@ -490,6 +490,42 @@ func (c *Client) LookupID(ctx context.Context, kind, name string) (id int64, can
 	return 0, "", false, nil
 }
 
+// NamedEntity is a corporation or alliance ESI found by name.
+type NamedEntity struct {
+	ID   int64
+	Name string
+	Kind string // "corporation" or "alliance"
+}
+
+// LookupEntities finds the corporations and alliances called exactly name
+// (case ignored) in one POST /universe/ids/ call. While ESI is limiting the
+// client it returns nothing at once rather than wait.
+func (c *Client) LookupEntities(ctx context.Context, name string) ([]NamedEntity, error) {
+	if c.Paused() {
+		return nil, nil
+	}
+	var res map[string][]struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	err := c.post(ctx, "/universe/ids/", []string{name}, &res)
+	if se, ok := err.(*StatusError); ok && se.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []NamedEntity
+	for _, kind := range []string{"alliance", "corporation"} {
+		for _, m := range res[lookupKinds[kind]] {
+			if strings.EqualFold(m.Name, name) {
+				out = append(out, NamedEntity{ID: m.ID, Name: m.Name, Kind: kind})
+			}
+		}
+	}
+	return out, nil
+}
+
 // ServerStatus is Tranquility's state from GET /status/.
 type ServerStatus struct {
 	Players       int       `json:"players"`

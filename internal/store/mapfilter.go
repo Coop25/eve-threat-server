@@ -45,29 +45,34 @@ func (f KillFilter) Key() string {
 // corporation IDs and the alliance IDs. "" when the filter is empty.
 //
 // Any side: the victim's corporation or alliance, or an attacker's, is one
-// of them; the attacker side uses the per-entity attacker indexes rather
-// than probing every kill in the range. Between: the victim is one of them
-// and so is an attacker who is not in the victim's own corporation or
-// alliance.
+// of them. Between: the victim is one of them and so is an attacker who is
+// not in the victim's own corporation or alliance. Each side is a lookup on
+// a per-entity index (the "<> 0" lets the partial victim indexes match a
+// generic plan) instead of a check of every kill in the range.
 func killFilterSQL(f KillFilter, from, until, corps, alliances string) string {
 	if f.Empty() {
 		return ""
 	}
-	victim := `(k.victim_corporation_id = ANY(` + corps + `) OR k.victim_alliance_id = ANY(` + alliances + `))`
+	inRange := ` AND killmail_time >= ` + from + ` AND killmail_time < ` + until
+	victims := `
+		    SELECT killmail_id FROM killmails
+		     WHERE victim_corporation_id = ANY(` + corps + `) AND victim_corporation_id <> 0` + inRange + `
+		    UNION
+		    SELECT killmail_id FROM killmails
+		     WHERE victim_alliance_id = ANY(` + alliances + `) AND victim_alliance_id <> 0` + inRange
 	if f.Between {
-		return ` AND ` + victim + ` AND EXISTS (
+		return ` AND k.killmail_id IN (` + victims + `) AND EXISTS (
 		    SELECT 1 FROM killmail_attackers a
 		     WHERE a.killmail_id = k.killmail_id
 		       AND (a.corporation_id = ANY(` + corps + `) OR a.alliance_id = ANY(` + alliances + `))
 		       AND a.corporation_id <> k.victim_corporation_id
 		       AND (k.victim_alliance_id = 0 OR a.alliance_id <> k.victim_alliance_id))`
 	}
-	return ` AND (` + victim + ` OR k.killmail_id IN (
-		    SELECT killmail_id FROM killmail_attackers
-		     WHERE corporation_id = ANY(` + corps + `) AND killmail_time >= ` + from + ` AND killmail_time < ` + until + `
+	return ` AND k.killmail_id IN (` + victims + `
 		    UNION
-		    SELECT killmail_id FROM killmail_attackers
-		     WHERE alliance_id = ANY(` + alliances + `) AND killmail_time >= ` + from + ` AND killmail_time < ` + until + `))`
+		    SELECT killmail_id FROM killmail_attackers WHERE corporation_id = ANY(` + corps + `)` + inRange + `
+		    UNION
+		    SELECT killmail_id FROM killmail_attackers WHERE alliance_id = ANY(` + alliances + `)` + inRange + `)`
 }
 
 // filterArgs appends the filter's corporation and alliance IDs to args when

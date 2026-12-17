@@ -70,6 +70,9 @@ type Deps struct {
 	// routes); Lookup resolves names for them and may be nil.
 	Standings StandingsStore
 	Lookup    EntityLookup
+	// FindEntities finds the corporations and alliances called exactly a
+	// name on ESI, for the map's History filter; nil searches the cache only.
+	FindEntities func(ctx context.Context, name string) ([]store.EntityMatch, error)
 	// Names checks an entry added by ID (from a card) against the name this
 	// server stored for it; nil keeps the name the client sent.
 	Names NameSource

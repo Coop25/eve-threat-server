@@ -185,6 +185,13 @@ func newEnv(t *testing.T) *env {
 			}
 			return 0, "", false, nil
 		},
+		FindEntities: func(_ context.Context, name string) ([]store.EntityMatch, error) {
+			if strings.EqualFold(name, "goons") {
+				// 1 is also cached (under an older name): listed once
+				return []store.EntityMatch{{ID: 99, Name: "Goons", Kind: "alliance"}, {ID: 1, Name: "Goons", Kind: "alliance"}}, nil
+			}
+			return nil, nil
+		},
 		Systems:       func() SystemIndex { return snap },
 		Map:           e.st,
 		Kills:         e.st,

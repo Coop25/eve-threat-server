@@ -184,6 +184,9 @@ func TestParseKillFilter(t *testing.T) {
 	if f, err := parseKillFilter(url.Values{"between": {"1"}}); err != nil || !f.Empty() || f.Between {
 		t.Fatalf("between alone = %+v, %v", f, err)
 	}
+	if f, err := parseKillFilter(url.Values{"alliance": {"9"}, "between": {"1"}}); err != nil || f.Between {
+		t.Fatalf("between one = %+v, %v", f, err)
+	}
 	var ids []string
 	for i := 1; i <= historyMaxEntities; i++ {
 		ids = append(ids, strconv.Itoa(i))

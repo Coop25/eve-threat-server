@@ -1642,8 +1642,19 @@ async function loadHistory() {
   const h = mapState.hist;
   const from = /** @type {HTMLInputElement} */ (byId("map-from")).value;
   const to = /** @type {HTMLInputElement} */ (byId("map-to")).value;
-  if (!from || !to) return;
+  // A filter change that cannot load now goes back to what the map shows.
+  const keepLoaded = () => {
+    h.who = h.loadedWho.slice();
+    h.between = h.loadedBetween;
+    renderWho();
+  };
+  if (!from || !to) {
+    keepLoaded();
+    if (h.resp) notify("Set the From and To dates first.", true);
+    return;
+  }
   if (from > to) {
+    keepLoaded();
     notify("The From date must not be after the To date.", true);
     return;
   }
@@ -1677,11 +1688,7 @@ async function loadHistory() {
       /** @type {HTMLInputElement} */ (byId("map-from")).value = h.from;
       /** @type {HTMLInputElement} */ (byId("map-to")).value = h.to;
     }
-    if (h.resp) {
-      h.who = h.loadedWho.slice();
-      h.between = h.loadedBetween;
-      renderWho();
-    }
+    if (h.resp) keepLoaded();
     byId("map-step").textContent = h.resp ? stepLabel(h.resp, h.index) : "";
     notify("Could not load history: " + /** @type {Error} */ (e).message, true);
   }
@@ -1733,6 +1740,12 @@ function wireWho() {
   /** @type {ReturnType<typeof setTimeout>|undefined} */
   let timer;
   let searchSeq = 0;
+  /** Offers entities as suggestions. @param {{id:number,name:string,kind:string}[]} entities */
+  const showWho = (entities) => {
+    const opts = whoOptions(entities);
+    offered = new Map(opts.map((o) => [o.value.toLowerCase(), o.entity]));
+    byId("map-who-options").innerHTML = opts.map((o) => '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(o.label) + "</option>").join("");
+  };
   /** @param {{id:number,name:string,kind:string}} e */
   const add = (e) => {
     box.value = "";
@@ -1760,10 +1773,16 @@ function wireWho() {
     try {
       const data = await api("/api/map/entities?exact=1&q=" + encodeURIComponent(name));
       if (seq !== searchSeq) return;
-      const list = (data && data.entities) || [];
-      const hit = list.find((/** @type {any} */ e) => e.name.toLowerCase() === name.toLowerCase()) || (list.length === 1 ? list[0] : null);
-      if (hit) add(hit);
-      else notify("No corporation or alliance called " + name + ".", true);
+      const exact = ((data && data.entities) || []).filter((/** @type {any} */ e) => e.name.toLowerCase() === name.toLowerCase());
+      if (exact.length === 1) {
+        add(exact[0]);
+      } else if (exact.length > 1) {
+        // a corporation and an alliance share the name: let them pick
+        showWho(exact);
+        notify("A corporation and an alliance are both called " + name + ": pick one from the list.", true);
+      } else {
+        notify("No corporation or alliance called " + name + ".", true);
+      }
     } catch (e) {
       notify("Could not look that name up: " + /** @type {Error} */ (e).message, true);
     }
@@ -1784,9 +1803,7 @@ function wireWho() {
       try {
         const data = await api("/api/map/entities?q=" + encodeURIComponent(q));
         if (seq !== searchSeq) return;
-        const opts = whoOptions((data && data.entities) || []);
-        offered = new Map(opts.map((o) => [o.value.toLowerCase(), o.entity]));
-        byId("map-who-options").innerHTML = opts.map((o) => '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(o.label) + "</option>").join("");
+        showWho((data && data.entities) || []);
       } catch {
         // suggestions are a convenience; Enter still looks the name up
       }

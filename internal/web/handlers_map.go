@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -230,17 +231,18 @@ func (s *Server) handleMapEntities(w http.ResponseWriter, r *http.Request) {
 		out = append(out, entityMatchJSON{m.ID, m.Name, m.Kind})
 		exact = exact || strings.EqualFold(m.Name, q)
 	}
-	if !exact && r.URL.Query().Get("exact") == "1" && s.deps.Lookup != nil {
-		for _, kind := range []string{"alliance", "corporation"} {
-			id, name, found, err := s.deps.Lookup(r.Context(), kind, q)
-			if err != nil {
-				log.Printf("map: entity lookup: %v", err)
-				continue
-			}
-			if found {
-				out = append([]entityMatchJSON{{id, name, kind}}, out...)
+	if !exact && r.URL.Query().Get("exact") == "1" && s.deps.FindEntities != nil {
+		found, err := s.deps.FindEntities(r.Context(), q)
+		if err != nil {
+			log.Printf("map: entity lookup: %v", err)
+		}
+		var add []entityMatchJSON
+		for _, m := range found {
+			if !slices.ContainsFunc(out, func(o entityMatchJSON) bool { return o.ID == m.ID }) {
+				add = append(add, entityMatchJSON{m.ID, m.Name, m.Kind})
 			}
 		}
+		out = append(add, out...)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entities": out})
 }

@@ -41,7 +41,8 @@ const (
 
 // parseKillFilter reads ?corp= and ?alliance= (comma-separated IDs) and
 // ?between=1. IDs are sorted and deduplicated so equal filters share a cache
-// entry; between needs at least one ID.
+// entry; between needs two or more IDs (a fight needs two sides) and is
+// ignored otherwise.
 func parseKillFilter(q url.Values) (store.KillFilter, error) {
 	var f store.KillFilter
 	read := func(key string) ([]int64, error) {
@@ -71,7 +72,7 @@ func parseKillFilter(q url.Values) (store.KillFilter, error) {
 	if len(f.Corporations)+len(f.Alliances) > historyMaxEntities {
 		return f, fmt.Errorf("at most %d corporations and alliances", historyMaxEntities)
 	}
-	f.Between = q.Get("between") == "1" && !f.Empty()
+	f.Between = q.Get("between") == "1" && len(f.Corporations)+len(f.Alliances) >= 2
 	return f, nil
 }
 
