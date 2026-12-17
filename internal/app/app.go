@@ -157,6 +157,14 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.Hub = hub
 	deps.Breakdowns = cards
 	deps.Lookup = ec.LookupID
+	deps.FindEntities = func(ctx context.Context, name string) ([]store.EntityMatch, error) {
+		found, err := ec.LookupEntities(ctx, name)
+		out := make([]store.EntityMatch, 0, len(found))
+		for _, e := range found {
+			out = append(out, store.EntityMatch{ID: e.ID, Name: e.Name, Kind: e.Kind})
+		}
+		return out, err
+	}
 	deps.Names = st
 	deps.LabelQuality = cards.LabelQuality
 	deps.Systems = func() web.SystemIndex { return static.Load() }

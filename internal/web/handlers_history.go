@@ -5,14 +5,18 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 const (
@@ -30,7 +34,47 @@ const (
 	historyCacheBytes = 32 << 20
 	// historyQueries is the most history queries that run at once.
 	historyQueries = 2
+	// historyMaxEntities is the most corporations and alliances one History
+	// filter may name.
+	historyMaxEntities = 20
 )
+
+// parseKillFilter reads ?corp= and ?alliance= (comma-separated IDs) and
+// ?between=1. IDs are sorted and deduplicated so equal filters share a cache
+// entry; between needs two or more IDs (a fight needs two sides) and is
+// ignored otherwise.
+func parseKillFilter(q url.Values) (store.KillFilter, error) {
+	var f store.KillFilter
+	read := func(key string) ([]int64, error) {
+		var ids []int64
+		for _, v := range q[key] {
+			for _, part := range strings.Split(v, ",") {
+				if part = strings.TrimSpace(part); part == "" {
+					continue
+				}
+				id, err := strconv.ParseInt(part, 10, 64)
+				if err != nil || id <= 0 {
+					return nil, fmt.Errorf("%s must be a list of IDs", key)
+				}
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		return slices.Compact(ids), nil
+	}
+	var err error
+	if f.Corporations, err = read("corp"); err != nil {
+		return f, err
+	}
+	if f.Alliances, err = read("alliance"); err != nil {
+		return f, err
+	}
+	if len(f.Corporations)+len(f.Alliances) > historyMaxEntities {
+		return f, fmt.Errorf("at most %d corporations and alliances", historyMaxEntities)
+	}
+	f.Between = q.Get("between") == "1" && len(f.Corporations)+len(f.Alliances) >= 2
+	return f, nil
+}
 
 // parseHistoryRange reads ?from= and ?to= (UTC dates, inclusive): [from,
 // until) covers them, hourly when the range is historyHourlyDays or shorter.
@@ -133,7 +177,12 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	key := from.Format(time.DateOnly) + "/" + until.Format(time.DateOnly)
+	filter, err := parseKillFilter(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key := from.Format(time.DateOnly) + "/" + until.Format(time.DateOnly) + "/" + filter.Key()
 	entry, ok := s.history.get(key, now)
 	if !ok {
 		select {
@@ -144,7 +193,7 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 		// Another request for the same range may have filled the cache
 		// while this one waited for a turn.
 		if entry, ok = s.history.get(key, now); !ok {
-			entry, err = s.buildHistory(r, from, until, hourly)
+			entry, err = s.buildHistory(r, from, until, hourly, filter)
 		}
 		<-s.history.sem
 		if err != nil {
@@ -181,8 +230,8 @@ func (s *Server) handleMapHistory(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, zr)
 }
 
-func (s *Server) buildHistory(r *http.Request, from, until time.Time, hourly bool) (historyEntry, error) {
-	buckets, err := s.deps.Map.MapHistory(r.Context(), from, until, hourly)
+func (s *Server) buildHistory(r *http.Request, from, until time.Time, hourly bool, filter store.KillFilter) (historyEntry, error) {
+	buckets, err := s.deps.Map.MapHistory(r.Context(), from, until, hourly, filter)
 	if err != nil {
 		return historyEntry{}, err
 	}

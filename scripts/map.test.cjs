@@ -464,3 +464,25 @@ test("stepLabel", () => {
   assert.strictEqual(m.stepLabel({ ...HIST, step: "day", start: "2026-11-01T00:00:00Z" }, 3), "2026-11-04");
   assert.strictEqual(m.stepLabel({ ...HIST, from: "2026-12-05", to: "2026-12-05" }, -1), "Total 2026-12-05");
 });
+
+test("historyFilterQuery splits corporations and alliances", () => {
+  assert.strictEqual(m.historyFilterQuery([], true), "");
+  const who = [{ id: 1, kind: "corporation" }, { id: 99, kind: "alliance" }, { id: 2, kind: "corporation" }];
+  assert.strictEqual(m.historyFilterQuery(who, false), "&corp=1,2&alliance=99");
+  assert.strictEqual(m.historyFilterQuery(who, true), "&corp=1,2&alliance=99&between=1");
+  // between needs two or more
+  assert.strictEqual(m.historyFilterQuery([{ id: 99, kind: "alliance" }], true), "&alliance=99");
+  // unknown kinds and bad IDs are dropped
+  assert.strictEqual(m.historyFilterQuery([{ id: 5, kind: "character" }, { id: "x", kind: "alliance" }], true), "");
+});
+
+test("whoOptions tells apart a corporation and an alliance with one name", () => {
+  const opts = plain(m.whoOptions([
+    { id: 1, name: "Goon", kind: "alliance" },
+    { id: 2, name: "goon", kind: "corporation" },
+    { id: 3, name: "Goonswarm Federation", kind: "alliance" },
+  ]));
+  assert.deepStrictEqual(opts.map((o) => o.value), ["Goon (alliance)", "goon (corporation)", "Goonswarm Federation"]);
+  assert.deepStrictEqual(opts.map((o) => o.label), ["Alliance", "Corporation", "Alliance"]);
+  assert.strictEqual(opts[2].entity.id, 3);
+});

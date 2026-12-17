@@ -74,7 +74,7 @@ func TestSystemKillsNewestFirst(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.SystemKills(ctx, 100, now.Add(-time.Hour), now.Add(time.Minute), 2)
+	got, err := s.SystemKills(ctx, 100, now.Add(-time.Hour), now.Add(time.Minute), KillFilter{}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestMapHistoryBuckets(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hourly, err := s.MapHistory(ctx, from, until, true)
+	hourly, err := s.MapHistory(ctx, from, until, true, KillFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestMapHistoryBuckets(t *testing.T) {
 			t.Fatalf("hourly[%d] = %+v, want %+v", i, hourly[i], want[i])
 		}
 	}
-	daily, err := s.MapHistory(ctx, from, until, false)
+	daily, err := s.MapHistory(ctx, from, until, false, KillFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSystemKillsUntil(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.SystemKills(ctx, 100, now.Add(-4*time.Hour), now.Add(-time.Hour), 10)
+	got, err := s.SystemKills(ctx, 100, now.Add(-4*time.Hour), now.Add(-time.Hour), KillFilter{}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

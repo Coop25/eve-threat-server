@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 func TestParseHistoryRange(t *testing.T) {
@@ -170,5 +173,99 @@ func TestMapHistoryPlainForNonGzipClient(t *testing.T) {
 	var h historyResp
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil || resp.Header.Get("Content-Encoding") != "" || h.Steps != 24 {
 		t.Fatalf("plain: %v %q %+v", err, resp.Header.Get("Content-Encoding"), h)
+	}
+}
+
+func TestParseKillFilter(t *testing.T) {
+	f, err := parseKillFilter(url.Values{"corp": {"5, 3,5"}, "alliance": {"9"}, "between": {"1"}})
+	if err != nil || len(f.Corporations) != 2 || f.Corporations[0] != 3 || f.Corporations[1] != 5 || f.Alliances[0] != 9 || !f.Between {
+		t.Fatalf("f = %+v, %v", f, err)
+	}
+	if f, err := parseKillFilter(url.Values{"between": {"1"}}); err != nil || !f.Empty() || f.Between {
+		t.Fatalf("between alone = %+v, %v", f, err)
+	}
+	if f, err := parseKillFilter(url.Values{"alliance": {"9"}, "between": {"1"}}); err != nil || f.Between {
+		t.Fatalf("between one = %+v, %v", f, err)
+	}
+	var ids []string
+	for i := 1; i <= historyMaxEntities; i++ {
+		ids = append(ids, strconv.Itoa(i))
+	}
+	many := strings.Join(ids, ",")
+	for name, v := range map[string]url.Values{
+		"garbage":  {"corp": {"abc"}},
+		"negative": {"alliance": {"-1"}},
+		"zero":     {"corp": {"0"}},
+		"too many": {"corp": {many}, "alliance": {"1000"}},
+	} {
+		if _, err := parseKillFilter(v); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestMapHistoryFiltered(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn(e.newClient(), adminID)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	day := today.AddDate(0, 0, -1).Format(time.DateOnly)
+	at := today.AddDate(0, 0, -1).Add(time.Hour)
+	if _, err := e.st.UpsertKillmails(context.Background(), []killmail.Killmail{
+		{ID: 1, Hash: "h", Time: at, SystemID: 30000001, Labels: []string{}, LabelSource: killmail.SourceLive,
+			Victim: killmail.Victim{CorporationID: 90, AllianceID: 900}, Attackers: []killmail.Attacker{{CorporationID: 80, AllianceID: 800}}},
+		{ID: 2, Hash: "h", Time: at, SystemID: 30000002, Labels: []string{}, LabelSource: killmail.SourceLive,
+			Victim: killmail.Victim{CorporationID: 70, AllianceID: 700}, Attackers: []killmail.Attacker{{CorporationID: 71}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/map/history?from=" + day + "&to=" + day
+	var h historyResp
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", base, "")), &h); err != nil || len(h.Systems) != 2 {
+		t.Fatalf("unfiltered = %+v %v", h.Systems, err)
+	}
+	// a different filter is a different cache entry
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", base+"&alliance=800", "")), &h); err != nil || len(h.Systems) != 1 || h.Systems[0].SystemID != 30000001 {
+		t.Fatalf("alliance 800 = %+v %v", h.Systems, err)
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", base+"&corp=80&alliance=900&between=1", "")), &h); err != nil || len(h.Systems) != 1 {
+		t.Fatalf("between = %+v %v", h.Systems, err)
+	}
+	c.mustStatus(400, "GET", base+"&corp=x", "")
+
+	var kills struct {
+		Kills []struct {
+			ID int64 `json:"killmail_id"`
+		} `json:"kills"`
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/systems/30000002/kills?from="+day+"&to="+day+"&alliance=800", "")), &kills); err != nil || len(kills.Kills) != 0 {
+		t.Fatalf("filtered system kills = %+v %v", kills, err)
+	}
+}
+
+func TestMapEntities(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn(e.newClient(), adminID)
+	if err := e.st.SaveEntities(context.Background(), []store.Entity{{ID: 1, Name: "Goonswarm Federation", Kind: "alliance"}}); err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Entities []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"entities"`
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/entities?q=goon", "")), &r); err != nil || len(r.Entities) != 1 || r.Entities[0].ID != 1 || r.Entities[0].Kind != "alliance" {
+		t.Fatalf("local = %+v %v", r, err)
+	}
+	// ESI only when asked for the exact name and none is cached under it
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/entities?q=goons", "")), &r); err != nil || len(r.Entities) != 1 {
+		t.Fatalf("no exact = %+v %v", r, err)
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/entities?q=goons&exact=1", "")), &r); err != nil || len(r.Entities) != 2 || r.Entities[0].ID != 99 || r.Entities[0].Name != "Goons" {
+		t.Fatalf("exact = %+v %v", r, err)
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/map/entities?q=", "")), &r); err != nil || len(r.Entities) != 0 {
+		t.Fatalf("empty = %+v %v", r, err)
 	}
 }

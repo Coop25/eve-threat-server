@@ -83,6 +83,13 @@
       <button type="button" class="btn btn-sm" data-preset="30d">30 days</button>
       <button type="button" class="btn btn-sm" data-preset="year">Year</button>
     </div>
+    <div class="map-ctl map-who-ctl">
+      <label class="lbl" for="map-who">Involving</label>
+      <input id="map-who" class="map-near" type="search" list="map-who-options" placeholder="corp or alliance…" autocomplete="off" title="Show only kills a corporation or alliance took part in, as victim or attacker">
+      <datalist id="map-who-options"></datalist>
+      <span class="map-who-list" id="map-who-list"></span>
+      <label class="chip" id="map-between-ctl" title="Only kills where one of them lost a ship to another of them (needs two or more)" hidden><input id="map-between" type="checkbox"><span>Only between them</span></label>
+    </div>
     <div class="map-ctl map-play-ctl">
       <button type="button" class="btn btn-sm map-play" id="map-play" aria-pressed="false">&#9654; Play</button>
       <div class="seg" role="radiogroup" aria-label="Speed">
