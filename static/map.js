@@ -190,6 +190,9 @@ const WH_GAP = 1.1;
 // WH_BLOCK_MIN is the narrowest a class block is, in cells: room for its
 // heading at the zooms where J-space's blocks can be told apart.
 const WH_BLOCK_MIN = 26;
+// WH_LABEL_ROOM is the least width a region cloud gets in its row, in
+// cells, so neighbouring region names do not run together.
+const WH_LABEL_ROOM = 11;
 const WH_GOLDEN = Math.PI * (3 - Math.sqrt(5)); // the golden angle, radians
 
 /**
@@ -207,8 +210,8 @@ function whJitter(id, salt) {
  * cloud's centre, in map units. With real positions (x, y: the 3D position
  * seen from above) the region keeps its own shape: centred on the median,
  * scaled between its nearest-neighbour gap (WH_GAP cells, as spaced as known
- * space) and its overall size, far strays pulled in, and pairs that land too close
- * nudged apart; systems with no position go round the edge of the body.
+ * space) and its overall size, far strays pulled in, and pairs that land too
+ * close nudged apart; systems with no position go round the edge of the body.
  * With fewer than three positioned systems it is a golden-angle spiral by
  * name. list is sorted by name.
  * @param {{id?:number,x:number,y:number}[]} list
@@ -232,8 +235,7 @@ function regionShape(list, cell) {
   const median = (v) => v.sort((a, b) => a - b)[Math.floor(v.length / 2)];
   const mx = median(known.map((s) => s.x));
   const my = median(known.map((s) => s.y));
-  // scaled so the typical gap to a system's nearest neighbour is about
-  // known space's on the map (WH_GAP cells)
+  // the typical gap between a system and its nearest neighbour
   const gap = median(
     known.map((a) => {
       let best = Infinity;
@@ -395,9 +397,12 @@ function layoutWormholes(systems) {
     }
   }
   // Each block packs its clouds by their own sizes, in centred rows about
-  // as wide as the block is tall (room for a region label under each).
-  const gapC = 1.5 * cell;
+  // as wide as the block is tall, with room for each cloud's haze, and a
+  // region label under it at least WH_LABEL_ROOM cells wide.
+  const gapC = 3 * cell;
   const labelRoom = 2 * cell;
+  /** @param {{rid:number, r:number, dx:number, dy:number}} it */
+  const itemW = (it) => Math.max(2 * it.r + gapC, WH_LABEL_ROOM * cell);
   const blocks = keys.map((key) => {
     const g = /** @type {{cls:number, regions:Map<number, any[]>}} */ (groups.get(key));
     const items = [...g.regions.keys()]
@@ -405,10 +410,10 @@ function layoutWormholes(systems) {
       .map((rid) => ({ rid, r: /** @type {{r:number}} */ (shapes.get(key + ":" + rid)).r, dx: 0, dy: 0 }));
     let area = 0, widest = 0;
     for (const it of items) {
-      area += (2 * it.r + gapC) * (2 * it.r + gapC + labelRoom);
-      widest = Math.max(widest, 2 * it.r + gapC);
+      area += itemW(it) * (2 * it.r + gapC + labelRoom);
+      widest = Math.max(widest, itemW(it));
     }
-    const packed = shelfPack(items, (it) => 2 * it.r + gapC, (it) => 2 * it.r + gapC + labelRoom, Math.max(widest, 1.2 * Math.sqrt(area)));
+    const packed = shelfPack(items, itemW, (it) => 2 * it.r + gapC + labelRoom, Math.max(widest, 1.2 * Math.sqrt(area)));
     // never narrower than its heading needs (Thera, Shattered, Drifter are
     // one small cloud each): the clouds stay centred in the extra room
     const w = Math.max(packed.w, WH_BLOCK_MIN * cell);
@@ -432,12 +437,14 @@ function layoutWormholes(systems) {
   const clouds = [];
   for (const { b, dx, dy } of placed) {
     const left = left0 + dx;
-    const top = maxY - dy - headRoom;
+    // the heading sits in the headRoom above the block, so the first row's
+    // clouds start level with known space's top
+    const top = maxY - dy;
     const color = whColor(b.g.cls);
     for (const it of b.items) {
       const list = /** @type {any[]} */ (b.g.regions.get(it.rid));
       const shape = /** @type {{pts:[number, number][], r:number}} */ (shapes.get(b.key + ":" + it.rid));
-      const cx = left + it.dx + gapC / 2 + it.r;
+      const cx = left + it.dx + itemW(it) / 2;
       const cy = top - it.dy - gapC / 2 - it.r;
       list.forEach((s, j) => {
         s.x = cx + shape.pts[j][0];
