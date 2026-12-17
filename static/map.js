@@ -289,6 +289,74 @@ function findTarget(sys, settings) {
   return { showWormholes: settings.showWormholes !== false || !!sys.class };
 }
 
+// ---------- History mode ----------
+
+// HISTORY_LEVEL_CAP is the heat level the hottest system in a History view
+// is scaled down to: about a busy live system's.
+const HISTORY_LEVEL_CAP = 8;
+const HISTORY_PRESET_DAYS = { "7d": 7, "30d": 30, year: 365 };
+
+/**
+ * historyPreset is a quick-pick range ending today (UTC dates, inclusive).
+ * @param {string} name "7d", "30d" or "year"
+ * @param {string} today YYYY-MM-DD
+ * @returns {{from:string,to:string}}
+ */
+function historyPreset(name, today) {
+  const days = Object.prototype.hasOwnProperty.call(HISTORY_PRESET_DAYS, name) ? HISTORY_PRESET_DAYS[/** @type {"7d"} */ (name)] : 7;
+  const t = Date.parse(today + "T00:00:00Z");
+  return { from: new Date(t - (days - 1) * 86400000).toISOString().slice(0, 10), to: today };
+}
+
+/**
+ * frameCounts is the heat counts of a History response: the whole range when
+ * index < 0, else that step's.
+ * @param {{systems?:{system_id:number,kills:number,ganks:number}[], frames?:{s:number[],k:number[],g:number[]}[]}} resp
+ * @param {number} index
+ * @returns {Map<number,{kills:number,ganks:number}>}
+ */
+function frameCounts(resp, index) {
+  /** @type {Map<number,{kills:number,ganks:number}>} */
+  const out = new Map();
+  if (index < 0) {
+    for (const r of resp.systems || []) out.set(r.system_id, { kills: r.kills, ganks: r.ganks });
+    return out;
+  }
+  const f = (resp.frames || [])[index];
+  if (!f) return out;
+  f.s.forEach((id, i) => out.set(id, { kills: f.k[i] || 0, ganks: f.g[i] || 0 }));
+  return out;
+}
+
+/**
+ * historyScale is the factor applied to History heat levels so the hottest
+ * system is at most HISTORY_LEVEL_CAP: over the totals for the whole-range
+ * view, over every frame for the timelapse (so frames compare). Never above 1.
+ * @param {Parameters<typeof frameCounts>[0]} resp
+ * @param {number} index
+ */
+function historyScale(resp, index) {
+  let max = 0;
+  if (index < 0) {
+    for (const r of resp.systems || []) max = Math.max(max, heatLevel(r.kills, r.ganks));
+  } else {
+    for (const f of resp.frames || []) f.k.forEach((k, i) => { max = Math.max(max, heatLevel(k, f.g[i])); });
+  }
+  return max > HISTORY_LEVEL_CAP ? HISTORY_LEVEL_CAP / max : 1;
+}
+
+/**
+ * stepLabel names what History shows: the whole range, or one step.
+ * @param {{from:string,to:string,step:string,start:string}} resp
+ * @param {number} index
+ */
+function stepLabel(resp, index) {
+  if (index < 0) return "Total " + (resp.from === resp.to ? resp.from : resp.from + " \u2013 " + resp.to);
+  const ms = resp.step === "hour" ? 3600000 : 86400000;
+  const iso = new Date(Date.parse(resp.start) + index * ms).toISOString();
+  return resp.step === "hour" ? iso.slice(0, 10) + " " + iso.slice(11, 16) + " UTC" : iso.slice(0, 10);
+}
+
 const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
 
 /**
