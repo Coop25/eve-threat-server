@@ -96,8 +96,9 @@ type MapStore interface {
 	MapData(ctx context.Context) ([]store.MapSystem, []store.StaticRegion, [][2]int32, error)
 	MapHeat(ctx context.Context, since time.Time) ([]store.SystemHeat, error)
 	MapRecent(ctx context.Context, since time.Time) ([]store.RecentKill, error)
-	SystemKills(ctx context.Context, systemID int32, since, until time.Time, limit int) ([]killmail.Killmail, error)
-	MapHistory(ctx context.Context, from, until time.Time, hourly bool) ([]store.HistoryBucket, error)
+	SystemKills(ctx context.Context, systemID int32, since, until time.Time, f store.KillFilter, limit int) ([]killmail.Killmail, error)
+	MapHistory(ctx context.Context, from, until time.Time, hourly bool, f store.KillFilter) ([]store.HistoryBucket, error)
+	SearchEntities(ctx context.Context, q string, limit int) ([]store.EntityMatch, error)
 	StaticBuild(ctx context.Context) (string, error)
 }
 
@@ -248,6 +249,7 @@ func (s *Server) routeLive() {
 		s.mux.Handle("GET /api/map/heat", lookup(s.handleMapHeat))
 		s.mux.Handle("GET /api/map/history", lookup(s.handleMapHistory))
 		s.mux.Handle("GET /api/map/systems/{id}/kills", lookup(s.handleMapSystemKills))
+		s.mux.Handle("GET /api/map/entities", lookup(s.handleMapEntities))
 		s.mux.Handle("GET /api/map/stream", lookup(s.handleMapStream))
 		if s.deps.Kills != nil {
 			s.mux.Handle("GET /kills", s.requirePage(http.HandlerFunc(s.handleKillsPage)))

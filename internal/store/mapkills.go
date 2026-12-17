@@ -68,15 +68,16 @@ func (s *Store) MapRecent(ctx context.Context, since time.Time) ([]RecentKill, e
 }
 
 // SystemKills returns the newest map-counting kills in a system in
-// [since, until), at most limit. Attackers are not populated.
-func (s *Store) SystemKills(ctx context.Context, systemID int32, since, until time.Time, limit int) ([]killmail.Killmail, error) {
+// [since, until) that pass f, at most limit. Attackers are not populated.
+func (s *Store) SystemKills(ctx context.Context, systemID int32, since, until time.Time, f KillFilter, limit int) ([]killmail.Killmail, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT killmail_id, killmail_time, solar_system_id,
 		       victim_character_id, victim_corporation_id, victim_alliance_id, victim_ship_type_id,
 		       attacker_count, labels, npc, solo, awox, total_value
-		  FROM killmails
-		 WHERE solar_system_id = $1 AND killmail_time >= $2 AND killmail_time < $3 AND `+mapKillFilter+`
-		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $4`, systemID, since, until, limit)
+		  FROM killmails k
+		 WHERE solar_system_id = $1 AND killmail_time >= $2 AND killmail_time < $3 AND `+mapKillFilter+
+		killFilterSQL(f, "$2", "$3", "$5", "$6")+`
+		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $4`, filterArgs(f, systemID, since, until, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("system kills: %w", err)
 	}
@@ -104,9 +105,9 @@ type HistoryBucket struct {
 	Kills, Ganks int
 }
 
-// MapHistory counts map-counting kills per system per UTC hour (hourly) or
-// day in [from, until), ordered by bucket then system.
-func (s *Store) MapHistory(ctx context.Context, from, until time.Time, hourly bool) ([]HistoryBucket, error) {
+// MapHistory counts map-counting kills that pass f per system per UTC hour
+// (hourly) or day in [from, until), ordered by bucket then system.
+func (s *Store) MapHistory(ctx context.Context, from, until time.Time, hourly bool, f KillFilter) ([]HistoryBucket, error) {
 	unit := "day"
 	if hourly {
 		unit = "hour"
@@ -114,8 +115,9 @@ func (s *Store) MapHistory(ctx context.Context, from, until time.Time, hourly bo
 	rows, err := s.pool.Query(ctx, `
 		SELECT date_trunc('`+unit+`', killmail_time AT TIME ZONE 'UTC') AS b, solar_system_id,
 		       count(*), count(*) FILTER (WHERE 'ganked' = ANY(labels))
-		  FROM killmails WHERE killmail_time >= $1 AND killmail_time < $2 AND `+mapKillFilter+`
-		 GROUP BY 1, 2 ORDER BY 1, 2`, from, until)
+		  FROM killmails k WHERE killmail_time >= $1 AND killmail_time < $2 AND `+mapKillFilter+
+		killFilterSQL(f, "$1", "$2", "$3", "$4")+`
+		 GROUP BY 1, 2 ORDER BY 1, 2`, filterArgs(f, from, until)...)
 	if err != nil {
 		return nil, fmt.Errorf("map history: %w", err)
 	}

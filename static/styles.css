@@ -1189,6 +1189,16 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .map-near { width: 140px; }
 .map-find { width: 170px; }
 .map-hist { padding-top: 6px; }
+.map-who-ctl { flex-wrap: wrap; }
+.map-who-list { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.map-who-list:empty { display: none; }
+.map-who {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 8px; font: inherit; font-size: 13px;
+  color: var(--text); background: var(--accent-tint); border: 1px solid #2a6a7e; cursor: pointer;
+}
+.map-who .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.map-who .x { padding: 0 4px; color: var(--muted); }
+.map-who:hover .x, .map-who:focus-visible .x { color: var(--text); }
 .map-play-ctl { flex: 1; min-width: min(100%, 420px); }
 .map-play { min-width: 74px; }
 .map-slider { flex: 1; min-width: 120px; accent-color: var(--accent); }

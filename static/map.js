@@ -357,6 +357,46 @@ function stepLabel(resp, index) {
   return resp.step === "hour" ? iso.slice(0, 10) + " " + iso.slice(11, 16) + " UTC" : iso.slice(0, 10);
 }
 
+// HISTORY_MAX_WHO is the most corporations and alliances one History filter
+// may name (the server's limit).
+const HISTORY_MAX_WHO = 20;
+
+/**
+ * historyFilterQuery is the History corporation and alliance filter as query
+ * parameters to append ("&corp=1,2&alliance=3&between=1"); "" for none.
+ * "Only between them" needs two or more.
+ * @param {{id:number,kind:string}[]} who
+ * @param {boolean} between
+ */
+function historyFilterQuery(who, between) {
+  /** @param {string} kind */
+  const ids = (kind) => who.filter((w) => w.kind === kind).map((w) => Number(w.id)).filter((id) => id > 0);
+  const corps = ids("corporation");
+  const alliances = ids("alliance");
+  let q = "";
+  if (corps.length) q += "&corp=" + corps.join(",");
+  if (alliances.length) q += "&alliance=" + alliances.join(",");
+  if (q && between && corps.length + alliances.length >= 2) q += "&between=1";
+  return q;
+}
+
+/**
+ * whoOptions turns entity search results into datalist entries: the value is
+ * the name, with the kind added when a corporation and an alliance share it.
+ * @param {{id:number,name:string,kind:string}[]} entities
+ * @returns {{value:string,label:string,entity:{id:number,name:string,kind:string}}[]}
+ */
+function whoOptions(entities) {
+  /** @type {Map<string,number>} */
+  const seen = new Map();
+  for (const e of entities) seen.set(e.name.toLowerCase(), (seen.get(e.name.toLowerCase()) || 0) + 1);
+  return entities.map((e) => ({
+    value: (seen.get(e.name.toLowerCase()) || 0) > 1 ? e.name + " (" + e.kind + ")" : e.name,
+    label: e.kind === "alliance" ? "Alliance" : "Corporation",
+    entity: e,
+  }));
+}
+
 const HEAT_WINDOWS = { "1h": 3600 * 1000, "6h": 6 * 3600 * 1000, "24h": 24 * 3600 * 1000 };
 
 /**
@@ -777,6 +817,12 @@ const mapState = {
     frameScale: 1,
     from: "",
     to: "",
+    /** @type {{id:number,name:string,kind:string}[]} the corporations and alliances asked for */ who: [],
+    between: false,
+    /** historyFilterQuery of the loaded answer, so the panel's kills match the map */
+    query: "",
+    /** @type {{id:number,name:string,kind:string}[]} who of the loaded answer */ loadedWho: [],
+    loadedBetween: false,
     speed: 1,
     /** @type {ReturnType<typeof setInterval>|undefined} */ timer: undefined,
     seq: 0,
@@ -1285,7 +1331,7 @@ function renderPanelKills() {
   el.innerHTML = mapState.panelKills.length
     ? mapState.panelKills.map((k) => renderKillCard(k, mapState.sysById)).join("")
     : mapState.mode === "history"
-      ? '<p class="map-panel-empty">No capsuleer kills here in this range.</p>'
+      ? '<p class="map-panel-empty">No capsuleer kills here in this range' + (mapState.hist.query ? " involving them" : "") + ".</p>"
       : '<p class="map-panel-empty">No capsuleer kills here in the last 24 hours.</p>';
 }
 
@@ -1306,7 +1352,7 @@ async function openSystemPanel(sys) {
   scheduleMapDraw();
   try {
     const h = mapState.hist;
-    const range = mapState.mode === "history" && h.from && h.to ? "?from=" + encodeURIComponent(h.from) + "&to=" + encodeURIComponent(h.to) : "";
+    const range = mapState.mode === "history" && h.from && h.to ? "?from=" + encodeURIComponent(h.from) + "&to=" + encodeURIComponent(h.to) + h.query : "";
     const data = await api("/api/map/systems/" + encodeURIComponent(sys.id) + "/kills" + range);
     if (seq !== mapState.panelSeq) return;
     // live kills that arrived while loading stay on top
@@ -1603,14 +1649,20 @@ async function loadHistory() {
   }
   pauseHistory();
   const seq = ++h.seq;
+  const query = historyFilterQuery(h.who, h.between);
+  const who = h.who.slice();
+  const between = h.between;
   byId("map-step").textContent = "Loading…";
   try {
-    const resp = await api("/api/map/history?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to));
+    const resp = await api("/api/map/history?from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to) + query);
     if (seq !== h.seq) return;
-    // The range changes only with its answer, so the map, the counts and
-    // the panel's kill list always describe the same range.
+    // The range and filter change only with their answer, so the map, the
+    // counts and the panel's kill list always describe the same kills.
     h.from = from;
     h.to = to;
+    h.query = query;
+    h.loadedWho = who;
+    h.loadedBetween = between;
     h.resp = resp;
     h.totalScale = historyScale(resp, -1);
     h.frameScale = historyScale(resp, 0);
@@ -1624,6 +1676,11 @@ async function loadHistory() {
     if (h.from) {
       /** @type {HTMLInputElement} */ (byId("map-from")).value = h.from;
       /** @type {HTMLInputElement} */ (byId("map-to")).value = h.to;
+    }
+    if (h.resp) {
+      h.who = h.loadedWho.slice();
+      h.between = h.loadedBetween;
+      renderWho();
     }
     byId("map-step").textContent = h.resp ? stepLabel(h.resp, h.index) : "";
     notify("Could not load history: " + /** @type {Error} */ (e).message, true);
@@ -1653,7 +1710,116 @@ function setMapMode(mode) {
   sizeMapCanvas();
 }
 
+/** Shows the History filter's corporations and alliances and the Between switch. */
+function renderWho() {
+  const h = mapState.hist;
+  byId("map-who-list").innerHTML = h.who
+    .map(
+      (w, i) =>
+        '<button type="button" class="map-who" data-i="' + i + '" title="Stop filtering on ' + escapeHtml(w.name) + '">' +
+        escapeHtml(w.name) + ' <span class="k">' + (w.kind === "alliance" ? "Alliance" : "Corp") +
+        '</span><span class="x" aria-hidden="true">&times;</span></button>',
+    )
+    .join("");
+  byId("map-between-ctl").hidden = h.who.length < 2;
+  /** @type {HTMLInputElement} */ (byId("map-between")).checked = h.between;
+}
+
+function wireWho() {
+  const h = mapState.hist;
+  const box = /** @type {HTMLInputElement} */ (byId("map-who"));
+  /** @type {Map<string,{id:number,name:string,kind:string}>} the suggestions shown, by value */
+  let offered = new Map();
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let timer;
+  let searchSeq = 0;
+  /** @param {{id:number,name:string,kind:string}} e */
+  const add = (e) => {
+    box.value = "";
+    byId("map-who-options").innerHTML = "";
+    if (h.who.some((w) => w.id === e.id)) return;
+    if (h.who.length >= HISTORY_MAX_WHO) {
+      notify("At most " + HISTORY_MAX_WHO + " corporations and alliances.", true);
+      return;
+    }
+    h.who = h.who.concat([{ id: e.id, name: e.name, kind: e.kind }]);
+    renderWho();
+    void loadHistory();
+  };
+  // Adds the name in the box: a suggestion shown, else an exact name looked up.
+  const go = async () => {
+    clearTimeout(timer);
+    const name = box.value.trim();
+    if (!name) return;
+    const known = offered.get(name.toLowerCase());
+    if (known) {
+      add(known);
+      return;
+    }
+    const seq = ++searchSeq;
+    try {
+      const data = await api("/api/map/entities?exact=1&q=" + encodeURIComponent(name));
+      if (seq !== searchSeq) return;
+      const list = (data && data.entities) || [];
+      const hit = list.find((/** @type {any} */ e) => e.name.toLowerCase() === name.toLowerCase()) || (list.length === 1 ? list[0] : null);
+      if (hit) add(hit);
+      else notify("No corporation or alliance called " + name + ".", true);
+    } catch (e) {
+      notify("Could not look that name up: " + /** @type {Error} */ (e).message, true);
+    }
+  };
+  box.addEventListener("input", (e) => {
+    clearTimeout(timer);
+    if (pickedSuggestion(e) && offered.has(box.value.trim().toLowerCase())) {
+      void go();
+      return;
+    }
+    const q = box.value.trim();
+    if (q.length < 2) {
+      byId("map-who-options").innerHTML = "";
+      return;
+    }
+    timer = setTimeout(async () => {
+      const seq = ++searchSeq;
+      try {
+        const data = await api("/api/map/entities?q=" + encodeURIComponent(q));
+        if (seq !== searchSeq) return;
+        const opts = whoOptions((data && data.entities) || []);
+        offered = new Map(opts.map((o) => [o.value.toLowerCase(), o.entity]));
+        byId("map-who-options").innerHTML = opts.map((o) => '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(o.label) + "</option>").join("");
+      } catch {
+        // suggestions are a convenience; Enter still looks the name up
+      }
+    }, 200);
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void go();
+    } else if (e.key === "Escape") {
+      e.stopPropagation(); // Esc here clears the box, not the panel
+      box.value = "";
+      byId("map-who-options").innerHTML = "";
+    }
+  });
+  byId("map-who-list").addEventListener("click", (e) => {
+    const btn = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest(".map-who"));
+    if (!btn) return;
+    const i = Number(btn.dataset.i);
+    h.who = h.who.filter((_, j) => j !== i);
+    if (h.who.length < 2) h.between = false;
+    renderWho();
+    void loadHistory();
+  });
+  byId("map-between").addEventListener("change", () => {
+    h.between = /** @type {HTMLInputElement} */ (byId("map-between")).checked;
+    void loadHistory();
+  });
+  renderWho();
+}
+
 function wireHistory() {
+  wireWho();
   for (const r of radioGroup("map-view")) r.addEventListener("change", () => setMapMode(choiceValue("map-view")));
   const today = utcToday();
   const min = historyPreset("year", today).from;

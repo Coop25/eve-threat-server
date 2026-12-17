@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 const (
@@ -167,15 +168,21 @@ func (s *Server) handleMapSystemKills(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid system id")
 		return
 	}
-	// The last 24 hours, or a History range (?from=&to=).
+	// The last 24 hours, or a History range (?from=&to=) with its
+	// corporation and alliance filter.
 	since, until := s.deps.Now().Add(-systemKillsWindow), s.deps.Now().Add(time.Minute)
+	var filter store.KillFilter
 	if q := r.URL.Query(); q.Has("from") || q.Has("to") {
 		if since, until, _, err = parseHistoryRange(q, s.deps.Now()); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if filter, err = parseKillFilter(q); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
-	kms, err := s.deps.Map.SystemKills(r.Context(), int32(id), since, until, systemKillsLimit)
+	kms, err := s.deps.Map.SystemKills(r.Context(), int32(id), since, until, filter, systemKillsLimit)
 	if err != nil {
 		log.Printf("map: system kills: %v", err)
 		writeError(w, http.StatusInternalServerError, "failed to load kills")
@@ -186,6 +193,56 @@ func (s *Server) handleMapSystemKills(w http.ResponseWriter, r *http.Request) {
 		kills = []killfeed.Kill{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kills": kills})
+}
+
+// entitySearchLimit is the most corporations and alliances one search lists.
+const entitySearchLimit = 10
+
+type entityMatchJSON struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// handleMapEntities finds corporations and alliances by name for the History
+// filter: ?q= lists the cached ones whose name starts with it; with
+// ?exact=1, when none is called exactly that, ESI is asked for the exact name
+// too (a corporation or alliance this server has not cached yet).
+func (s *Server) handleMapEntities(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) > 100 {
+		writeError(w, http.StatusBadRequest, "name too long")
+		return
+	}
+	out := []entityMatchJSON{}
+	if q == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"entities": out})
+		return
+	}
+	matches, err := s.deps.Map.SearchEntities(r.Context(), q, entitySearchLimit)
+	if err != nil {
+		log.Printf("map: entity search: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to search")
+		return
+	}
+	exact := false
+	for _, m := range matches {
+		out = append(out, entityMatchJSON{m.ID, m.Name, m.Kind})
+		exact = exact || strings.EqualFold(m.Name, q)
+	}
+	if !exact && r.URL.Query().Get("exact") == "1" && s.deps.Lookup != nil {
+		for _, kind := range []string{"alliance", "corporation"} {
+			id, name, found, err := s.deps.Lookup(r.Context(), kind, q)
+			if err != nil {
+				log.Printf("map: entity lookup: %v", err)
+				continue
+			}
+			if found {
+				out = append([]entityMatchJSON{{id, name, kind}}, out...)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entities": out})
 }
 
 // handleMapStream is the SSE stream of live kills on the map. It ends when
