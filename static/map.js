@@ -133,7 +133,6 @@ const WH_COLORS = {
 };
 const WH_COLOR_OTHER = "#8899aa";
 const WH_CELL_DIV = 180; // known-space width / this = one wormhole grid cell
-const WH_COLUMNS = 3;
 
 /**
  * whGroup is the block a wormhole class is drawn in: Drifter classes 14-18
@@ -188,6 +187,9 @@ const WH_SPREAD = 0.62;
 // WH_GAP is the usual gap between a wormhole system and its nearest
 // neighbour, in grid cells: known space's median on the map is about 1.
 const WH_GAP = 1.1;
+// WH_BLOCK_MIN is the narrowest a class block is, in cells: room for its
+// heading at the zooms where J-space's blocks can be told apart.
+const WH_BLOCK_MIN = 26;
 const WH_GOLDEN = Math.PI * (3 - Math.sqrt(5)); // the golden angle, radians
 
 /**
@@ -204,8 +206,8 @@ function whJitter(id, salt) {
  * regionShape gives each system of one wormhole region an offset from its
  * cloud's centre, in map units. With real positions (x, y: the 3D position
  * seen from above) the region keeps its own shape: centred on the median,
- * scaled so the usual gap to a nearest neighbour is WH_GAP cells (as spaced
- * as known space), far strays pulled in, and pairs that land too close
+ * scaled between its nearest-neighbour gap (WH_GAP cells, as spaced as known
+ * space) and its overall size, far strays pulled in, and pairs that land too close
  * nudged apart; systems with no position go round the edge of the body.
  * With fewer than three positioned systems it is a golden-angle spiral by
  * name. list is sorted by name.
@@ -240,8 +242,15 @@ function regionShape(list, cell) {
     }),
   );
   if (!(gap > 0)) return list.map(spiralAt);
-  const scale = (WH_GAP * cell) / gap;
-  const body = median(known.map((s) => Math.hypot(s.x - mx, s.y - my))) * scale;
+  // Real regions are clumpy (tight constellations, wide gaps between), so
+  // sizing by the nearest-neighbour gap alone blows them up: meet halfway
+  // (geometric mean) with the size at which the region's middle half would
+  // be as dense as a spiral of its systems a cell apart.
+  const spread = median(known.map((s) => Math.hypot(s.x - mx, s.y - my)));
+  const byGap = (WH_GAP * cell) / gap;
+  const bySize = spread > 0 ? (WH_SPREAD * cell * Math.sqrt(known.length / 2)) / spread : byGap;
+  const scale = Math.sqrt(byGap * Math.min(byGap, bySize));
+  const body = spread * scale;
   const reach = 3 * body;
   /** @type {[number, number][]} */
   const pts = list.map((s, j) => {
@@ -292,11 +301,49 @@ function regionShape(list, cell) {
 }
 
 /**
+ * shelfPack lays items out left to right in rows no wider than maxW (an
+ * item wider than that gets a row of its own), each row centred on the
+ * widest, and sets each item's dx, dy: its box's top-left offset, y down.
+ * Returns the packed width and height.
+ * @template {{dx:number, dy:number}} T
+ * @param {T[]} items
+ * @param {(it: T) => number} wOf
+ * @param {(it: T) => number} hOf
+ * @param {number} maxW
+ * @returns {{w:number, h:number}}
+ */
+function shelfPack(items, wOf, hOf, maxW) {
+  /** @type {{items:T[], w:number, h:number}[]} */
+  const rows = [];
+  for (const it of items) {
+    const row = rows[rows.length - 1];
+    const iw = wOf(it);
+    if (row && row.w + iw <= maxW) {
+      row.items.push(it);
+      row.w += iw;
+      row.h = Math.max(row.h, hOf(it));
+    } else rows.push({ items: [it], w: iw, h: hOf(it) });
+  }
+  let w = 0, h = 0;
+  for (const row of rows) w = Math.max(w, row.w);
+  for (const row of rows) {
+    let x = (w - row.w) / 2;
+    for (const it of row.items) {
+      it.dx = x;
+      it.dy = h;
+      x += wOf(it);
+    }
+    h += row.h;
+  }
+  return { w, h };
+}
+
+/**
  * layoutWormholes gives every wormhole system (one with a class) an x, y: a
- * block per class group, the blocks in WH_COLUMNS columns starting right of
- * known space and level with its top. Inside a block each region is a
+ * block per class group, packed by size in rows (class order) starting right
+ * of known space and level with its top. Inside a block each region is a
  * cloud of its systems in the region's own shape (regionShape), the clouds
- * in a square-ish grid by region ID. Returns a heading per block,
+ * packed by size in centred rows by region ID. Returns a heading per block,
  * above its centre, and each cloud's centre and radius (for its region
  * label).
  * @param {{name:string,class?:number,region_id?:number,id?:number,x:number,y:number}[]} systems
@@ -347,43 +394,58 @@ function layoutWormholes(systems) {
       shapes.set(key + ":" + rid, { pts, r: r + 0.6 * cell });
     }
   }
-  // Each block's cloud pitch and size, then one pitch for all blocks.
+  // Each block packs its clouds by their own sizes, in centred rows about
+  // as wide as the block is tall (room for a region label under each).
+  const gapC = 1.5 * cell;
+  const labelRoom = 2 * cell;
   const blocks = keys.map((key) => {
     const g = /** @type {{cls:number, regions:Map<number, any[]>}} */ (groups.get(key));
-    let maxR = 0;
-    for (const rid of g.regions.keys()) maxR = Math.max(maxR, /** @type {{r:number}} */ (shapes.get(key + ":" + rid)).r);
-    const cols = Math.ceil(Math.sqrt(g.regions.size));
-    const rows = Math.ceil(g.regions.size / cols);
-    const pitch = 2 * maxR + 3 * cell; // room for the region label under each cloud
-    return { key, g, cols, pitch, w: cols * pitch, h: rows * pitch };
+    const items = [...g.regions.keys()]
+      .sort((x, y) => x - y)
+      .map((rid) => ({ rid, r: /** @type {{r:number}} */ (shapes.get(key + ":" + rid)).r, dx: 0, dy: 0 }));
+    let area = 0, widest = 0;
+    for (const it of items) {
+      area += (2 * it.r + gapC) * (2 * it.r + gapC + labelRoom);
+      widest = Math.max(widest, 2 * it.r + gapC);
+    }
+    const packed = shelfPack(items, (it) => 2 * it.r + gapC, (it) => 2 * it.r + gapC + labelRoom, Math.max(widest, 1.2 * Math.sqrt(area)));
+    // never narrower than its heading needs (Thera, Shattered, Drifter are
+    // one small cloud each): the clouds stay centred in the extra room
+    const w = Math.max(packed.w, WH_BLOCK_MIN * cell);
+    for (const it of items) it.dx += (w - packed.w) / 2;
+    return { key, g, items, w, h: packed.h };
   });
-  let maxW = 1, maxH = 1;
+  // The blocks pack the same way, in class order, in rows about 1.6 times
+  // as wide as they are tall, with room above each for its heading and
+  // below for the last region labels.
+  const headRoom = 4 * cell;
+  const rowGap = 3 * cell;
+  let area = 0, widest = 0;
   for (const b of blocks) {
-    maxW = Math.max(maxW, b.w);
-    maxH = Math.max(maxH, b.h);
+    area += (b.w + 3 * cell) * (b.h + headRoom + rowGap);
+    widest = Math.max(widest, b.w + 3 * cell);
   }
-  const pitchX = maxW + 4 * cell;
-  const pitchY = maxH + 6 * cell; // room for the heading
+  const placed = blocks.map((b) => ({ b, dx: 0, dy: 0 }));
+  shelfPack(placed, (p) => p.b.w + 3 * cell, (p) => p.b.h + headRoom + rowGap, Math.max(widest, 1.6 * Math.sqrt(area)));
   const left0 = maxX + 0.08 * width;
   const headings = [];
   const clouds = [];
-  for (const [i, b] of blocks.entries()) {
-    const left = left0 + (i % WH_COLUMNS) * pitchX;
-    const top = maxY - Math.floor(i / WH_COLUMNS) * pitchY;
+  for (const { b, dx, dy } of placed) {
+    const left = left0 + dx;
+    const top = maxY - dy - headRoom;
     const color = whColor(b.g.cls);
-    const rids = [...b.g.regions.keys()].sort((x, y) => x - y);
-    rids.forEach((rid, k) => {
-      const list = /** @type {any[]} */ (b.g.regions.get(rid));
-      const shape = /** @type {{pts:[number, number][], r:number}} */ (shapes.get(b.key + ":" + rid));
-      const cx = left + ((k % b.cols) + 0.5) * b.pitch;
-      const cy = top - (Math.floor(k / b.cols) + 0.5) * b.pitch;
+    for (const it of b.items) {
+      const list = /** @type {any[]} */ (b.g.regions.get(it.rid));
+      const shape = /** @type {{pts:[number, number][], r:number}} */ (shapes.get(b.key + ":" + it.rid));
+      const cx = left + it.dx + gapC / 2 + it.r;
+      const cy = top - it.dy - gapC / 2 - it.r;
       list.forEach((s, j) => {
         s.x = cx + shape.pts[j][0];
         s.y = cy + shape.pts[j][1];
       });
-      clouds.push({ regionId: rid, color, x: cx, y: cy, r: shape.r });
-    });
-    headings.push({ label: whLabel(b.g.cls), color, x: left + b.w / 2, y: top + 2 * cell });
+      clouds.push({ regionId: it.rid, color, x: cx, y: cy, r: shape.r });
+    }
+    headings.push({ label: whLabel(b.g.cls), color, x: left + b.w / 2, y: top + headRoom / 2 });
   }
   return { headings, clouds };
 }
