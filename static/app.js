@@ -912,7 +912,19 @@ function tipTarget(t) {
 }
 
 function wireRichTips() {
+  // A finger tap also fires mouseover and focusin before its click; those
+  // must not open the tooltip, or the click closes it again at once (and a
+  // breakdown badge would show its tooltip as well as the breakdown). The
+  // click decides for touch. A key press means the keyboard is back.
+  let touch = false;
+  document.addEventListener("pointerdown", (e) => {
+    touch = e.pointerType !== "mouse";
+  });
+  document.addEventListener("keydown", () => {
+    touch = false;
+  });
   document.addEventListener("mouseover", (e) => {
+    if (touch) return;
     const el = tipTarget(e.target);
     if (el) showTip(el);
   });
@@ -921,6 +933,7 @@ function wireRichTips() {
     if (el && !el.contains(/** @type {Node | null} */ (e.relatedTarget))) hideTip();
   });
   document.addEventListener("focusin", (e) => {
+    if (touch) return;
     const el = tipTarget(e.target);
     if (el) showTip(el);
     else hideTip();
@@ -932,11 +945,10 @@ function wireRichTips() {
   // Touch screens have no hover: a tap shows the tooltip, a second tap or a
   // tap elsewhere hides it. A badge that opens the breakdown keeps its tap.
   document.addEventListener("click", (e) => {
+    if (!touch) return;
     const el = tipTarget(e.target);
-    if (el && tipOnTap(el)) {
-      if (tipFor === el && byId("ftip")?.classList.contains("on")) hideTip();
-      else showTip(el);
-    } else if (!el) hideTip();
+    if (el && tipOnTap(el) && !(tipFor === el && byId("ftip")?.classList.contains("on"))) showTip(el);
+    else hideTip();
   });
 }
 

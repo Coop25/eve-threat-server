@@ -129,3 +129,79 @@ test("tabBarHtml shows Admin to admins and marks Scan on the main page", () => {
   assert.match(html, /<a href="\/" aria-current="page">Scan<\/a>/);
   assert.match(html, /<a href="\/admin">Admin<\/a>/);
 });
+
+// ---------- tap on the scan page's rich tooltips (app.js wireRichTips) ----------
+
+/** The scan page scripts with a document that records listeners, and a #ftip. */
+function tipPage() {
+  const { loadApp } = require("./app-source.cjs");
+  const on = {};
+  const classes = new Set();
+  const ftip = { innerHTML: "", offsetWidth: 0, offsetHeight: 0, style: {}, classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) } };
+  class Element {}
+  const document = {
+    body: { dataset: {} },
+    getElementById: (id) => (id === "ftip" ? ftip : null),
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => (on[type] = on[type] || []).push(fn),
+  };
+  const ctx = loadApp({ document, Element, URLSearchParams, window: { innerWidth: 1000, innerHeight: 800 } });
+  ctx.wireRichTips();
+  const fire = (type, e) => (on[type] || []).forEach((fn) => fn(e));
+  /** A [data-tip] element; `action` makes it a breakdown badge. */
+  const el = (action) => Object.assign(Object.create(Element.prototype), {
+    dataset: { tip: "tip" },
+    matches: () => false,
+    closest: (sel) => (sel === "[data-tip]" || action ? el.self : null),
+    setAttribute() {}, removeAttribute() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }),
+  });
+  const make = (action) => { const x = el(action); el.self = x; return x; };
+  /** A finger tap fires pointerdown, then the compat mouseover and focusin, then click. */
+  const tap = (t) => {
+    fire("pointerdown", { pointerType: "touch", target: t });
+    fire("mouseover", { target: t });
+    fire("focusin", { target: t });
+    fire("click", { target: t });
+  };
+  return { ctx, fire, make, tap, shown: () => classes.has("on") };
+}
+
+test("a finger tap on a tooltip shows it and keeps it up", () => {
+  const p = tipPage();
+  p.tap(p.make(false));
+  assert.strictEqual(p.shown(), true);
+});
+
+test("a second tap on the same tooltip hides it", () => {
+  const p = tipPage();
+  const t = p.make(false);
+  p.tap(t);
+  p.tap(t);
+  assert.strictEqual(p.shown(), false);
+});
+
+test("a finger tap on a breakdown badge shows no tooltip", () => {
+  const p = tipPage();
+  p.tap(p.make(true));
+  assert.strictEqual(p.shown(), false);
+});
+
+test("a mouse still shows the tooltip on hover", () => {
+  const p = tipPage();
+  const t = p.make(true);
+  p.fire("pointerdown", { pointerType: "mouse", target: t });
+  p.fire("mouseover", { target: t });
+  assert.strictEqual(p.shown(), true);
+});
+
+test("requestWakeLock reports the lock's release so it can be taken again", async () => {
+  const ctx = page();
+  const listeners = {};
+  const sentinel = { addEventListener: (type, fn) => (listeners[type] = fn) };
+  let released = 0;
+  await ctx.requestWakeLock({ wakeLock: { request: async () => sentinel } }, () => {}, () => released++);
+  assert.strictEqual(typeof listeners.release, "function");
+  listeners.release();
+  assert.strictEqual(released, 1);
+});

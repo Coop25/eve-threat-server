@@ -622,7 +622,7 @@ function databaseTile(d) {
   const last = Number(d.last_24h) || 0;
   return healthTile(
     est || last ? "quiet" : "unknown", "Database", est || last ? "Live" : "Empty",
-    '<div class="ht-val">' + (est ? "~" + escapeHtml(formatIsk(est)) : "ï¿½") + "<small>killmails</small></div>" +
+    '<div class="ht-val">' + (est ? "~" + escapeHtml(formatIsk(est)) : "—") + "<small>killmails</small></div>" +
       '<dl class="ht-rows">' +
       healthRow("Last 24h", escapeHtml(fmtCount(last)) + " kills") +
       healthRow("Oldest kill", d.oldest ? escapeHtml(formatWhen(d.oldest)) : "none yet") +
@@ -650,7 +650,7 @@ function esiTile(e, now) {
   const resets = e.budget_resets
     ? '<time class="aff-next" data-at="' + escapeHtml(e.budget_resets) + '" datetime="' + escapeHtml(e.budget_resets) + '">' +
       escapeHtml(nextWaveText(e.budget_resets, now)) + "</time>"
-    : "ï¿½";
+    : "—";
   const bad = (/** @type {number} */ n) => (Number(n) ? "bad" : "ok");
   return healthTile(
     e.paused || low ? "caution" : "quiet", "ESI", chip,

@@ -331,13 +331,16 @@ function kioskOverlay(kind) {
 
 /**
  * Asks the browser to keep the screen on. onFail runs when the browser has no
- * wake lock or refuses it (no HTTPS, low battery, an older iPad).
- * @param {any} nav @param {() => void} onFail
+ * wake lock or refuses it (no HTTPS, low battery, an older iPad). onRelease
+ * runs when the browser lets go of a lock it granted (the page was hidden,
+ * or the system took it back to save battery).
+ * @param {any} nav @param {() => void} onFail @param {() => void} [onRelease]
  */
-async function requestWakeLock(nav, onFail) {
+async function requestWakeLock(nav, onFail, onRelease) {
   try {
     if (!nav || !nav.wakeLock) throw new Error("no wake lock");
-    await nav.wakeLock.request("screen");
+    const lock = await nav.wakeLock.request("screen");
+    if (onRelease && lock && lock.addEventListener) lock.addEventListener("release", onRelease);
   } catch {
     onFail();
   }
@@ -398,7 +401,14 @@ function initKiosk() {
     l.href = kioskURL(l.pathname, l.search, l.hash, false);
   });
   document.body.appendChild(exit);
-  const wake = () => void requestWakeLock(navigator, showKioskHint);
+  // A lock lost while the page is still shown (battery saver) is asked for
+  // again after a moment; one lost to hiding the page waits for its return.
+  const wake = () =>
+    void requestWakeLock(navigator, showKioskHint, () => {
+      setTimeout(() => {
+        if (document.visibilityState === "visible") wake();
+      }, 2000);
+    });
   wake();
   // The browser drops the lock whenever the page is hidden: ask again on return.
   document.addEventListener("visibilitychange", () => {
