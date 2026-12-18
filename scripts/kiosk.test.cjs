@@ -205,3 +205,75 @@ test("requestWakeLock reports the lock's release so it can be taken again", asyn
   listeners.release();
   assert.strictEqual(released, 1);
 });
+
+// ---------- PR #54 review fixes ----------
+
+test("enterKiosk switches the page in place: class, ?kiosk in the address, kiosk chrome", () => {
+  const added = [];
+  const replaced = [];
+  const ctx = page(false, {
+    window: { location: { pathname: "/map", search: "?x=1", hash: "" } },
+    history: { replaceState: (_s, _t, url) => replaced.push(url) },
+  });
+  ctx.document.documentElement.classList.add = (c) => added.push(c);
+  let inits = 0;
+  ctx.initKiosk = () => inits++;
+  ctx.enterKiosk();
+  assert.deepStrictEqual(added, ["kiosk"]);
+  assert.deepStrictEqual(replaced, ["/map?x=1&kiosk"]);
+  assert.strictEqual(inits, 1);
+  assert.strictEqual(ctx.window.location.href, undefined, "no navigation, so full screen survives");
+});
+
+test("wakeKeeper holds one lock: a second wake while one is held asks for nothing", async () => {
+  const ctx = page();
+  let asks = 0;
+  const nav = { wakeLock: { request: async () => { asks++; return { addEventListener() {} }; } } };
+  const wake = ctx.wakeKeeper(nav, () => {}, () => true, () => {});
+  await wake();
+  await wake();
+  assert.strictEqual(asks, 1);
+});
+
+test("wakeKeeper asks again once after a release while visible, never twice", async () => {
+  const ctx = page();
+  let asks = 0;
+  const sentinels = [];
+  const nav = { wakeLock: { request: async () => { asks++; const s = { on: {}, addEventListener(t, fn) { this.on[t] = fn; } }; sentinels.push(s); return s; } } };
+  const timers = [];
+  const wake = ctx.wakeKeeper(nav, () => {}, () => true, (fn) => timers.push(fn));
+  await wake();
+  sentinels[0].on.release();
+  await wake(); // the page came back at the same moment: visibilitychange
+  assert.strictEqual(asks, 2);
+  for (const fn of timers) await fn(); // the release timer finds a lock already held
+  assert.strictEqual(asks, 2);
+});
+
+test("accessIsLost turns true once access is lost, so retry loops stop", () => {
+  const ctx = page(true);
+  ctx.kioskOverlay = () => {};
+  assert.strictEqual(ctx.accessIsLost(), false);
+  ctx.accessLost(401);
+  assert.strictEqual(ctx.accessIsLost(), true);
+});
+
+test("a mouse moving again after a touch brings hover tooltips back", () => {
+  const p = tipPage();
+  const t = p.make(false);
+  p.fire("pointerdown", { pointerType: "touch", target: t });
+  p.fire("click", { target: t });
+  p.fire("click", { target: t }); // closed again
+  p.fire("pointermove", { pointerType: "mouse", target: t });
+  p.fire("mouseover", { target: t });
+  assert.strictEqual(p.shown(), true);
+});
+
+test("the stream retry loops stop once access is lost", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  for (const f of ["app.js", "kills.js", "map.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, "..", "static", f), "utf8");
+    assert.match(src, /if \(accessIsLost\(\)\) return;/, f);
+  }
+});

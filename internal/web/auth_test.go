@@ -760,3 +760,15 @@ func TestReturnPath(t *testing.T) {
 		}
 	}
 }
+
+func TestReturnPathKioskOnlyOnKioskPages(t *testing.T) {
+	for raw, want := range map[string]string{"/profile?kiosk": "/profile", "/admin?kiosk": "/admin", "/s/abc_1?kiosk": "/s/abc_1"} {
+		u, _ := url.Parse(raw)
+		if got := returnPath(u); got != want {
+			t.Errorf("returnPath(%q) = %q, want %q", raw, got, want)
+		}
+		if !safeReturnPath(returnPath(u)) {
+			t.Errorf("returnPath(%q) not safe", raw)
+		}
+	}
+}

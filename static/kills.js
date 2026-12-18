@@ -777,6 +777,7 @@ function kfOpenStream() {
           return;
         }
       }
+      if (accessIsLost()) return;
       kfOpenStream();
       void kfLoadToday();
     }, KF_RETRY_MS);
@@ -937,6 +938,11 @@ function kfWireHoursTip() {
   };
   box.addEventListener("pointermove", onPointer);
   box.addEventListener("pointerdown", onPointer);
+  // A tapped bar keeps its tip until a tap outside the chart or a scroll.
+  document.addEventListener("pointerdown", (e) => {
+    if (!box.contains(/** @type {Node} */ (e.target))) tip.hidden = true;
+  });
+  document.addEventListener("scroll", () => (tip.hidden = true), true);
   box.addEventListener("pointerleave", (/** @type {PointerEvent} */ e) => {
     // A finger lifting also "leaves": keep the tapped bar's tip until the next tap.
     if (e.pointerType === "mouse") tip.hidden = true;

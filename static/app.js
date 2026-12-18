@@ -920,6 +920,10 @@ function wireRichTips() {
   document.addEventListener("pointerdown", (e) => {
     touch = e.pointerType !== "mouse";
   });
+  // A touch laptop: the mouse moving again brings hover back.
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") touch = false;
+  });
   document.addEventListener("keydown", () => {
     touch = false;
   });
@@ -1576,6 +1580,7 @@ function connect() {
         } catch (err) {
           if (/** @type {any} */ (err).status === 403) accessLost(403);
         }
+        if (accessIsLost()) return;
         connect();
       }, 5000);
     }

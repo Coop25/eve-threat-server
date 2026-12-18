@@ -285,6 +285,14 @@ function isKiosk() {
   return !!(root && root.classList && root.classList.contains("kiosk"));
 }
 
+/** Set once the session ended or access went: retry loops stop then. */
+let accessGone = false;
+
+/** Whether the session ended or access was taken away on this page. */
+function accessIsLost() {
+  return accessGone;
+}
+
 /**
  * The session ended (401) or access was taken away (403). A kiosk shows a
  * full-screen notice instead of leaving the page; elsewhere the browser goes
@@ -292,6 +300,7 @@ function isKiosk() {
  * @param {401 | 403} status
  */
 function accessLost(status) {
+  accessGone = true;
   if (isKiosk()) {
     kioskOverlay(status === 401 ? "signed-out" : "no-access");
     return;
@@ -341,9 +350,33 @@ async function requestWakeLock(nav, onFail, onRelease) {
     if (!nav || !nav.wakeLock) throw new Error("no wake lock");
     const lock = await nav.wakeLock.request("screen");
     if (onRelease && lock && lock.addEventListener) lock.addEventListener("release", onRelease);
+    return true;
   } catch {
     onFail();
+    return false;
   }
+}
+
+/**
+ * Keeps at most one screen wake lock. The returned wake() asks for a lock
+ * unless one is held or being asked for. When the browser lets go of it,
+ * schedule runs a later wake() if the page is still shown; a page that was
+ * hidden gets its lock back from visibilitychange instead.
+ * @param {any} nav @param {() => void} onFail @param {() => boolean} isVisible
+ * @param {(fn: () => unknown) => void} schedule
+ */
+function wakeKeeper(nav, onFail, isVisible, schedule) {
+  let busy = false;
+  const wake = async () => {
+    if (busy) return;
+    busy = true;
+    const ok = await requestWakeLock(nav, onFail, () => {
+      busy = false;
+      schedule(() => (isVisible() ? wake() : undefined));
+    });
+    if (!ok) busy = false;
+  };
+  return wake;
 }
 
 /** A Kiosk button: full screen where allowed, then this page with ?kiosk. @param {HTMLElement | null} btn */
@@ -356,9 +389,20 @@ function wireKioskButton(btn) {
     } catch {
       // Not allowed here (iPhone Safari): kiosk mode works without it.
     }
-    const l = window.location;
-    l.href = kioskURL(l.pathname, l.search, l.hash, true);
+    enterKiosk();
   });
+}
+
+/**
+ * Turns this page into kiosk mode where it stands: a reload would end the
+ * full screen the Kiosk button just asked for. The address gets ?kiosk so a
+ * reload, a bookmark or Add to Home Screen keeps kiosk mode.
+ */
+function enterKiosk() {
+  document.documentElement.classList.add("kiosk");
+  const l = window.location;
+  history.replaceState(null, "", kioskURL(l.pathname, l.search, l.hash, true));
+  initKiosk();
 }
 
 /** Shows the one-time "this screen may sleep" hint unless it was dismissed. */
@@ -403,16 +447,16 @@ function initKiosk() {
   document.body.appendChild(exit);
   // A lock lost while the page is still shown (battery saver) is asked for
   // again after a moment; one lost to hiding the page waits for its return.
-  const wake = () =>
-    void requestWakeLock(navigator, showKioskHint, () => {
-      setTimeout(() => {
-        if (document.visibilityState === "visible") wake();
-      }, 2000);
-    });
-  wake();
+  const wake = wakeKeeper(
+    navigator,
+    showKioskHint,
+    () => document.visibilityState === "visible",
+    (fn) => setTimeout(fn, 2000),
+  );
+  void wake();
   // The browser drops the lock whenever the page is hidden: ask again on return.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") wake();
+    if (document.visibilityState === "visible") void wake();
   });
 }
 

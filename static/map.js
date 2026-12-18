@@ -1735,6 +1735,7 @@ function openMapStream() {
           return;
         }
       }
+      if (accessIsLost()) return;
       openMapStream();
       void loadMapHeat();
     }, MAP_STREAM_RETRY_MS);

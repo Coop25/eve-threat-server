@@ -329,3 +329,22 @@ test("kfInFeed keeps the feed to known space", () => {
   assert.strictEqual(k.kfInFeed(kill({ system_id: 31000005 })), false);
   assert.strictEqual(k.kfInFeed(kill({ system_id: 31002604 })), false);
 });
+
+test("a tapped hour tip hides on a tap or scroll outside the chart", () => {
+  const { loadPage } = require("./app-source.cjs");
+  const on = {};
+  const tip = { hidden: true, style: {} };
+  const box = { addEventListener() {}, contains: (t) => t === "inside", getBoundingClientRect: () => ({ left: 0, top: 0, width: 300 }) };
+  const ctx = loadPage(["common.js", "kills.js"], {
+    document: { body: { dataset: {} }, getElementById: (id) => (id === "kf-hours" ? box : id === "kf-hours-tip" ? tip : null), querySelectorAll: () => [], addEventListener: (t, fn) => (on[t] = on[t] || []).push(fn) },
+  });
+  ctx.kfWireHoursTip();
+  tip.hidden = false;
+  (on.pointerdown || []).forEach((fn) => fn({ target: "inside" }));
+  assert.strictEqual(tip.hidden, false);
+  (on.pointerdown || []).forEach((fn) => fn({ target: "outside" }));
+  assert.strictEqual(tip.hidden, true);
+  tip.hidden = false;
+  (on.scroll || []).forEach((fn) => fn({ target: "page" }));
+  assert.strictEqual(tip.hidden, true);
+});
