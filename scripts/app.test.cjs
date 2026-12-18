@@ -1247,3 +1247,26 @@ test("zkillCharacterURL links EVE users only", () => {
   assert.strictEqual(app.zkillCharacterURL("eve:abc"), "");
   assert.strictEqual(app.zkillCharacterURL(undefined), "");
 });
+
+test("renderRow tags the kinds of space a capsuleer kills in", () => {
+  const r = row({ areas: ["lowsec", "wormhole"], space_kills: { lowsec: 6, wormhole: 3, highsec: 1 } });
+  const html = app.renderRow(r, undefined, SETTINGS);
+  assert.ok(html.includes(">lowsec</span>") && html.includes(">J-space</span>"), html);
+  assert.ok(html.includes("tag-area-low") && html.includes("tag-area-wh"), html);
+  assert.ok(!html.includes(">highsec</span>"), "a space under the threshold gets no tag");
+  assert.ok(html.includes("6 lowsec") && html.includes("1 highsec"), "the tooltip lists every space");
+  assert.ok(!html.includes("tag-area-here"), "no card space: nothing is marked as here");
+
+  const here = app.renderRow(r, undefined, SETTINGS, { systemName: "Amamake", space: "lowsec" });
+  assert.match(here, /tag-area-low tag-area-here/);
+  assert.ok(!/tag-area-wh tag-area-here/.test(here), "only the space being scanned is marked");
+  assert.ok(here.includes("Amamake"), "the tooltip names the scanned system");
+  assert.ok(here.includes("count 1.5×"), "the tooltip says home kills weigh more");
+  assert.ok(html.includes("in the last 30 days"), html);
+  const week = app.renderRow(r, undefined, { ...SETTINGS, window: "7d" });
+  assert.ok(week.includes("in your 7d window") && !week.includes("last 30 days"), "a shorter window is named");
+
+  assert.ok(!app.renderRow(row(), undefined, SETTINGS).includes("tag-area"));
+  const evil = app.renderRow(row({ areas: ["<x>"] }), undefined, SETTINGS);
+  assert.ok(!evil.includes("<x>") && !evil.includes("tag-area"), "unknown spaces are dropped");
+});

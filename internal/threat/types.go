@@ -140,8 +140,15 @@ type PilotScore struct {
 	// (Catalyst, Talos, Tornado, ...); two make a Ganker on their own.
 	GankHullKills int        `json:"gank_hull_kills"`
 	LastKill      *time.Time `json:"last_kill"`
-	Hunter        bool       `json:"hunter"`
-	Ganker        bool       `json:"ganker"`
+	// SpaceKills counts the kills per kind of space (unknown space left
+	// out); nil when there are none.
+	SpaceKills map[Space]int `json:"space_kills,omitempty"`
+	// Areas are the kinds of space this capsuleer is active in, most kills
+	// first: at least minAreaKills non-fleet kills there, and at least
+	// minAreaShare of their non-fleet kills in known space.
+	Areas  []Space `json:"areas,omitempty"`
+	Hunter bool    `json:"hunter"`
+	Ganker bool    `json:"ganker"`
 	// Score is 0-100 and never decreases with Level.
 	Score int   `json:"score"`
 	Level Level `json:"level"`

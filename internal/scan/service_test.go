@@ -574,6 +574,33 @@ func TestRowsCountGankersInCorpAndAlliance(t *testing.T) {
 	}
 }
 
+func TestNPCCorpIsNoGankerCorp(t *testing.T) {
+	st, snap := newEnv(t)
+	ctx := context.Background()
+	const uni int64 = 1000115 // University of Caille, an NPC corp
+	k := kill(1, testNow.Add(-2*time.Hour), sysJita, 2002)
+	k.Labels = []string{"ganked"}
+	k.Attackers = []killmail.Attacker{{CharacterID: 2002, CorporationID: uni, ShipTypeID: typeTornado}}
+	if _, err := st.UpsertKillmails(ctx, []killmail.Killmail{k}); err != nil {
+		t.Fatal(err)
+	}
+	r := fakeResolver{chars: map[string]store.Character{
+		"newbie": {ID: 3001, Name: "Newbie", CorporationID: uni},
+		"other":  {ID: 3002, Name: "Other", CorporationID: uni},
+	}}
+	svc := NewService(r, st, snap, func() time.Time { return testNow })
+	card, err := svc.Card(ctx, []string{"Newbie", "Other"}, sysJita, threat.DefaultSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := card.Rows[0].CorpGankers; g != 0 {
+		t.Fatalf("CorpGankers = %d in an NPC corp, want 0", g)
+	}
+	if len(card.Result.Groups) != 0 {
+		t.Fatalf("NPC corp made groups %+v", card.Result.Groups)
+	}
+}
+
 func TestBuildRecordsEachQueryTime(t *testing.T) {
 	st, snap := newEnv(t)
 	ctx := context.Background()

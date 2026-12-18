@@ -449,6 +449,54 @@ function gankOrgTag(row, settings) {
   return '<span class="tag tag-gank-org"' + tipAttr(tip) + ">" + label + "</span>";
 }
 
+/** Days of kills the area tags look at (threat.areaWindow), unless the window is shorter. */
+const AREA_DAYS = 30;
+/** How much more a kill in the scanned kind of space weighs (threat.multHomeSpace). */
+const HOME_SPACE_MULT = 1.5;
+
+/** Area tag label and color class per kind of space (threat.Space). */
+const AREA = {
+  highsec: { label: "highsec", cls: "hi" },
+  lowsec: { label: "lowsec", cls: "low" },
+  nullsec: { label: "nullsec", cls: "null" },
+  wormhole: { label: "J-space", cls: "wh" },
+};
+
+/**
+ * The area tags: the kinds of space this capsuleer does most of their
+ * killing in (row.areas, picked by the server). The one matching the
+ * scanned system's space is filled in.
+ * @param {any} row
+ * @param {any} settings
+ * @param {{systemName?: string, space?: string}} [extra]
+ * @returns {string}
+ */
+function areaTags(row, settings, extra) {
+  const areas = (Array.isArray(row.areas) ? row.areas : []).filter((/** @type {string} */ a) => Object.prototype.hasOwnProperty.call(AREA, a));
+  if (!areas.length) return "";
+  const s = settings || {};
+  // Only "Nd" windows can be shorter than AREA_DAYS ("1y" is not).
+  const m = /^(\d+)d$/.exec(String(s.window || ""));
+  const span = m && Number(m[1]) < AREA_DAYS ? " in your " + escapeHtml(s.window) + " window" : " in the last " + AREA_DAYS + " days";
+  const counts = row.space_kills || {};
+  const spread = Object.keys(AREA)
+    .filter((k) => Number(counts[k]) > 0)
+    .sort((a, b) => Number(counts[b]) - Number(counts[a]))
+    .map((k) => thousands(Number(counts[k])) + " " + AREA[/** @type {keyof typeof AREA} */ (k)].label)
+    .join(" · ");
+  const here = extra && extra.space;
+  return areas.map((/** @type {keyof typeof AREA} */ a) => {
+    const { label, cls } = AREA[a];
+    const isHere = a === here;
+    const tip = '<div class="ft-h"><span class="tag tag-area tag-area-' + cls + (isHere ? " tag-area-here" : "") + '">' + label + "</span></div>" +
+      "<p><b>" + escapeHtml(row.name) + "</b> does much of their killing in " + label + span + ".</p>" +
+      (spread ? "<p>Kills by space: " + spread + ".</p>" : "") +
+      (isHere ? "<p>That is the kind of space " + escapeHtml((extra && extra.systemName) || "this system") + " is in: their kills there count " + HOME_SPACE_MULT + "× toward the threat score.</p>" : "") +
+      '<p class="ft-dim">Tagged at 3 or more kills there that are a quarter or more of their kills' + span + '. Fleet kills (50+ attackers) are left out. Kills in the kind of space you scan weigh more in the score; the tag never changes the threat level.</p>';
+    return '<span class="tag tag-area tag-area-' + cls + (isHere ? " tag-area-here" : "") + '"' + tipAttr(tip) + ">" + label + "</span>";
+  }).join("");
+}
+
 /**
  * "▲ Raised" tooltip: what level the capsuleer rose from on this scan.
  * @param {any} row
@@ -470,7 +518,7 @@ function raisedTip(row, from, sysName, now) {
  * @param {any} row
  * @param {string | undefined} raisedFrom the level they rose from on this scan
  * @param {any} settings
- * @param {{systemName?: string, now?: number, arrived?: Set<string>}} [extra]
+ * @param {{systemName?: string, space?: string, now?: number, arrived?: Set<string>}} [extra]
  * @returns {string}
  */
 function renderRow(row, raisedFrom, settings, extra) {
@@ -484,6 +532,7 @@ function renderRow(row, raisedFrom, settings, extra) {
   if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
   if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
   tags += gankOrgTag(row, settings);
+  tags += areaTags(row, settings, extra);
   if (isWatchedRow(row)) tags += '<span class="tag tag-watch"' + tipAttr(escapeHtml(markText(row.standing))) + ">watch</span>";
   if (extra && extra.arrived && extra.arrived.has(String(row.name).toLowerCase())) {
     tags += '<span class="tag tag-new" title="Not in the previous scan of this system">new</span>';
@@ -658,7 +707,7 @@ function renderDetail(card, opts) {
   const partial = card.scanning || card.failed;
   if (!partial && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
   else if (!partial && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
-  const extra = { systemName: sysName, now, arrived };
+  const extra = { systemName: sysName, space: card.space, now, arrived };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
   if (!opts.showLow && counts.low) {
     h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +

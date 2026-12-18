@@ -29,6 +29,12 @@ const (
 	CapsuleGroup = 29
 )
 
+// IsNPCCorp reports whether a corporation ID is an NPC corporation
+// (1000000-1999999): the starter and school corps every new capsuleer joins,
+// such as University of Caille. Sharing one says nothing about who flies
+// together.
+func IsNPCCorp(id int64) bool { return id >= 1000000 && id < 2000000 }
+
 // IsCapsule reports whether the victim group is a pod.
 func IsCapsule(groupID int32) bool { return groupID == CapsuleGroup }
 

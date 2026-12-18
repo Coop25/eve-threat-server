@@ -3,6 +3,8 @@ package threat
 import (
 	"fmt"
 	"math"
+	"slices"
+	"sort"
 	"time"
 )
 
@@ -29,6 +31,10 @@ const (
 	multRecent = 2.0
 	// multNearby raises kills at most Settings.NearbyJumps away.
 	multNearby = 1.5
+	// multHomeSpace raises kills in the same kind of space as the scanned
+	// system (known space only). static/scan-render.js (HOME_SPACE_MULT)
+	// quotes it in the area tag tooltip.
+	multHomeSpace = 1.5
 
 	// recentWindow is how new a kill must be to count as recent.
 	recentWindow = 48 * time.Hour
@@ -38,6 +44,16 @@ const (
 	// groupActivityBonus is added to a pilot's weight when a corp or alliance
 	// group they are in has recent activity.
 	groupActivityBonus = 5.0
+	// areaWindow is how far back kills count toward Areas and SpaceKills
+	// (the scoring window, when shorter): where a capsuleer is active now.
+	// static/scan-render.js (AREA_DAYS) quotes it.
+	areaWindow = 30 * 24 * time.Hour
+	// minAreaKills is how many non-fleet kills in a kind of space make it
+	// one of a capsuleer's Areas.
+	minAreaKills = 3
+	// minAreaShare is the share of their non-fleet kills in known space that
+	// a kind of space needs to be one of their Areas.
+	minAreaShare = 0.25
 	// scoreScale is the weight at which a pilot reaches about 63% of their
 	// level's score band.
 	scoreScale = 20.0
@@ -97,6 +113,8 @@ type killInfo struct {
 	antiGank bool
 	recent   bool
 	nearby   bool
+	// home is a kill in the same kind of space as the scanned system.
+	home bool
 	// soloPod is a pod kill outside highsec, solo or small gang, that is not
 	// the follow-up of this pilot's own kill on the victim's ship: it
 	// finishes a player on its own.
@@ -224,6 +242,7 @@ func classify(kills []KillFact, ctx Context, s Settings) []killInfo {
 			gankHull: k.Space == Highsec && IsGankHull(k.AttackerShipType, k.AttackerShipGroup),
 			recent:   ctx.Now.Sub(k.Time) <= recentWindow,
 			nearby:   s.NearbyJumps > 0 && k.JumpsAway >= 0 && k.JumpsAway <= s.NearbyJumps,
+			home:     knownSpace(ctx.Space) && k.Space == ctx.Space,
 		})
 	}
 	markSoloPods(out)
@@ -282,6 +301,9 @@ func (k killInfo) weight(p profile) float64 {
 	if k.nearby {
 		w *= multNearby
 	}
+	if k.home {
+		w *= multHomeSpace
+	}
 	return w
 }
 
@@ -329,6 +351,7 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 	}
 	ps.HuntingKills = hunts
 	ps.GankHullKills = gankHulls
+	ps.SpaceKills, ps.Areas = areas(kills, ctx.Now, s.Window)
 	ps.Hunter = hunts >= max(1, s.HighThreatKills)
 	ps.Ganker = (ps.Ganks > 0 && ps.Ganks >= s.HighThreatGanks) || gankHulls >= gankHullKillsForGanker
 
@@ -353,6 +376,9 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 	band := scoreBands[ps.Level]
 	ps.Score = band[0] + int(math.Round(float64(band[1]-band[0])*(1-math.Exp(-w/scoreScale))))
 	ps.Reasons = explain(kills, ctx, p, g.reason)
+	if r := homeReason(ps, ctx, s.Window); r != "" {
+		ps.Reasons = insertReason(ps.Reasons, 1, r)
+	}
 	if m != nil {
 		if m.Standing == StandingBlue {
 			ps.Level, ps.Score = LevelLow, 0
@@ -365,4 +391,85 @@ func scorePilot(in PilotInput, kills []killInfo, ctx Context, s Settings, p prof
 		ps.Standing = &mk
 	}
 	return ps
+}
+
+// spaceOrder breaks ties between Areas with as many kills.
+var spaceOrder = []Space{Highsec, Lowsec, Nullsec, Wormhole}
+
+// knownSpace reports whether sp is one of the four kinds of space.
+func knownSpace(sp Space) bool {
+	return sp == Highsec || sp == Lowsec || sp == Nullsec || sp == Wormhole
+}
+
+// areaSpan is how far back Areas look: areaWindow, or the scoring window
+// when it is shorter.
+func areaSpan(window time.Duration) time.Duration {
+	if window > 0 && window < areaWindow {
+		return window
+	}
+	return areaWindow
+}
+
+// areas counts the non-fleet kills per kind of space inside areaSpan and
+// picks the kinds of space the capsuleer is active in. Fleet kills are left
+// out: a blob's fleet fights say little about where they hunt.
+func areas(kills []killInfo, now time.Time, window time.Duration) (map[Space]int, []Space) {
+	var counts map[Space]int
+	total := 0
+	span := areaSpan(window)
+	for _, k := range kills {
+		if !knownSpace(k.Space) || k.gang == gangFleet || now.Sub(k.Time) > span {
+			continue
+		}
+		if counts == nil {
+			counts = map[Space]int{}
+		}
+		counts[k.Space]++
+		total++
+	}
+	var out []Space
+	for _, sp := range spaceOrder {
+		if n := counts[sp]; n >= minAreaKills && float64(n) >= minAreaShare*float64(total) {
+			out = append(out, sp)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return counts[out[i]] > counts[out[j]] })
+	return counts, out
+}
+
+// spaceLabel names a kind of space in reasons.
+func spaceLabel(sp Space) string {
+	if sp == Wormhole {
+		return "J-space"
+	}
+	return string(sp)
+}
+
+// homeReason says that the scanned system's kind of space is one of the
+// capsuleer's Areas, e.g. "6 of 9 kills in the last 30 days were in lowsec,
+// like this system"; "" when it is not.
+func homeReason(ps PilotScore, ctx Context, window time.Duration) string {
+	if !knownSpace(ctx.Space) || !slices.Contains(ps.Areas, ctx.Space) {
+		return ""
+	}
+	total := 0
+	for _, n := range ps.SpaceKills {
+		total += n
+	}
+	span := "in the last 30 days"
+	if d := areaSpan(window); d < areaWindow {
+		span = fmt.Sprintf("in your %d-day window", int(math.Round(d.Hours()/24)))
+	}
+	return fmt.Sprintf("%d of %d %s %s were in %s, like this system",
+		ps.SpaceKills[ctx.Space], total, plural(total, "kill", "kills"), span, spaceLabel(ctx.Space))
+}
+
+// insertReason puts r at index i (or at the end), keeping at most maxReasons.
+func insertReason(reasons []string, i int, r string) []string {
+	i = min(i, len(reasons))
+	out := append(append(append(make([]string, 0, len(reasons)+1), reasons[:i]...), r), reasons[i:]...)
+	if len(out) > maxReasons {
+		out = out[:maxReasons]
+	}
+	return out
 }

@@ -203,6 +203,14 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag-ganker { color: var(--ganker-text); border-color: var(--caution-line); }
 .tag-gank-org { color: var(--ganker-text); border-style: dashed; border-color: var(--caution-line); }
 .tag-nearby { color: var(--accent); border-color: var(--accent-line); }
+/* where a capsuleer kills: colored like the security of that space; filled
+   when it is the space being scanned */
+.tag-area { font-weight: 500; border-style: dotted; }
+.tag-area-hi { color: var(--sec-hi); border-color: var(--sec-hi); }
+.tag-area-low { color: var(--sec-low); border-color: var(--sec-low); }
+.tag-area-null { color: var(--sec-null); border-color: var(--sec-null); }
+.tag-area-wh { color: var(--sec-wh); border-color: var(--sec-wh); }
+.tag-area-here { border-style: solid; font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent); }
 .tag-new { color: var(--accent); border-color: var(--accent-line); text-transform: uppercase; letter-spacing: .08em; font-size: 10.5px; }
 
 /* "Left local" line under the capsuleer table */

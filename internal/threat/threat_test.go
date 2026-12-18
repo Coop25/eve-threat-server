@@ -522,8 +522,9 @@ func TestUnresolvedPilotsBlockQuiet(t *testing.T) {
 }
 
 func TestUnresolvedReasonAddedWhenRoom(t *testing.T) {
-	// Danger with one reason: the unresolved count fits.
-	r := Evaluate([]PilotInput{soloBargeHunter(), {Name: "Ghost"}}, ctxIn(Nullsec), DefaultSettings())
+	// Danger with one reason: the unresolved count fits. Scanned in lowsec,
+	// so the hunter's nullsec kills add no "like this system" reason.
+	r := Evaluate([]PilotInput{soloBargeHunter(), {Name: "Ghost"}}, ctxIn(Lowsec), DefaultSettings())
 	v := r.Verdict
 	if v.Level != VerdictDanger || v.Headline != "Danger: 1 likely hunter" {
 		t.Fatalf("verdict %s %q", v.Level, v.Headline)
@@ -647,5 +648,157 @@ func TestPodKillsInHighsecOrFleetsDoNotCount(t *testing.T) {
 	f.Labels, f.AttackerCount = []string{"#:100+"}, 120
 	if got := Evaluate([]PilotInput{pilot(1, "Blob", f)}, ctxIn(Nullsec), DefaultSettings()).Pilots[0]; got.PodKills != 0 {
 		t.Fatalf("fleet pod: pods %d, want 0", got.PodKills)
+	}
+}
+
+func TestIsNPCCorp(t *testing.T) {
+	for id, want := range map[int64]bool{
+		1000115: true, // University of Caille
+		1000000: true, 1999999: true,
+		999999: false, 2000000: false, 98000001: false, 0: false,
+	} {
+		if got := IsNPCCorp(id); got != want {
+			t.Errorf("IsNPCCorp(%d) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+func TestNPCCorpIsNoGroup(t *testing.T) {
+	a := pilot(1, "A", kill(20*day, 26, -1))
+	b := pilot(2, "B", kill(20*day, 26, -1))
+	a.CorporationID, b.CorporationID = 1000115, 1000115
+	ctx := ctxIn(Nullsec)
+	ctx.EntityRecent = map[int64]EntityActivity{1000115: {Kills: 900, Ganks: 50}}
+	r := Evaluate([]PilotInput{a, b}, ctx, DefaultSettings())
+	if len(r.Groups) != 0 {
+		t.Fatalf("NPC corp made groups %+v", r.Groups)
+	}
+	alone := Evaluate([]PilotInput{a}, ctxIn(Nullsec), DefaultSettings())
+	if r.Pilots[0].Score != alone.Pilots[0].Score {
+		t.Fatalf("NPC corp activity raised the score: %d -> %d", alone.Pilots[0].Score, r.Pilots[0].Score)
+	}
+}
+
+// inSpace returns n solo kills in space sp.
+func inSpace(sp Space, n int) []KillFact {
+	var out []KillFact
+	for i := 0; i < n; i++ {
+		k := kill(time.Duration(i+1)*day, 26, -1)
+		k.Space = sp
+		out = append(out, k)
+	}
+	return out
+}
+
+func TestSpaceKillsAndAreas(t *testing.T) {
+	var kills []KillFact
+	kills = append(kills, inSpace(Lowsec, 6)...)
+	kills = append(kills, inSpace(Nullsec, 3)...)
+	kills = append(kills, inSpace(Highsec, 2)...)  // under the minimum
+	kills = append(kills, inSpace(Wormhole, 1)...) // under the minimum
+	kills = append(kills, inSpace(UnknownSpace, 4)...)
+	r := Evaluate([]PilotInput{pilot(1, "A", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	p := r.Pilots[0]
+	want := map[Space]int{Lowsec: 6, Nullsec: 3, Highsec: 2, Wormhole: 1}
+	if len(p.SpaceKills) != len(want) {
+		t.Fatalf("SpaceKills = %v, want %v", p.SpaceKills, want)
+	}
+	for sp, n := range want {
+		if p.SpaceKills[sp] != n {
+			t.Fatalf("SpaceKills = %v, want %v", p.SpaceKills, want)
+		}
+	}
+	if len(p.Areas) != 2 || p.Areas[0] != Lowsec || p.Areas[1] != Nullsec {
+		t.Fatalf("Areas = %v, want [lowsec nullsec]", p.Areas)
+	}
+}
+
+func TestAreasNeedAShare(t *testing.T) {
+	// 3 highsec kills are a small share of 30: not where they live.
+	kills := append(inSpace(Nullsec, 27), inSpace(Highsec, 3)...)
+	r := Evaluate([]PilotInput{pilot(1, "A", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	if a := r.Pilots[0].Areas; len(a) != 1 || a[0] != Nullsec {
+		t.Fatalf("Areas = %v, want [nullsec]", a)
+	}
+}
+
+func TestAreasSkipFleetKills(t *testing.T) {
+	// A blob's nullsec fleet fights say little about where they hunt.
+	kills := inSpace(Lowsec, 3)
+	for i := 0; i < 10; i++ {
+		k := kill(time.Duration(i+1)*day, 26, -1, "#:100+")
+		k.AttackerCount = 150
+		kills = append(kills, k)
+	}
+	r := Evaluate([]PilotInput{pilot(1, "A", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	p := r.Pilots[0]
+	if _, ok := p.SpaceKills[Nullsec]; ok || p.SpaceKills[Lowsec] != 3 {
+		t.Fatalf("SpaceKills = %v, want 3 lowsec and fleet kills left out", p.SpaceKills)
+	}
+	if len(p.Areas) != 1 || p.Areas[0] != Lowsec {
+		t.Fatalf("Areas = %v, want [lowsec]", p.Areas)
+	}
+}
+
+func TestAreasUseTheLast30Days(t *testing.T) {
+	// 20 nullsec kills 40-59 days ago, 4 lowsec kills this week: they have
+	// moved to lowsec.
+	var kills []KillFact
+	for i := 0; i < 20; i++ {
+		k := kill(time.Duration(40+i)*day, 26, -1)
+		kills = append(kills, k)
+	}
+	kills = append(kills, inSpace(Lowsec, 4)...)
+	r := Evaluate([]PilotInput{pilot(1, "A", kills...)}, ctxIn(Nullsec), DefaultSettings())
+	p := r.Pilots[0]
+	if len(p.Areas) != 1 || p.Areas[0] != Lowsec {
+		t.Fatalf("Areas = %v, want [lowsec]", p.Areas)
+	}
+	if len(p.SpaceKills) != 1 || p.SpaceKills[Lowsec] != 4 {
+		t.Fatalf("SpaceKills = %v, want only the 4 recent lowsec kills", p.SpaceKills)
+	}
+	if p.Kills != 24 {
+		t.Fatalf("Kills = %d, want all 24 in the window", p.Kills)
+	}
+}
+
+func TestHomeSpaceKillsScoreHigher(t *testing.T) {
+	// Same kills, one capsuleer in lowsec, one in nullsec; scanned in lowsec.
+	low := pilot(1, "Low", inSpace(Lowsec, 4)...)
+	null := pilot(2, "Null", inSpace(Nullsec, 4)...)
+	r := Evaluate([]PilotInput{low, null}, ctxIn(Lowsec), DefaultSettings())
+	if r.Pilots[0].Level != r.Pilots[1].Level {
+		t.Fatalf("levels differ: %s vs %s", r.Pilots[0].Level, r.Pilots[1].Level)
+	}
+	if r.Pilots[0].Score <= r.Pilots[1].Score {
+		t.Fatalf("lowsec kills in lowsec scored %d, not above nullsec kills %d", r.Pilots[0].Score, r.Pilots[1].Score)
+	}
+	// Unknown space boosts nobody.
+	u := Evaluate([]PilotInput{low, null}, ctxIn(UnknownSpace), DefaultSettings())
+	if u.Pilots[0].Score != u.Pilots[1].Score {
+		t.Fatalf("unknown space: %d vs %d", u.Pilots[0].Score, u.Pilots[1].Score)
+	}
+}
+
+func TestHomeSpaceReason(t *testing.T) {
+	kills := append(inSpace(Lowsec, 6), inSpace(Nullsec, 3)...)
+	r := Evaluate([]PilotInput{soloBargeHunter(), pilot(2, "A", kills...)}, ctxIn(Lowsec), DefaultSettings())
+	const want = "6 of 9 kills in the last 30 days were in lowsec, like this system"
+	if got := r.Pilots[1].Reasons; len(got) < 2 || got[1] != want {
+		t.Fatalf("Reasons = %q, want %q second", got, want)
+	}
+	// Scanned in highsec: not one of their areas, no such reason.
+	h := Evaluate([]PilotInput{pilot(2, "A", kills...)}, ctxIn(Highsec), DefaultSettings())
+	for _, x := range h.Pilots[0].Reasons {
+		if strings.Contains(x, "like this system") {
+			t.Fatalf("highsec scan got %q", x)
+		}
+	}
+	// A J-space regular says J-space, and a short window names the window.
+	s := DefaultSettings()
+	s.Window = 7 * day
+	w := Evaluate([]PilotInput{pilot(3, "W", inSpace(Wormhole, 3)...)}, ctxIn(Wormhole), s)
+	if got := w.Pilots[0].Reasons; len(got) < 2 || got[1] != "3 of 3 kills in your 7-day window were in J-space, like this system" {
+		t.Fatalf("Reasons = %q", got)
 	}
 }
