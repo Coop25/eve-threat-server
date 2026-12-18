@@ -1432,3 +1432,204 @@ main.page.kf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
   .kf-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kf-charts { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* =========================================================================
+   KIOSK MODE (?kiosk on /, /map and /kills; the class comes from
+   kiosk-head.js, the chrome from initKiosk in common.js). One tab, full
+   screen, live, for a tablet beside the monitor: account chrome goes, the
+   content is drawn larger, and nothing here applies outside kiosk mode.
+   ========================================================================= */
+.kiosk-btn { flex: none; }
+.col-h .kiosk-btn { height: 24px; padding: 0 8px; font-size: 12px; }
+.tiles-collapsed .col-h .kiosk-btn { display: none; }
+html.kiosk .topbar,
+html.kiosk .user-foot,
+html.kiosk #admin-link,
+html.kiosk #settings,
+html.kiosk #kiosk-btn,
+html.kiosk .tile-remove,
+html.kiosk .tiles-foot { display: none; }
+
+/* Larger: every size in this sheet is in px, so scale the content boxes. */
+html.kiosk .tiles,
+html.kiosk #detail > *,
+html.kiosk .page,
+html.kiosk .map-bar,
+html.kiosk .map-panel,
+html.kiosk .map-cards { zoom: 1.15; }
+
+/* Scan: a display for the channel. Its members scan from their own PCs, so
+   the sidebar (channel controls, paste box, scoring) goes and the live
+   systems and the detail take the screen. */
+html.kiosk .side { display: none; }
+html.kiosk .app { grid-template-columns: 380px minmax(0, 1fr); }
+@media (max-width: 1180px) {
+  /* the live systems become a row across the top, as on any narrower screen */
+  html.kiosk .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+}
+
+/* Exit, the sleep hint and the signed-out notice */
+/* Bottom-left: the one corner no page uses (alerts sit bottom-right, the toast bottom-centre). */
+#kiosk-exit {
+  position: fixed; z-index: 120;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px)); left: max(10px, env(safe-area-inset-left, 0px));
+  min-height: 44px; padding: 0 14px; font: 600 13px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted); background: var(--panel-3); border: 1px solid var(--line-2); opacity: .6;
+}
+#kiosk-exit:hover, #kiosk-exit:focus-visible { opacity: 1; color: var(--text); }
+#kiosk-hint {
+  position: fixed; z-index: 115; left: 50%; transform: translateX(-50%);
+  bottom: max(12px, env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 32px);
+  display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; font-size: 14px;
+  background: var(--panel-3); border: 1px solid var(--line-2); border-left: 4px solid var(--caution);
+}
+#kiosk-hint button { min-width: 44px; min-height: 44px; font-size: 20px; color: var(--muted); background: none; border: 0; }
+#kiosk-overlay {
+  position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; padding: 24px;
+  background: rgba(5, 8, 11, .92);
+}
+.ko-box {
+  display: grid; gap: 10px; justify-items: center; max-width: 420px; padding: 32px 36px; text-align: center;
+  color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-top: 4px solid var(--caution);
+  font: 15px/1.4 var(--ui);
+}
+button.ko-box { cursor: pointer; }
+.ko-h { font: 700 30px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
+.ko-cta { font-size: 18px; font-weight: 600; color: var(--accent); }
+.ko-box small { color: var(--muted); }
+
+/* =========================================================================
+   TOUCH: what hover shows, a tap shows (tipOnTap / wireTapTitles in
+   common.js, wireTips / wireRichTips in app.js), and finger-sized targets.
+   ========================================================================= */
+/* the "?" help, opened by a tap */
+.tip.open .tip-pop { visibility: visible; opacity: 1; }
+/* a title shown by a tap on a touch screen */
+#ttip {
+  position: fixed; left: 0; top: 0; z-index: 100; max-width: min(300px, calc(100vw - 16px)); padding: 8px 10px; pointer-events: none;
+  background: var(--panel-3); border: 1px solid var(--line-2); box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
+  font-size: 13px; line-height: 1.45; color: var(--text); visibility: hidden; opacity: 0;
+}
+#ttip.on { visibility: visible; opacity: 1; }
+
+/* map +/- buttons: touch screens only (a mouse has the wheel) */
+.map-zoom { position: absolute; z-index: 5; left: 10px; bottom: 10px; display: none; flex-direction: column; gap: 6px; }
+.map-zoom .btn { width: 44px; height: 44px; padding: 0; font-size: 22px; background: var(--panel-2); }
+html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
+
+@media (hover: none) {
+  .sys-link svg { opacity: 1; }
+  .map-zoom { display: flex; }
+}
+
+@media (pointer: coarse) {
+  .btn, .btn-sm, .tabs a, .col-toggle, .kf-fold { min-height: 44px; }
+  .seg span { display: flex; align-items: center; justify-content: center; min-height: 42px; }
+  .chip span { min-height: 44px; }
+  .map-panel-x, .kb-x, .da-x, .col-toggle { min-width: 44px; min-height: 44px; }
+  /* small controls keep their look; an invisible box around them takes the tap */
+  .tip-btn, .linkbtn, .row-menu { position: relative; } /* .tile-remove is already absolute */
+  .tip-btn::after, .linkbtn::after, .row-menu::after, .tile-remove::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%);
+  }
+  /* iOS zooms the page into any input under 16px */
+  input, select, textarea { font-size: max(16px, 1em); }
+}
+
+/* =========================================================================
+   PHONE TAB BAR (mountTabBar in common.js): at phone width the top-bar tabs
+   and the sidebar links give way to a bar along the bottom edge.
+   ========================================================================= */
+:root { --tabbar-h: 52px; }
+.tabbar { display: none; }
+@media (max-width: 760px) {
+  .tabbar {
+    position: fixed; z-index: 95; left: 0; right: 0; bottom: 0; display: flex;
+    padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--panel); border-top: 1px solid var(--line-2);
+  }
+  .tabbar a {
+    flex: 1; display: flex; align-items: center; justify-content: center; min-height: var(--tabbar-h);
+    font: 600 13px/1 var(--ui); letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    border-top: 2px solid transparent; margin-top: -1px;
+  }
+  .tabbar a:hover { text-decoration: none; color: var(--text); }
+  .tabbar a[aria-current="page"] { color: var(--accent); border-top-color: var(--accent); background: var(--accent-tint); }
+  body:has(.tabbar) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  .topbar .tabs, .brand .nav { display: none; }
+  .toast { bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px)); }
+  .corner { bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px)); }
+  html.kiosk .tabbar { display: none; }
+  /* kiosk mode is for a tablet; ?kiosk still works on a phone */
+  .kiosk-btn { display: none; }
+  html.kiosk body { padding-bottom: 0; }
+}
+
+/* =========================================================================
+   PHONE LAYOUTS (≤760px)
+   ========================================================================= */
+.set-fold { display: none; }
+@media (max-width: 760px) {
+  /* Scan: channel and paste box, then the live systems strip and the result,
+     then the folded Scoring block and the account line. The sidebar's blocks
+     join the page column (display: contents) so they can be reordered. */
+  .app { display: flex; flex-direction: column; }
+  .side { display: contents; }
+  .side > .brand { order: 0; padding-top: 12px; }
+  .side > .session-box { order: 1; }
+  .side > .composer { order: 2; }
+  .tiles-col { order: 3; }
+  .detail { order: 4; }
+  .side > .settings { order: 5; margin-bottom: 12px; }
+  .side > .user-foot { order: 6; padding-bottom: 12px; }
+  .side > * + * { margin-top: 8px; }
+  .tiles { scroll-snap-type: x mandatory; }
+  .tiles li { scroll-snap-align: start; }
+
+  .set-fold {
+    display: inline-flex; align-items: center; margin-left: auto; min-height: 32px; padding: 0 10px;
+    font: 600 11px/1 var(--ui); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent); background: none; border: 1px solid var(--accent-line);
+  }
+  #settings.folded .block-b { display: none; }
+  #settings.folded .block-h { border-bottom: 0; }
+
+  /* Kills: each kill is a card. Ship and value, system and time, victim and
+     attackers, then the labels. */
+  .kf-list { overflow-x: visible; }
+  .kf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .kf-table, .kf-table tbody { display: block; }
+  .kf-table tr.kf-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "ship val" "sys t" "who att" "labs labs";
+    gap: 4px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line);
+  }
+  .kf-table tr.kf-row td { display: block; padding: 0; border: 0; width: auto; min-width: 0; }
+  .kf-table .kf-ship { grid-area: ship; }
+  .kf-table .kf-val { grid-area: val; text-align: right; }
+  .kf-table .kf-sys { grid-area: sys; white-space: normal; }
+  .kf-table .kf-t { grid-area: t; text-align: right; }
+  .kf-table .kf-who { grid-area: who; }
+  .kf-table .kf-att { grid-area: att; text-align: right; }
+  .kf-table .kf-att::after { content: " attackers"; font-family: var(--ui); color: var(--muted); }
+  .kf-table .kf-labs { grid-area: labs; }
+  .kf-table .kf-labs:empty { display: none; }
+  .kf-row.kf-gank td:first-child { box-shadow: none; }
+  .kf-row.kf-gank { box-shadow: inset 3px 0 0 var(--danger-edge); }
+
+  /* Profile: each desktop app token is a labelled card. */
+  .pf-tbl-wrap { overflow-x: visible; }
+  .pf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .pf-table, .pf-table tbody, .pf-table tr { display: block; }
+  .pf-table tr { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .pf-table tbody tr:last-child { border-bottom: 0; }
+  .pf-table td { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; }
+  .pf-table td[data-label]:not([data-label=""])::before { content: attr(data-label); color: var(--muted); }
+  .pf-table td[data-label]:first-child::before { content: none; }
+  .pf-table td.act { width: auto; justify-content: flex-end; padding-top: 6px; }
+
+  /* Admin: the page column must not grow to the tables' width, so the
+     tables scroll sideways inside their own wrappers. */
+  main.page.adm, .adm-main { grid-template-columns: minmax(0, 1fr); }
+  /* contain the visually hidden header labels, or they widen the page */
+  .adm-tbl-wrap { position: relative; }
+}

@@ -449,14 +449,14 @@ function kfRow(kill, freshAge, watch) {
   // The cell's tooltip explains every label, including the ones without a chip.
   const labTitle = all.length ? ` title="${escapeHtml(all.map((l) => { const i = labelInfo(l); return i.text + " (" + l + "): " + i.desc; }).join("\n"))}"` : "";
   return `<tr class="${cls.join(" ")}"${style}>` +
-    `<td class="kf-t">${kfClock(kill.time)}</td>` +
-    `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
-    `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}">${formatIsk(value)}</td>` +
-    `<td class="kf-sys">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}` +
+    `<td class="kf-t" data-label="Time">${kfClock(kill.time)}</td>` +
+    `<td class="kf-ship" data-label="Ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
+    `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}" data-label="Value">${formatIsk(value)}</td>` +
+    `<td class="kf-sys" data-label="System">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}` +
     (kill.region_name ? `<div class="kf-sub">${escapeHtml(kill.region_name)}</div>` : "") + `</td>` +
-    `<td class="kf-who"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
-    `<td class="kf-r kf-att">${Number(kill.attacker_count) || 0}</td>` +
-    `<td class="kf-labs"${labTitle}>${labels}</td></tr>`;
+    `<td class="kf-who" data-label="Victim"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
+    `<td class="kf-r kf-att" data-label="Attackers">${Number(kill.attacker_count) || 0}</td>` +
+    `<td class="kf-labs" data-label="Labels"${labTitle}>${labels}</td></tr>`;
 }
 
 /**
@@ -773,10 +773,11 @@ function kfOpenStream() {
         await api("/api/me");
       } catch (err) {
         if (/** @type {any} */ (err).status === 403) {
-          window.location.href = "/access-needed";
+          accessLost(403);
           return;
         }
       }
+      if (accessIsLost()) return;
       kfOpenStream();
       void kfLoadToday();
     }, KF_RETRY_MS);
@@ -836,6 +837,7 @@ async function kfLoadTopbar() {
     byId("who").textContent = name;
     byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(me.user.avatar_url, 64);
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+    mountTabBar(!!(me.permissions && me.permissions.can_manage_users));
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }
@@ -917,7 +919,8 @@ function kfWireControls() {
 function kfWireHoursTip() {
   const box = byId("kf-hours");
   const tip = byId("kf-hours-tip");
-  box.addEventListener("mousemove", (/** @type {MouseEvent} */ e) => {
+  // Pointer events: a finger tap or drag over the bars shows the tip too.
+  const onPointer = (/** @type {PointerEvent} */ e) => {
     const hit = /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest(".kf-hit");
     if (!hit) {
       tip.hidden = true;
@@ -932,15 +935,24 @@ function kfWireHoursTip() {
     const r = box.getBoundingClientRect();
     tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 170) + "px";
     tip.style.top = Math.max(0, e.clientY - r.top - 40) + "px";
+  };
+  box.addEventListener("pointermove", onPointer);
+  box.addEventListener("pointerdown", onPointer);
+  // A tapped bar keeps its tip until a tap outside the chart or a scroll.
+  document.addEventListener("pointerdown", (e) => {
+    if (!box.contains(/** @type {Node} */ (e.target))) tip.hidden = true;
   });
-  box.addEventListener("mouseleave", () => {
-    tip.hidden = true;
+  document.addEventListener("scroll", () => (tip.hidden = true), true);
+  box.addEventListener("pointerleave", (/** @type {PointerEvent} */ e) => {
+    // A finger lifting also "leaves": keep the tapped bar's tip until the next tap.
+    if (e.pointerType === "mouse") tip.hidden = true;
   });
 }
 
 function startKills() {
   kf.settings = kfLoadSettings(window.localStorage);
   kfWireControls();
+  wireKioskButton(byId("kiosk-btn"));
   kfWireHoursTip();
   new ResizeObserver(() => kfScheduleRender()).observe(byId("kf-hours"));
   kfRender();

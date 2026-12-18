@@ -17,12 +17,14 @@ const staticDir = path.join(root, "static");
 const fixtures = path.join(__dirname, "preview-fixtures.js");
 const port = Number(process.argv[2] || 5180);
 
-const pages = { "/": "index.html", "/kills": "kills.html", "/profile": "profile.html", "/admin": "admin.html", "/login": "login.html" };
+const pages = { "/": "index.html", "/map": "map.html", "/kills": "kills.html", "/profile": "profile.html", "/admin": "admin.html", "/login": "login.html" };
 // Same asset types the Go server serves under /static/.
 const types = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".woff2": "font/woff2",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
 };
 
 /** Inserts the fixtures script before the page's first <script tag. */
@@ -73,5 +75,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log("Preview: http://localhost:" + port + "/  (also /kills, /profile, /admin, /login, /access-needed; ?eve=1, ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1, ?breakdown=anti|hunter)");
+  console.log("Preview: http://localhost:" + port + "/  (also /map (no map data), /kills, /profile, /admin, /login, /access-needed; ?eve=1, ?members=14, ?personal=1, ?member=1, ?empty=1, ?collapsed=1, ?breakdown=anti|hunter)");
 });

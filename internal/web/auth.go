@@ -585,11 +585,25 @@ func validSnowflake(id string) bool {
 	return true
 }
 
+// returnPath is the page to come back to after login: the path, plus
+// "?kiosk" when a kiosk page (/, /map, /kills) was open in kiosk mode. Any
+// other query is dropped, and other pages ignore a kiosk param.
+func returnPath(u *url.URL) string {
+	q := u.Query()
+	kioskPage := u.Path == "/" || u.Path == "/map" || u.Path == "/kills"
+	if kioskPage && q.Has("kiosk") && q.Get("kiosk") != "0" {
+		return u.Path + "?kiosk"
+	}
+	return u.Path
+}
+
 // safeReturnPath reports whether p may be returned to after login: only the
-// app's own pages and invite links, never another site or an API route.
+// app's own pages (the kiosk pages also with exactly "?kiosk") and invite
+// links, never another site or an API route.
 func safeReturnPath(p string) bool {
 	switch p {
-	case "/", "/profile", "/admin", "/map":
+	case "/", "/profile", "/admin", "/map", "/kills",
+		"/?kiosk", "/map?kiosk", "/kills?kiosk":
 		return true
 	}
 	token, ok := strings.CutPrefix(p, "/s/")

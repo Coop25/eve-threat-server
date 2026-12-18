@@ -2,10 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <script src="/static/kiosk-head.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <title>Kills - Local Threat</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-page="kills">
@@ -34,6 +39,7 @@
       <span class="live kf-live" id="kf-live" hidden>Live</span>
       <p>Today in EVE time (UTC), across known space. Capsuleer kills only: no NPC kills or padding.</p>
       <button type="button" class="kf-fold" id="kf-fold" aria-controls="kf-charts" aria-expanded="true">Hide charts</button>
+      <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
     </div>
 
     <section class="kf-tiles" aria-label="Today's totals">

@@ -884,6 +884,7 @@ async function startAdmin() {
 
   try {
     adminState.me = await api("/api/me");
+    mountTabBar(true);
     const name = String(adminState.me.user.username || "");
     byId("who").textContent = name;
     byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(adminState.me.user.avatar_url, 64);

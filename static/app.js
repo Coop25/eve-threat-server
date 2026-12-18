@@ -912,7 +912,23 @@ function tipTarget(t) {
 }
 
 function wireRichTips() {
+  // A finger tap also fires mouseover and focusin before its click; those
+  // must not open the tooltip, or the click closes it again at once (and a
+  // breakdown badge would show its tooltip as well as the breakdown). The
+  // click decides for touch. A key press means the keyboard is back.
+  let touch = false;
+  document.addEventListener("pointerdown", (e) => {
+    touch = e.pointerType !== "mouse";
+  });
+  // A touch laptop: the mouse moving again brings hover back.
+  document.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "mouse") touch = false;
+  });
+  document.addEventListener("keydown", () => {
+    touch = false;
+  });
   document.addEventListener("mouseover", (e) => {
+    if (touch) return;
     const el = tipTarget(e.target);
     if (el) showTip(el);
   });
@@ -921,6 +937,7 @@ function wireRichTips() {
     if (el && !el.contains(/** @type {Node | null} */ (e.relatedTarget))) hideTip();
   });
   document.addEventListener("focusin", (e) => {
+    if (touch) return;
     const el = tipTarget(e.target);
     if (el) showTip(el);
     else hideTip();
@@ -928,6 +945,14 @@ function wireRichTips() {
   document.addEventListener("scroll", onTipScroll, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") hideTip();
+  });
+  // Touch screens have no hover: a tap shows the tooltip, a second tap or a
+  // tap elsewhere hides it. A badge that opens the breakdown keeps its tap.
+  document.addEventListener("click", (e) => {
+    if (!touch) return;
+    const el = tipTarget(e.target);
+    if (el && tipOnTap(el) && !(tipFor === el && byId("ftip")?.classList.contains("on"))) showTip(el);
+    else hideTip();
   });
 }
 
@@ -1143,7 +1168,20 @@ function wireTips() {
     };
     tip.addEventListener("mouseenter", place);
     tip.addEventListener("focusin", place);
+    // A tap opens or closes the help; iOS does not focus a tapped button.
+    const btn = tip.querySelector(".tip-btn");
+    if (btn)
+      btn.addEventListener("click", () => {
+        const open = !tip.classList.contains("open");
+        for (const t of Array.from(document.querySelectorAll(".tip.open"))) t.classList.remove("open");
+        tip.classList.toggle("open", open);
+        if (open) place();
+      });
   }
+  document.addEventListener("click", (e) => {
+    if (e.target instanceof Element && e.target.closest(".tip")) return;
+    for (const t of Array.from(document.querySelectorAll(".tip.open"))) t.classList.remove("open");
+  });
 }
 
 function beep() {
@@ -1540,8 +1578,9 @@ function connect() {
         try {
           await api("/api/me");
         } catch (err) {
-          if (/** @type {any} */ (err).status === 403) window.location.href = "/access-needed";
+          if (/** @type {any} */ (err).status === 403) accessLost(403);
         }
+        if (accessIsLost()) return;
         connect();
       }, 5000);
     }
@@ -1560,6 +1599,21 @@ async function saveSettings() {
     notify("Settings not saved: " + /** @type {Error} */ (e).message, true);
     if (state.settings) fillSettingsForm(state.settings);
   }
+}
+
+/**
+ * On a phone the Scoring block starts folded: the scan and its result come
+ * first. Wider screens always show it (styles.css hides the button there).
+ */
+function wireSettingsFold() {
+  const btn = byId("set-fold");
+  const set = (/** @type {boolean} */ open) => {
+    byId("settings").classList.toggle("folded", !open);
+    btn.setAttribute("aria-expanded", String(open));
+    btn.textContent = open ? "Hide" : "Show";
+  };
+  set(!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches));
+  btn.addEventListener("click", () => set(btn.getAttribute("aria-expanded") !== "true"));
 }
 
 async function submitScan() {
@@ -1724,6 +1778,8 @@ async function start() {
   wireTips();
   wireRichTips();
   wireBreakdown();
+  wireKioskButton(byId("kiosk-btn"));
+  wireSettingsFold();
   applyCollapsed();
   renderAll();
   const tiles = byId("tiles");
@@ -1772,6 +1828,7 @@ async function start() {
     byId("who").textContent = state.me.user.username;
     if (state.me.user.provider === "eve") byId("who-via").textContent = "EVE";
     byId("admin-link").hidden = !state.me.permissions.can_manage_users;
+    mountTabBar(!!state.me.permissions.can_manage_users);
     state.settings = await api("/api/me/settings");
     fillSettingsForm(state.settings);
   } catch (e) {

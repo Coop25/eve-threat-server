@@ -45,12 +45,12 @@ function renderTokenRows(tokens, now, freshId) {
         : '<span class="never">never</span>';
       const fresh = freshId && t.id === freshId;
       return (
-        '<tr class="' + (fresh ? "fresh" : "") + '"><td><span class="t-name">' + PC_ICON + escapeHtml(t.name) + "</span>" +
+        '<tr class="' + (fresh ? "fresh" : "") + '"><td data-label="Name"><span class="t-name">' + PC_ICON + escapeHtml(t.name) + "</span>" +
         '<span class="t-id">…' + escapeHtml(String(t.id).slice(-4)) + "</span>" +
         (fresh ? '<span class="new-tag">New</span>' : "") + "</td>" +
-        "<td>" + escapeHtml(formatAge(t.created_at, at)) + "</td>" +
-        "<td>" + used + "</td>" +
-        '<td class="act"><button type="button" class="btn btn-danger btn-sm" data-revoke="' + escapeHtml(t.id) + '">Revoke</button></td></tr>'
+        '<td data-label="Created">' + escapeHtml(formatAge(t.created_at, at)) + "</td>" +
+        '<td data-label="Last used">' + used + "</td>" +
+        '<td class="act" data-label=""><button type="button" class="btn btn-danger btn-sm" data-revoke="' + escapeHtml(t.id) + '">Revoke</button></td></tr>'
       );
     })
     .join("");
@@ -254,6 +254,7 @@ async function startProfile() {
       history.replaceState(null, "", "/profile");
     }
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+    mountTabBar(!!(me.permissions && me.permissions.can_manage_users));
     byId("endpoint").value = (await api("/api/me/endpoint")).url;
     await loadTokens();
   } catch (e) {

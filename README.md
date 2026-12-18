@@ -226,6 +226,27 @@ Mark friendlies **blue** so they never raise a verdict, and **watch** known thre
 - **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
 - **When a list changes:** every affected open page reconnects and rescores at once.
 
+### Kiosk mode, tablets and phones
+
+The Scan, Map and Kills pages have a **Kiosk** button (or add `?kiosk` to the
+address, e.g. `/map?kiosk`). Kiosk mode shows that one page full screen,
+without the account controls and with larger text, for a tablet beside your
+monitor. On Scan it hides the whole sidebar: the tablet shows the live
+systems of your channel, and the other capsuleers in it fill them in with
+their own scans. A button in the bottom-left corner leaves kiosk mode.
+
+- The page keeps the screen awake where the browser allows it. That needs
+  HTTPS (the tunnel). If it can't, it says so once: set Auto-Lock to Never.
+- If the sign-in expires, the page says so instead of going quietly stale.
+  Tap it to sign in again; you come back to the same kiosk page.
+- On an iPad, open the kiosk page in Safari, then Share → **Add to Home Screen**:
+  the icon opens straight into kiosk mode, full screen. If signing in from
+  there finishes in Safari, open the Home Screen icon again afterwards.
+
+The site also works with touch: a tap shows what hovering shows, and the
+Map has +/− buttons. On phones, a tab bar along the bottom replaces the top
+links, and the Kills and Profile tables show as cards.
+
 ### Data health
 
 The **Data health** panel on the **Admin** page shows the live feed lag (now minus the newest stored

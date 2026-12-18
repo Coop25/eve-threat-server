@@ -3,7 +3,7 @@ package static
 
 import "embed"
 
-// FS holds the page templates, scripts, stylesheet, fonts and favicon.
+// FS holds the page templates, scripts, stylesheet, fonts, favicon and Home Screen icon.
 //
-//go:embed *.html *.js *.css *.woff2 *.svg
+//go:embed *.html *.js *.css *.woff2 *.svg *.png
 var FS embed.FS
