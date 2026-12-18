@@ -238,10 +238,13 @@ function dialogApp(respond) {
   const dialog = { querySelectorAll: () => [close, link1, link2], contains: (n) => [close, link1, link2].includes(n) };
   const appEl = { inert: false };
   const badges = [];
+  const rootClasses = new Set();
+  const documentElement = { classList: { contains: (c) => rootClasses.has(c), toggle: (c, on) => (on ? rootClasses.add(c) : rootClasses.delete(c)) } };
   const byIdMap = { kb: back, "kb-body": body, "kb-close": close, "kb-dialog": dialog, app: appEl };
   ctxActive.current = null;
   ctx.document = {
     ...ctx.document,
+    documentElement,
     getElementById: (id) => byIdMap[id] || null,
     querySelectorAll: (sel) => (sel === "[data-breakdown]" ? badges : []),
     get activeElement() { return ctxActive.current; },
@@ -251,7 +254,7 @@ function dialogApp(respond) {
     calls.push(url);
     return respond(url);
   };
-  return { ctx, back, body, close, link1, link2, dialog, appEl, badges, calls };
+  return { ctx, back, body, close, link1, link2, dialog, appEl, badges, calls, rootClasses };
 }
 
 function key(k, shift) {
@@ -274,6 +277,17 @@ test("opening the breakdown shows the dialog, loads it and focuses inside", asyn
   assert.strictEqual(d.back.hidden, true);
   assert.strictEqual(d.appEl.inert, false);
   assert.strictEqual(opener.focused, 1, "focus returns to the badge");
+});
+
+test("the page behind cannot scroll while the breakdown is open", async () => {
+  const d = dialogApp(() => Promise.resolve(breakdown()));
+  await d.ctx.openBreakdown(row(), 30000142, el("badge"));
+  assert.ok(d.rootClasses.has("kb-open"), "open locks the page");
+  d.ctx.closeBreakdown();
+  assert.ok(!d.rootClasses.has("kb-open"), "closing unlocks it");
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.match(css, /html\.kb-open \{[^}]*overflow: hidden/);
+  assert.match(css, /\n\.kb-body \{[^}]*overscroll-behavior: contain/);
 });
 
 test("an unknown system is left out of the request", async () => {

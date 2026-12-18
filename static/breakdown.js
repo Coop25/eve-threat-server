@@ -386,10 +386,16 @@ function breakdownURL(id, systemId) {
   return "/api/capsuleers/" + encodeURIComponent(String(id)) + "/breakdown" + (sys > 0 ? "?system=" + sys : "");
 }
 
-/** @param {boolean} on */
+/**
+ * Takes the page behind the dialog out of use. inert stops taps and focus but
+ * not scrolling, so html.kb-open (styles.css) also locks the page's scroll.
+ * @param {boolean} on
+ */
 function setPageInert(on) {
   const page = byId("app");
   if (page) page.inert = on;
+  const root = document.documentElement;
+  if (root) root.classList.toggle("kb-open", on);
 }
 
 /**
