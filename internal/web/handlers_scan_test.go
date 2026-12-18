@@ -723,8 +723,11 @@ func TestLoginReturnOnlyToOwnPages(t *testing.T) {
 	e := newEnv(t)
 	admin := e.newClient()
 	admin.login(adminID)
-	for _, path := range []string{"/profile", "/admin", "/map", "/kills", "/map?kiosk", "/?kiosk"} {
+	for i, path := range []string{"/profile", "/admin", "/map", "/kills", "/map?kiosk", "/?kiosk"} {
 		c := e.newClient()
+		// Each sign-in from its own address: the login routes allow a burst
+		// of 10 requests per IP, and this test makes more than that.
+		c.ip = "203.0.113." + strconv.Itoa(i+1)
 		resp, err := c.Get(e.app.URL + path)
 		if err != nil {
 			t.Fatal(err)
