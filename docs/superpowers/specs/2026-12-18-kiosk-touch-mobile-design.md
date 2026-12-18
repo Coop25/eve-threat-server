@@ -69,10 +69,10 @@ with a finger, and to check things from a phone away from the PC.
 - **Detecting it:** a tiny inline script in each page's `<head>` sets
   `document.documentElement.classList.add("kiosk")` before first paint, so the
   chrome never flashes. `common.js` exposes `isKiosk()`.
-- **What it hides:** the top bar (`.topbar`), sign-out and user footer, and the
-  admin link. On Scan it also hides the settings form. The composer (paste box)
-  stays on Scan, because a scan has to start somewhere. In kiosk mode it is
-  collapsed to a single "Scan local" button that expands it.
+- **What it hides:** the top bar (`.topbar`), sign-out and the admin link. On Scan the whole
+  sidebar goes (channel controls, paste box, scoring): the kiosk is a display for the channel,
+  whose members scan from their own PCs, so live systems and the detail take the screen.
+  (Changed by the user on 2026-12-18; this replaces the earlier "Scan local" fold-out.)
 - **What it enlarges:** base font size and touch targets go up, through CSS
   variables under `html.kiosk`. Tiles, kill cards and map labels get bigger.
 - **Leaving it:** a small, semi-transparent "Exit kiosk" button in the
