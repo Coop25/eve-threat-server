@@ -1533,3 +1533,31 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   /* iOS zooms the page into any input under 16px */
   input, select, textarea { font-size: max(16px, 1em); }
 }
+
+/* =========================================================================
+   PHONE TAB BAR (mountTabBar in common.js): at phone width the top-bar tabs
+   and the sidebar links give way to a bar along the bottom edge.
+   ========================================================================= */
+:root { --tabbar-h: 52px; }
+.tabbar { display: none; }
+@media (max-width: 760px) {
+  .tabbar {
+    position: fixed; z-index: 95; left: 0; right: 0; bottom: 0; display: flex;
+    padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--panel); border-top: 1px solid var(--line-2);
+  }
+  .tabbar a {
+    flex: 1; display: flex; align-items: center; justify-content: center; min-height: var(--tabbar-h);
+    font: 600 13px/1 var(--ui); letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    border-top: 2px solid transparent; margin-top: -1px;
+  }
+  .tabbar a:hover { text-decoration: none; color: var(--text); }
+  .tabbar a[aria-current="page"] { color: var(--accent); border-top-color: var(--accent); background: var(--accent-tint); }
+  body:has(.tabbar) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px)); }
+  .topbar .tabs, .brand .nav { display: none; }
+  .toast { bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px)); }
+  .corner { bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom, 0px)); }
+  html.kiosk .tabbar { display: none; }
+  /* kiosk mode is for a tablet; ?kiosk still works on a phone */
+  .kiosk-btn { display: none; }
+  html.kiosk body { padding-bottom: 0; }
+}

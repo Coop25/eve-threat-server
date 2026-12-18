@@ -112,3 +112,20 @@ test("tipOnTap: a titled span inside a link follows the link", () => {
 test("tipOnTap: the ? help button always shows its tip", () => {
   assert.strictEqual(page().tipOnTap(el({ self: [".tip-btn"], inAction: true })), true);
 });
+
+// ---------- phone tab bar ----------
+
+test("tabBarHtml marks the current page and hides Admin from non-admins", () => {
+  const html = page().tabBarHtml("map", false);
+  assert.strictEqual((html.match(/<a /g) || []).length, 4);
+  assert.match(html, /<a href="\/map" aria-current="page">Map<\/a>/);
+  assert.ok(!html.includes("/admin"));
+  assert.match(html, /^<nav class="tabbar" aria-label="Main">/);
+});
+
+test("tabBarHtml shows Admin to admins and marks Scan on the main page", () => {
+  const html = page().tabBarHtml("main", true);
+  assert.strictEqual((html.match(/<a /g) || []).length, 5);
+  assert.match(html, /<a href="\/" aria-current="page">Scan<\/a>/);
+  assert.match(html, /<a href="\/admin">Admin<\/a>/);
+});

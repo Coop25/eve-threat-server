@@ -1795,6 +1795,7 @@ async function start() {
     byId("who").textContent = state.me.user.username;
     if (state.me.user.provider === "eve") byId("who-via").textContent = "EVE";
     byId("admin-link").hidden = !state.me.permissions.can_manage_users;
+    mountTabBar(!!state.me.permissions.can_manage_users);
     state.settings = await api("/api/me/settings");
     fillSettingsForm(state.settings);
   } catch (e) {

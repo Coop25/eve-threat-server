@@ -2265,6 +2265,7 @@ async function loadMapTopbar() {
     byId("who").textContent = name;
     byId("top-av").innerHTML = escapeHtml(name.slice(0, 1).toUpperCase()) + avatarImg(me.user.avatar_url, 64);
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+    mountTabBar(!!(me.permissions && me.permissions.can_manage_users));
   } catch (e) {
     notify("Could not load your account: " + /** @type {Error} */ (e).message, true);
   }

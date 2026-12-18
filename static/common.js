@@ -406,6 +406,32 @@ function initKiosk() {
   });
 }
 
+// ---------- phone tab bar (shown at phone width by styles.css) ----------
+
+/** The main tabs, in order; Admin only for those who manage users. */
+const TAB_ITEMS = [
+  { href: "/", label: "Scan", page: "main", admin: false },
+  { href: "/map", label: "Map", page: "map", admin: false },
+  { href: "/kills", label: "Kills", page: "kills", admin: false },
+  { href: "/profile", label: "Profile", page: "profile", admin: false },
+  { href: "/admin", label: "Admin", page: "admin", admin: true },
+];
+
+/** The bottom tab bar for a page (its body data-page). @param {string} page @param {boolean} isAdmin */
+function tabBarHtml(page, isAdmin) {
+  const links = TAB_ITEMS.filter((t) => isAdmin || !t.admin)
+    .map((t) => '<a href="' + t.href + '"' + (t.page === page ? ' aria-current="page"' : "") + ">" + t.label + "</a>")
+    .join("");
+  return '<nav class="tabbar" aria-label="Main">' + links + "</nav>";
+}
+
+/** Puts the tab bar at the end of the page, replacing any earlier one. @param {boolean} isAdmin */
+function mountTabBar(isAdmin) {
+  const old = document.querySelector(".tabbar");
+  if (old) old.remove();
+  document.body.insertAdjacentHTML("beforeend", tabBarHtml(document.body.dataset.page || "", isAdmin));
+}
+
 // ---------- touch: tap shows what hover shows ----------
 
 /** Elements whose tap does something; a tooltip inside one never steals that tap. */
@@ -466,6 +492,9 @@ function wireTapTitles() {
 if (typeof document !== "undefined" && document.addEventListener) {
   if (isKiosk() && document.body && typeof document.createElement === "function") initKiosk();
   if (typeof window !== "undefined" && document.body && typeof document.createElement === "function") wireTapTitles();
+  // Signed-in pages get the phone tab bar now; the page mounts it again with
+  // Admin once it knows who is signed in.
+  if (document.body && document.body.dataset && document.body.dataset.page && typeof document.body.insertAdjacentHTML === "function") mountTabBar(false);
   // Image errors do not bubble; listen in the capture phase for every page.
   document.addEventListener(
     "error",

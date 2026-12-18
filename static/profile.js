@@ -254,6 +254,7 @@ async function startProfile() {
       history.replaceState(null, "", "/profile");
     }
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
+    mountTabBar(!!(me.permissions && me.permissions.can_manage_users));
     byId("endpoint").value = (await api("/api/me/endpoint")).url;
     await loadTokens();
   } catch (e) {
