@@ -281,12 +281,14 @@ test("a watched kill's row is marked, and the note is escaped", () => {
 
 test("row labels: chips only for labels the row doesn't already show", () => {
   const labels = ["tz:au", "cat:6", "#:2+", "solo", "pvp", "loc:lowsec", "isk:under1b", "fw:amarr"];
-  const chips = (html) => [...html.matchAll(/class="kf-lab kf-lab-[^"]*">([^<]*)</g)].map((m) => m[1]);
+  const chips = (html) => [...html.matchAll(/class="kf-lab kf-lab-[^"]*" title="[^"]*">([^<]*)</g)].map((m) => m[1]);
   const html = k.kfRow(kill({ labels }), -1);
-  assert.deepStrictEqual(chips(html), ["solo", "fw:amarr"]);
-  assert.match(html, /title="tz:au · cat:6 · #:2\+ · solo · pvp · loc:lowsec · isk:under1b · fw:amarr"/);
+  assert.deepStrictEqual(chips(html), ["Solo", "FW Amarr"]);
+  assert.match(html, /class="kf-lab kf-lab-solo" title="One capsuleer got the kill alone/);
+  // The cell's tooltip explains every label, one per line.
+  assert.match(html, /title="AU TZ: [^"]*\nShip: [^"]*\n2\+ attackers: [^"]*\nSolo: [^"]*\nPvP: [^"]*\nLowsec: [^"]*\n&lt; 1B ISK: [^"]*\nFW Amarr: [^"]*"/);
   // Without a known security the loc: label is the only security hint left.
-  assert.deepStrictEqual(chips(k.kfRow(kill({ labels, system_security: undefined }), -1)), ["solo", "loc:lowsec", "fw:amarr"]);
+  assert.deepStrictEqual(chips(k.kfRow(kill({ labels, system_security: undefined }), -1)), ["Solo", "Lowsec", "FW Amarr"]);
 });
 
 test("filters: watchlist only and one system", () => {
