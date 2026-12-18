@@ -956,7 +956,10 @@ function renderKillCard(kill, sysById) {
   if (v.alliance_id || v.alliance_name) {
     affil.push(v.alliance_id ? zkLink("alliance/" + v.alliance_id, v.alliance_name || "Alliance " + v.alliance_id) : escapeHtml(v.alliance_name));
   }
-  const chips = (kill.labels || []).map((/** @type {string} */ l) => `<span class="chip">${escapeHtml(l)}</span>`).join("");
+  const chips = (kill.labels || []).map((/** @type {string} */ l) => {
+    const info = labelInfo(l);
+    return `<span class="chip" title="${escapeHtml(info.desc)}">${escapeHtml(info.text)}</span>`;
+  }).join("");
   const region = kill.region_name ? ` &middot; ${escapeHtml(kill.region_name)}` : "";
   const attackers = kill.attacker_count === 1 ? "1 attacker" : (kill.attacker_count || 0) + " attackers";
   return `<div class="kill-card${kill.ganked ? " kill-ganked" : ""}">` +

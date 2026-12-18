@@ -18,7 +18,7 @@ const KF_TOP_GROUPS = 6;
  * zKill labels that aren't drawn as chips: the row shows them already
  * (attacker count, security, value), nearly every kill has them (pvp, item
  * category), or they say little (time zone, which the EVE clock implies).
- * The labels cell's tooltip still lists every label.
+ * The labels cell's tooltip still explains every label.
  */
 const KF_QUIET_LABEL = /^(tz:|cat:|#:|loc:|isk:|pvp$)/i;
 const KF_SETTINGS_KEY = "kills-settings";
@@ -442,8 +442,12 @@ function kfRow(kill, freshAge, watch) {
   const watchTag = wm ? `<span class="kf-lab kf-lab-watch kf-lab-watch-${wm.level}" title="${escapeHtml(kfWatchTitle(wm))}">watch</span>` : "";
   const all = /** @type {string[]} */ (kill.labels || []);
   const labels = watchTag + all.filter((l) => !KF_QUIET_LABEL.test(l) || (!hasSec && /^loc:/i.test(l)))
-    .map((l) => `<span class="kf-lab kf-lab-${escapeHtml(l)}">${escapeHtml(l)}</span>`).join("");
-  const labTitle = all.length ? ` title="${escapeHtml(all.join(" · "))}"` : "";
+    .map((l) => {
+      const info = labelInfo(l);
+      return `<span class="kf-lab kf-lab-${escapeHtml(l)}" title="${escapeHtml(info.desc)}">${escapeHtml(info.text)}</span>`;
+    }).join("");
+  // The cell's tooltip explains every label, including the ones without a chip.
+  const labTitle = all.length ? ` title="${escapeHtml(all.map((l) => { const i = labelInfo(l); return i.text + " (" + l + "): " + i.desc; }).join("\n"))}"` : "";
   return `<tr class="${cls.join(" ")}"${style}>` +
     `<td class="kf-t">${kfClock(kill.time)}</td>` +
     `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +

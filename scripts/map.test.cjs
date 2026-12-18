@@ -639,3 +639,33 @@ test("layoutWormholes blocks do not overlap and small ones leave room for headin
     if (Math.abs(a.y - b.y) < 1e-6) assert.ok(Math.abs(a.x - b.x) >= 26 * cell - 1e-6, a.label + " / " + b.label);
   }
 });
+
+test("labelInfo gives zKill labels readable text and a description", () => {
+  const text = (l) => m.labelInfo(l).text;
+  assert.strictEqual(text("tz:au"), "AU TZ");
+  assert.strictEqual(text("tz:usw"), "US West TZ");
+  assert.strictEqual(text("cat:6"), "Ship");
+  assert.strictEqual(text("cat:999"), "Category 999");
+  assert.strictEqual(text("#:1"), "1 attacker");
+  assert.strictEqual(text("#:100+"), "100+ attackers");
+  assert.strictEqual(text("PVP"), "PvP");
+  assert.strictEqual(text("loc:highsec"), "Highsec");
+  assert.strictEqual(text("isk:under1b"), "< 1B ISK");
+  assert.strictEqual(text("isk:10b+"), "10B+ ISK");
+  assert.strictEqual(text("fw:amarr"), "FW Amarr");
+  assert.strictEqual(text("ganked"), "Ganked");
+  assert.strictEqual(text("weird"), "weird");
+  assert.strictEqual(m.labelInfo("cat:46").desc, "The victim was an orbital (item category 46)");
+  // Names on Object.prototype are not labels it knows.
+  assert.strictEqual(text("constructor"), "constructor");
+  assert.strictEqual(text("tz:constructor"), "CONSTRUCTOR TZ");
+  for (const l of ["tz:eu", "cat:65", "#:5+", "npc", "solo", "padding", "awox", "loc:w-space", "weird"]) {
+    assert.ok(m.labelInfo(l).desc.length > 0, l);
+  }
+});
+
+test("kill card chips show readable labels with a tooltip", () => {
+  const html = m.renderKillCard(kill({ labels: ["tz:au", "loc:highsec"] }), new Map());
+  assert.match(html, /<span class="chip" title="Happened during AU prime time">AU TZ<\/span>/);
+  assert.match(html, /<span class="chip" title="Happened in highsec \(0.5 to 1.0\)">Highsec<\/span>/);
+});

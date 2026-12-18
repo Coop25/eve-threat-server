@@ -302,3 +302,72 @@ function formatIsk(v) {
   }
   return String(Math.round(v || 0));
 }
+
+/** EVE inventory categories that show up in zKill's cat: label. */
+const LABEL_CATEGORIES = {
+  6: ["Ship", "a ship"], 18: ["Drone", "a drone"], 22: ["Deployable", "a deployable"],
+  23: ["Starbase", "a starbase"], 40: ["Sovereignty", "a sovereignty structure"],
+  46: ["Orbital", "an orbital"], 65: ["Structure", "a structure"], 87: ["Fighter", "a fighter"],
+};
+/** zKill time zone buckets. */
+const LABEL_TZ = { au: "AU", eu: "EU", ru: "RU", use: "US East", usw: "US West" };
+/** Labels with fixed text. */
+const LABEL_FIXED = {
+  solo: ["Solo", "One capsuleer got the kill alone, with no NPC help"],
+  pvp: ["PvP", "At least one capsuleer was among the attackers"],
+  npc: ["NPC", "Killed by NPCs only, no capsuleer attackers"],
+  ganked: ["Ganked", "Highsec kill where CONCORD killed an attacker within 10 minutes"],
+  padding: ["Padding", "Shuttle, corvette or rookie ship: cheap kills some capsuleers farm to pad their killboard"],
+  awox: ["Awox", "Killed by a member of the victim's own corporation or alliance"],
+  "loc:highsec": ["Highsec", "Happened in highsec (0.5 to 1.0)"],
+  "loc:lowsec": ["Lowsec", "Happened in lowsec (0.1 to 0.4)"],
+  "loc:nullsec": ["Nullsec", "Happened in nullsec (0.0 and below)"],
+  "loc:w-space": ["W-space", "Happened in wormhole space"],
+  "loc:abyssal": ["Abyssal", "Happened in Abyssal Deadspace"],
+  "loc:drifter": ["Drifter space", "Happened in a Drifter wormhole system"],
+  "loc:pochven": ["Pochven", "Happened in Pochven"],
+};
+
+/**
+ * labelInfo turns a zKillboard label such as "tz:au" or "#:5+" into short
+ * text for a chip and a sentence for its tooltip. Labels it doesn't know
+ * keep their raw text.
+ * @param {string} label
+ * @returns {{text: string, desc: string}}
+ */
+function labelInfo(label) {
+  const l = String(label || "").toLowerCase();
+  /** @type {(map: object, key: string) => any} own value only, never one from Object.prototype */
+  const own = (map, key) => (Object.prototype.hasOwnProperty.call(map, key) ? /** @type {any} */ (map)[key] : undefined);
+  const fixed = own(LABEL_FIXED, l);
+  if (fixed) return { text: fixed[0], desc: fixed[1] };
+  let m;
+  if ((m = /^tz:(.+)$/.exec(l))) {
+    const tz = own(LABEL_TZ, m[1]) || m[1].toUpperCase();
+    return { text: tz + " TZ", desc: "Happened during " + tz + " prime time" };
+  }
+  if ((m = /^cat:(\d+)$/.exec(l))) {
+    const cat = own(LABEL_CATEGORIES, m[1]);
+    return cat
+      ? { text: cat[0], desc: "The victim was " + cat[1] + " (item category " + m[1] + ")" }
+      : { text: "Category " + m[1], desc: "The victim was in item category " + m[1] };
+  }
+  if ((m = /^#:(\d+)(\+?)$/.exec(l))) {
+    const n = m[1] + m[2];
+    const one = n === "1";
+    return { text: n + (one ? " attacker" : " attackers"), desc: one ? "Exactly one attacker on the killmail" : m[1] + " or more attackers on the killmail" };
+  }
+  if ((m = /^isk:under(\d+[kmbt])$/.exec(l))) {
+    const v = m[1].toUpperCase();
+    return { text: "< " + v + " ISK", desc: "Worth less than " + v + " ISK" };
+  }
+  if ((m = /^isk:(\d+[kmbt])\+$/.exec(l))) {
+    const v = m[1].toUpperCase();
+    return { text: v + "+ ISK", desc: "Worth " + v + " ISK or more" };
+  }
+  if ((m = /^fw:(.+)$/.exec(l))) {
+    const f = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+    return { text: "FW " + f, desc: "Faction warfare kill involving the " + f + " militia" };
+  }
+  return { text: String(label), desc: "zKillboard label “" + label + "”" };
+}

@@ -1411,6 +1411,7 @@ main.page.kf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
 .kf-lab-ganked { color: var(--hunter-text); border-color: var(--hunter-line); background: var(--danger-tint); }
 .kf-lab-solo { color: var(--accent); border-color: var(--accent-line); }
 .kf-lab-watch { cursor: help; }
+.kf-lab[title], .kill-chips .chip[title] { cursor: help; }
 .kf-lab-watch-high { color: var(--hunter-text); border-color: var(--hunter-line); background: var(--danger-tint); }
 .kf-lab-watch-caution { color: var(--caution); border-color: var(--caution); }
 .kf-row.kf-watch-high { background: var(--danger-tint); }
