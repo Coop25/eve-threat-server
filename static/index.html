@@ -23,7 +23,6 @@
           Local Threat
         </a>
         <nav class="nav" aria-label="Account"><a href="/map">Map</a><a href="/kills">Kills</a><a href="/profile">Profile</a><a id="admin-link" href="/admin" hidden>Admin</a></nav>
-        <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
       </div>
 
       <!-- session block: rendered by renderSessionBlock in app.js -->
@@ -47,8 +46,8 @@
       </form>
 
       <form class="block settings" id="settings" aria-labelledby="set-h" autocomplete="off">
-        <div class="block-h"><span id="set-h">Scoring</span><span>Saved · changes rescore</span></div>
-        <div class="block-b">
+        <div class="block-h"><span id="set-h">Scoring</span><span>Saved · changes rescore</span><button type="button" class="set-fold" id="set-fold" aria-expanded="true" aria-controls="settings-body">Hide</button></div>
+        <div class="block-b" id="settings-body">
           <div class="set-row">
             <span class="lbl"><span id="win-l">Window</span><span class="tip"><button type="button" class="tip-btn" aria-label="About the window" aria-describedby="tip-w">?</button><span class="tip-pop" role="tooltip" id="tip-w">Only kills from this far back count. A short window weighs recent activity; 1y also catches capsuleers who hunt now and then.</span></span></span>
             <div class="seg" role="radiogroup" aria-labelledby="win-l">
@@ -116,6 +115,7 @@
     <!-- ================= LIVE SYSTEMS: tiles rendered by renderTile (scan-render.js) ================= -->
     <section class="col tiles-col" id="tiles-col" aria-labelledby="tiles-h">
       <div class="col-h"><h2 id="tiles-h">Live systems<b id="tiles-n">0</b></h2><small>worst first</small>
+        <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
         <button type="button" class="col-toggle" id="tiles-toggle" aria-expanded="true" aria-controls="tiles" aria-label="Collapse live systems" title="Collapse / expand">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M9 3 5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
         </button>

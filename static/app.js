@@ -1584,6 +1584,21 @@ async function saveSettings() {
   }
 }
 
+/**
+ * On a phone the Scoring block starts folded: the scan and its result come
+ * first. Wider screens always show it (styles.css hides the button there).
+ */
+function wireSettingsFold() {
+  const btn = byId("set-fold");
+  const set = (/** @type {boolean} */ open) => {
+    byId("settings").classList.toggle("folded", !open);
+    btn.setAttribute("aria-expanded", String(open));
+    btn.textContent = open ? "Hide" : "Show";
+  };
+  set(!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches));
+  btn.addEventListener("click", () => set(btn.getAttribute("aria-expanded") !== "true"));
+}
+
 async function submitScan() {
   const text = byId("paste").value;
   if (!text.trim()) {
@@ -1747,6 +1762,7 @@ async function start() {
   wireRichTips();
   wireBreakdown();
   wireKioskButton(byId("kiosk-btn"));
+  wireSettingsFold();
   applyCollapsed();
   renderAll();
   const tiles = byId("tiles");

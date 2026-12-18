@@ -1440,6 +1440,8 @@ main.page.kf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
    content is drawn larger, and nothing here applies outside kiosk mode.
    ========================================================================= */
 .kiosk-btn { flex: none; }
+.col-h .kiosk-btn { height: 24px; padding: 0 8px; font-size: 12px; }
+.tiles-collapsed .col-h .kiosk-btn { display: none; }
 html.kiosk .topbar,
 html.kiosk .user-foot,
 html.kiosk #admin-link,
@@ -1526,7 +1528,7 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .chip span { min-height: 44px; }
   .map-panel-x, .kb-x, .da-x, .col-toggle { min-width: 44px; min-height: 44px; }
   /* small controls keep their look; an invisible box around them takes the tap */
-  .tip-btn, .linkbtn, .row-menu, .tile-remove { position: relative; }
+  .tip-btn, .linkbtn, .row-menu { position: relative; } /* .tile-remove is already absolute */
   .tip-btn::after, .linkbtn::after, .row-menu::after, .tile-remove::after {
     content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%);
   }
@@ -1560,4 +1562,74 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   /* kiosk mode is for a tablet; ?kiosk still works on a phone */
   .kiosk-btn { display: none; }
   html.kiosk body { padding-bottom: 0; }
+}
+
+/* =========================================================================
+   PHONE LAYOUTS (≤760px)
+   ========================================================================= */
+.set-fold { display: none; }
+@media (max-width: 760px) {
+  /* Scan: channel and paste box, then the live systems strip and the result,
+     then the folded Scoring block and the account line. The sidebar's blocks
+     join the page column (display: contents) so they can be reordered. */
+  .app { display: flex; flex-direction: column; }
+  .side { display: contents; }
+  .side > .brand { order: 0; padding-top: 12px; }
+  .side > .session-box { order: 1; }
+  .side > .composer { order: 2; }
+  .tiles-col { order: 3; }
+  .detail { order: 4; }
+  .side > .settings { order: 5; margin-bottom: 12px; }
+  .side > .user-foot { order: 6; padding-bottom: 12px; }
+  .side > * + * { margin-top: 8px; }
+  .tiles { scroll-snap-type: x mandatory; }
+  .tiles li { scroll-snap-align: start; }
+
+  .set-fold {
+    display: inline-flex; align-items: center; margin-left: auto; min-height: 32px; padding: 0 10px;
+    font: 600 11px/1 var(--ui); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent); background: none; border: 1px solid var(--accent-line);
+  }
+  #settings.folded .block-b { display: none; }
+  #settings.folded .block-h { border-bottom: 0; }
+
+  /* Kills: each kill is a card. Ship and value, system and time, victim and
+     attackers, then the labels. */
+  .kf-list { overflow-x: visible; }
+  .kf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .kf-table, .kf-table tbody { display: block; }
+  .kf-table tr.kf-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "ship val" "sys t" "who att" "labs labs";
+    gap: 4px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line);
+  }
+  .kf-table tr.kf-row td { display: block; padding: 0; border: 0; width: auto; min-width: 0; }
+  .kf-table .kf-ship { grid-area: ship; }
+  .kf-table .kf-val { grid-area: val; text-align: right; }
+  .kf-table .kf-sys { grid-area: sys; white-space: normal; }
+  .kf-table .kf-t { grid-area: t; text-align: right; }
+  .kf-table .kf-who { grid-area: who; }
+  .kf-table .kf-att { grid-area: att; text-align: right; }
+  .kf-table .kf-att::after { content: " attackers"; font-family: var(--ui); color: var(--muted); }
+  .kf-table .kf-labs { grid-area: labs; }
+  .kf-table .kf-labs:empty { display: none; }
+  .kf-row.kf-gank td:first-child { box-shadow: none; }
+  .kf-row.kf-gank { box-shadow: inset 3px 0 0 var(--danger-edge); }
+
+  /* Profile: each desktop app token is a labelled card. */
+  .pf-tbl-wrap { overflow-x: visible; }
+  .pf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .pf-table, .pf-table tbody, .pf-table tr { display: block; }
+  .pf-table tr { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .pf-table tbody tr:last-child { border-bottom: 0; }
+  .pf-table td { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; }
+  .pf-table td[data-label]:not([data-label=""])::before { content: attr(data-label); color: var(--muted); }
+  .pf-table td[data-label]:first-child::before { content: none; }
+  .pf-table td.act { width: auto; justify-content: flex-end; padding-top: 6px; }
+
+  /* Admin: the page column must not grow to the tables' width, so the
+     tables scroll sideways inside their own wrappers. */
+  main.page.adm, .adm-main { grid-template-columns: minmax(0, 1fr); }
+  /* contain the visually hidden header labels, or they widen the page */
+  .adm-tbl-wrap { position: relative; }
 }

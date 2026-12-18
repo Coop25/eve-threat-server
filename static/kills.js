@@ -449,14 +449,14 @@ function kfRow(kill, freshAge, watch) {
   // The cell's tooltip explains every label, including the ones without a chip.
   const labTitle = all.length ? ` title="${escapeHtml(all.map((l) => { const i = labelInfo(l); return i.text + " (" + l + "): " + i.desc; }).join("\n"))}"` : "";
   return `<tr class="${cls.join(" ")}"${style}>` +
-    `<td class="kf-t">${kfClock(kill.time)}</td>` +
-    `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
-    `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}">${formatIsk(value)}</td>` +
-    `<td class="kf-sys">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}` +
+    `<td class="kf-t" data-label="Time">${kfClock(kill.time)}</td>` +
+    `<td class="kf-ship" data-label="Ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +
+    `<td class="kf-r kf-val${value >= KF_HUGE_ISK ? " kf-huge" : ""}" data-label="Value">${formatIsk(value)}</td>` +
+    `<td class="kf-sys" data-label="System">${kfLink("system/" + Number(kill.system_id), sysName)}${sec}` +
     (kill.region_name ? `<div class="kf-sub">${escapeHtml(kill.region_name)}</div>` : "") + `</td>` +
-    `<td class="kf-who"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
-    `<td class="kf-r kf-att">${Number(kill.attacker_count) || 0}</td>` +
-    `<td class="kf-labs"${labTitle}>${labels}</td></tr>`;
+    `<td class="kf-who" data-label="Victim"><div class="kf-c${v.character_name ? "" : " kf-unk"}">${who}</div><div class="kf-sub">${org.join(" &middot; ")}</div></td>` +
+    `<td class="kf-r kf-att" data-label="Attackers">${Number(kill.attacker_count) || 0}</td>` +
+    `<td class="kf-labs" data-label="Labels"${labTitle}>${labels}</td></tr>`;
 }
 
 /**

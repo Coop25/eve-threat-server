@@ -89,3 +89,20 @@ test("static/apple-touch-icon.png is a 180x180 PNG", () => {
   assert.strictEqual(buf.readUInt32BE(16), 180);
   assert.strictEqual(buf.readUInt32BE(20), 180);
 });
+
+// Phone layout: the Scoring block folds, and table cells carry their column
+// name so a row can show as a labelled card.
+test("index.html has the Scoring fold button and body", () => {
+  const src = fs.readFileSync(path.join(staticDir, "index.html"), "utf8");
+  assert.ok(src.includes('id="set-fold"'));
+  assert.ok(src.includes('id="settings-body"'));
+});
+for (const f of ["kills.js", "profile.js"]) {
+  test(`static/${f} table cells carry data-label`, () => {
+    const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+    const cells = src.match(/<td\b.*$/gm) || [];
+    assert.ok(cells.length > 0, f + " builds no cells");
+    const bare = cells.filter((c) => !c.includes("data-label="));
+    assert.deepStrictEqual(bare, []);
+  });
+}
