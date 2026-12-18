@@ -15,6 +15,7 @@ var staticTypes = map[string]string{
 	".css":   "text/css; charset=utf-8",
 	".woff2": "font/woff2",
 	".svg":   "image/svg+xml",
+	".png":   "image/png",
 }
 
 // immutableCache is sent for font files, which never change under a name:

@@ -1432,3 +1432,77 @@ main.page.kf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
   .kf-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kf-charts { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* =========================================================================
+   KIOSK MODE (?kiosk on /, /map and /kills; the class comes from
+   kiosk-head.js, the chrome from initKiosk in common.js). One tab, full
+   screen, live, for a tablet beside the monitor: account chrome goes, the
+   content is drawn larger, and nothing here applies outside kiosk mode.
+   ========================================================================= */
+.kiosk-btn { flex: none; }
+html.kiosk .topbar,
+html.kiosk .user-foot,
+html.kiosk #admin-link,
+html.kiosk .brand .nav,
+html.kiosk #settings,
+html.kiosk #kiosk-btn,
+html.kiosk .tile-remove,
+html.kiosk .tiles-foot { display: none; }
+
+/* Larger: every size in this sheet is in px, so scale the content boxes. */
+html.kiosk .tiles,
+html.kiosk #detail > *,
+html.kiosk .page,
+html.kiosk .map-bar,
+html.kiosk .map-panel,
+html.kiosk .map-cards { zoom: 1.15; }
+
+/* Scan: the paste box folds behind "Scan local" (wireKioskComposer in app.js). */
+html.kiosk .app { grid-template-columns: 240px 340px minmax(0, 1fr); }
+html.kiosk .side > .composer { flex: none; }
+html.kiosk #scan-h { display: none; }
+html.kiosk #scan-form:not(.open) .block-b { display: none; }
+html.kiosk #scan-form:not(.open) .block-h { border-bottom: 0; }
+.scan-open {
+  min-height: 40px; padding: 0 14px; font: 700 14px/1 var(--ui); letter-spacing: .12em; text-transform: uppercase;
+  color: var(--accent-ink); background: var(--accent); border: 1px solid var(--accent);
+}
+.scan-open[aria-expanded="true"] { color: var(--text); background: var(--panel-2); border-color: var(--line-2); }
+@media (max-width: 1180px) { html.kiosk .app { grid-template-columns: 240px minmax(0, 1fr); } }
+/* Tablet portrait: the sidebar becomes a row across the top so the table gets the width. */
+@media (min-width: 761px) and (max-width: 900px) {
+  html.kiosk .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  html.kiosk .side { grid-row: auto; flex-direction: row; flex-wrap: wrap; align-items: flex-start; padding: 10px 0; border-right: 0; border-bottom: 1px solid var(--line); }
+  html.kiosk .side > * { flex: 1 1 260px; }
+  html.kiosk .side > .brand { flex: 0 0 100%; }
+}
+
+/* Exit, the sleep hint and the signed-out notice */
+/* Bottom-left: the one corner no page uses (alerts sit bottom-right, the toast bottom-centre). */
+#kiosk-exit {
+  position: fixed; z-index: 120;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px)); left: max(10px, env(safe-area-inset-left, 0px));
+  min-height: 44px; padding: 0 14px; font: 600 13px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted); background: var(--panel-3); border: 1px solid var(--line-2); opacity: .6;
+}
+#kiosk-exit:hover, #kiosk-exit:focus-visible { opacity: 1; color: var(--text); }
+#kiosk-hint {
+  position: fixed; z-index: 115; left: 50%; transform: translateX(-50%);
+  bottom: max(12px, env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 32px);
+  display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; font-size: 14px;
+  background: var(--panel-3); border: 1px solid var(--line-2); border-left: 4px solid var(--caution);
+}
+#kiosk-hint button { min-width: 44px; min-height: 44px; font-size: 20px; color: var(--muted); background: none; border: 0; }
+#kiosk-overlay {
+  position: fixed; inset: 0; z-index: 130; display: grid; place-items: center; padding: 24px;
+  background: rgba(5, 8, 11, .92);
+}
+.ko-box {
+  display: grid; gap: 10px; justify-items: center; max-width: 420px; padding: 32px 36px; text-align: center;
+  color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-top: 4px solid var(--caution);
+  font: 15px/1.4 var(--ui);
+}
+button.ko-box { cursor: pointer; }
+.ko-h { font: 700 30px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
+.ko-cta { font-size: 18px; font-weight: 600; color: var(--accent); }
+.ko-box small { color: var(--muted); }

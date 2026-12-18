@@ -2300,6 +2300,7 @@ function startMap() {
   wireMapFind();
   wireHistory();
   setChoice("map-view", "live");
+  wireKioskButton(byId("kiosk-btn"));
 
   const canvas = byId("map-canvas");
   mapState.ctx = canvas.getContext("2d");

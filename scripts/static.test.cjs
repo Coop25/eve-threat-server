@@ -63,3 +63,29 @@ test("static/favicon.svg is an SVG", () => {
     });
   }
 }
+
+// Kiosk pages carry a Kiosk button; every signed-in page can go on the Home
+// Screen as a full-screen app with the radar icon.
+for (const f of ["index.html", "map.html", "kills.html"]) {
+  test(`static/${f} has a Kiosk button`, () => {
+    const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+    assert.ok(src.includes('id="kiosk-btn"'), f);
+  });
+}
+for (const f of ["index.html", "map.html", "kills.html", "profile.html", "admin.html"]) {
+  test(`static/${f} has the Home Screen tags`, () => {
+    const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+    for (const tag of [
+      '<meta name="apple-mobile-web-app-capable" content="yes">',
+      '<meta name="mobile-web-app-capable" content="yes">',
+      '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+      '<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">',
+    ]) assert.ok(src.includes(tag), f + " lacks " + tag);
+  });
+}
+test("static/apple-touch-icon.png is a 180x180 PNG", () => {
+  const buf = fs.readFileSync(path.join(staticDir, "apple-touch-icon.png"));
+  assert.deepStrictEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.strictEqual(buf.readUInt32BE(16), 180);
+  assert.strictEqual(buf.readUInt32BE(20), 180);
+});

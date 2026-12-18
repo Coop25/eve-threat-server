@@ -1562,6 +1562,33 @@ async function saveSettings() {
   }
 }
 
+/**
+ * Kiosk mode: the paste box folds away behind a "Scan local" button, so the
+ * live systems get the screen. @param {boolean} open
+ */
+function setKioskComposer(open) {
+  const form = byId("scan-form");
+  const btn = byId("scan-open");
+  form.classList.toggle("open", open);
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+  if (open) byId("paste").focus();
+}
+
+/** Adds the kiosk "Scan local" toggle to the composer header. */
+function wireKioskComposer() {
+  const head = byId("scan-form").querySelector(".block-h");
+  if (!head) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "scan-open";
+  btn.className = "scan-open";
+  btn.textContent = "Scan local";
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-controls", "paste");
+  btn.addEventListener("click", () => setKioskComposer(!byId("scan-form").classList.contains("open")));
+  head.prepend(btn);
+}
+
 async function submitScan() {
   const text = byId("paste").value;
   if (!text.trim()) {
@@ -1573,6 +1600,7 @@ async function submitScan() {
     await api("/api/scans", { method: "POST", body: JSON.stringify({ text, system: byId("system").value.trim() }) });
     byId("paste").value = "";
     notify("Scan submitted.");
+    if (isKiosk()) setKioskComposer(false);
   } catch (e) {
     notify(/** @type {Error} */ (e).message, true);
   } finally {
@@ -1724,6 +1752,8 @@ async function start() {
   wireTips();
   wireRichTips();
   wireBreakdown();
+  wireKioskButton(byId("kiosk-btn"));
+  if (isKiosk()) wireKioskComposer();
   applyCollapsed();
   renderAll();
   const tiles = byId("tiles");

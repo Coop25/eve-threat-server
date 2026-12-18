@@ -941,6 +941,7 @@ function kfWireHoursTip() {
 function startKills() {
   kf.settings = kfLoadSettings(window.localStorage);
   kfWireControls();
+  wireKioskButton(byId("kiosk-btn"));
   kfWireHoursTip();
   new ResizeObserver(() => kfScheduleRender()).observe(byId("kf-hours"));
   kfRender();

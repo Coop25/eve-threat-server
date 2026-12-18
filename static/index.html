@@ -7,6 +7,10 @@
   <meta name="color-scheme" content="dark">
   <title>eve-threat-server</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-page="main">
@@ -19,6 +23,7 @@
           Local Threat
         </a>
         <nav class="nav" aria-label="Account"><a href="/map">Map</a><a href="/kills">Kills</a><a href="/profile">Profile</a><a id="admin-link" href="/admin" hidden>Admin</a></nav>
+        <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
       </div>
 
       <!-- session block: rendered by renderSessionBlock in app.js -->

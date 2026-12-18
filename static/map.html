@@ -7,6 +7,10 @@
   <meta name="color-scheme" content="dark">
   <title>Map - Local Threat</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-page="map">
@@ -73,6 +77,7 @@
       <button type="button" class="btn btn-sm" id="map-near-go" title="Show the Near system on the map">Locate</button>
     </div>
     <span class="live map-live" id="map-live" hidden>Live</span>
+    <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
   </form>
   <div class="map-bar map-hist" id="map-hist" role="group" aria-label="History" hidden>
     <div class="map-ctl">

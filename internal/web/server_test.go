@@ -91,3 +91,22 @@ func TestStaticServesFavicon(t *testing.T) {
 		t.Errorf("body does not start with <svg")
 	}
 }
+
+// TestStaticServesTouchIcon checks the Home Screen icon is served as PNG.
+func TestStaticServesTouchIcon(t *testing.T) {
+	s := &Server{deps: Deps{Static: static.FS}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /static/{name}", s.handleStaticAsset)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static/apple-touch-icon.png", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("Content-Type = %q, want image/png", got)
+	}
+	if !strings.HasPrefix(rec.Body.String(), "\x89PNG\r\n\x1a\n") {
+		t.Errorf("body is not a PNG")
+	}
+}
