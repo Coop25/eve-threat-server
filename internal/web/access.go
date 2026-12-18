@@ -53,8 +53,8 @@ func (s *Server) requirePage(next http.Handler) http.Handler {
 		}
 		if !ok {
 			// Remember the page (an invite link above all) so login comes back to it.
-			if r.Method == http.MethodGet && safeReturnPath(r.URL.Path) {
-				s.auth.setCookie(w, r, returnCookieName, s.auth.signedValue(r.URL.Path), time.Now().Add(returnTTL))
+			if p := returnPath(r.URL); r.Method == http.MethodGet && safeReturnPath(p) {
+				s.auth.setCookie(w, r, returnCookieName, s.auth.signedValue(p), time.Now().Add(returnTTL))
 			}
 			http.Redirect(w, r, "/auth/login", http.StatusFound)
 			return

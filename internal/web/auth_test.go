@@ -731,3 +731,32 @@ func (fromKillmailNamer) Name(_ context.Context, kms []killmail.Killmail) []kill
 	}
 	return out
 }
+
+func TestSafeReturnPath(t *testing.T) {
+	cases := map[string]bool{
+		"/": true, "/map": true, "/kills": true, "/profile": true, "/admin": true,
+		"/?kiosk": true, "/map?kiosk": true, "/kills?kiosk": true,
+		"/profile?kiosk": false, "/admin?kiosk": false, "/?kiosk&x=1": false, "/?kiosk=1": false,
+		"/map?next=//evil": false, "//evil.example/x": false, "/api/me": false,
+	}
+	for p, want := range cases {
+		if got := safeReturnPath(p); got != want {
+			t.Errorf("safeReturnPath(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestReturnPath(t *testing.T) {
+	cases := map[string]string{
+		"/map?kiosk": "/map?kiosk", "/map?kiosk=0": "/map", "/kills?kiosk=1&x=2": "/kills?kiosk", "/": "/", "/?x=1": "/",
+	}
+	for raw, want := range cases {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := returnPath(u); got != want {
+			t.Errorf("returnPath(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
