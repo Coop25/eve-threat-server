@@ -447,7 +447,7 @@ function kfRow(kill, freshAge, watch) {
       return `<span class="kf-lab kf-lab-${escapeHtml(l)}" title="${escapeHtml(info.desc)}">${escapeHtml(info.text)}</span>`;
     }).join("");
   // The cell's tooltip explains every label, including the ones without a chip.
-  const labTitle = all.length ? ` title="${escapeHtml(all.map((l) => { const i = labelInfo(l); return i.text + ": " + i.desc; }).join("\n"))}"` : "";
+  const labTitle = all.length ? ` title="${escapeHtml(all.map((l) => { const i = labelInfo(l); return i.text + " (" + l + "): " + i.desc; }).join("\n"))}"` : "";
   return `<tr class="${cls.join(" ")}"${style}>` +
     `<td class="kf-t">${kfClock(kill.time)}</td>` +
     `<td class="kf-ship">${kfLink("kill/" + id, ship)}<div class="kf-sub">${escapeHtml(v.ship_group || "")}</div></td>` +

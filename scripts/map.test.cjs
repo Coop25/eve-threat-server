@@ -655,6 +655,10 @@ test("labelInfo gives zKill labels readable text and a description", () => {
   assert.strictEqual(text("fw:amarr"), "FW Amarr");
   assert.strictEqual(text("ganked"), "Ganked");
   assert.strictEqual(text("weird"), "weird");
+  assert.strictEqual(m.labelInfo("cat:46").desc, "The victim was an orbital (item category 46)");
+  // Names on Object.prototype are not labels it knows.
+  assert.strictEqual(text("constructor"), "constructor");
+  assert.strictEqual(text("tz:constructor"), "CONSTRUCTOR TZ");
   for (const l of ["tz:eu", "cat:65", "#:5+", "npc", "solo", "padding", "awox", "loc:w-space", "weird"]) {
     assert.ok(m.labelInfo(l).desc.length > 0, l);
   }

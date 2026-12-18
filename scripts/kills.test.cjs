@@ -285,8 +285,8 @@ test("row labels: chips only for labels the row doesn't already show", () => {
   const html = k.kfRow(kill({ labels }), -1);
   assert.deepStrictEqual(chips(html), ["Solo", "FW Amarr"]);
   assert.match(html, /class="kf-lab kf-lab-solo" title="One capsuleer got the kill alone/);
-  // The cell's tooltip explains every label, one per line.
-  assert.match(html, /title="AU TZ: [^"]*\nShip: [^"]*\n2\+ attackers: [^"]*\nSolo: [^"]*\nPvP: [^"]*\nLowsec: [^"]*\n&lt; 1B ISK: [^"]*\nFW Amarr: [^"]*"/);
+  // The cell's tooltip explains every label, one per line, with its zKill name.
+  assert.match(html, /title="AU TZ \(tz:au\): [^"]*\nShip \(cat:6\): [^"]*\n2\+ attackers \(#:2\+\): [^"]*\nSolo \(solo\): [^"]*\nPvP \(pvp\): [^"]*\nLowsec \(loc:lowsec\): [^"]*\n&lt; 1B ISK \(isk:under1b\): [^"]*\nFW Amarr \(fw:amarr\): [^"]*"/);
   // Without a known security the loc: label is the only security hint left.
   assert.deepStrictEqual(chips(k.kfRow(kill({ labels, system_security: undefined }), -1)), ["Solo", "Lowsec", "FW Amarr"]);
 });

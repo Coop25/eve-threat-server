@@ -305,15 +305,16 @@ function formatIsk(v) {
 
 /** EVE inventory categories that show up in zKill's cat: label. */
 const LABEL_CATEGORIES = {
-  6: "Ship", 18: "Drone", 22: "Deployable", 23: "Starbase", 40: "Sovereignty",
-  46: "Orbital", 65: "Structure", 87: "Fighter",
+  6: ["Ship", "a ship"], 18: ["Drone", "a drone"], 22: ["Deployable", "a deployable"],
+  23: ["Starbase", "a starbase"], 40: ["Sovereignty", "a sovereignty structure"],
+  46: ["Orbital", "an orbital"], 65: ["Structure", "a structure"], 87: ["Fighter", "a fighter"],
 };
 /** zKill time zone buckets. */
 const LABEL_TZ = { au: "AU", eu: "EU", ru: "RU", use: "US East", usw: "US West" };
 /** Labels with fixed text. */
 const LABEL_FIXED = {
   solo: ["Solo", "One capsuleer got the kill alone, with no NPC help"],
-  pvp: ["PvP", "At least one capsuleer was on the killmail"],
+  pvp: ["PvP", "At least one capsuleer was among the attackers"],
   npc: ["NPC", "Killed by NPCs only, no capsuleer attackers"],
   ganked: ["Ganked", "Highsec kill where CONCORD killed an attacker within 10 minutes"],
   padding: ["Padding", "Shuttle, corvette or rookie ship: cheap kills some capsuleers farm to pad their killboard"],
@@ -336,17 +337,19 @@ const LABEL_FIXED = {
  */
 function labelInfo(label) {
   const l = String(label || "").toLowerCase();
-  const fixed = /** @type {Record<string, string[]>} */ (LABEL_FIXED)[l];
+  /** @type {(map: object, key: string) => any} own value only, never one from Object.prototype */
+  const own = (map, key) => (Object.prototype.hasOwnProperty.call(map, key) ? /** @type {any} */ (map)[key] : undefined);
+  const fixed = own(LABEL_FIXED, l);
   if (fixed) return { text: fixed[0], desc: fixed[1] };
   let m;
   if ((m = /^tz:(.+)$/.exec(l))) {
-    const tz = /** @type {Record<string, string>} */ (LABEL_TZ)[m[1]] || m[1].toUpperCase();
+    const tz = own(LABEL_TZ, m[1]) || m[1].toUpperCase();
     return { text: tz + " TZ", desc: "Happened during " + tz + " prime time" };
   }
   if ((m = /^cat:(\d+)$/.exec(l))) {
-    const cat = /** @type {Record<string, string>} */ (LABEL_CATEGORIES)[m[1]];
+    const cat = own(LABEL_CATEGORIES, m[1]);
     return cat
-      ? { text: cat, desc: "The victim was a " + cat.toLowerCase() + " (item category " + m[1] + ")" }
+      ? { text: cat[0], desc: "The victim was " + cat[1] + " (item category " + m[1] + ")" }
       : { text: "Category " + m[1], desc: "The victim was in item category " + m[1] };
   }
   if ((m = /^#:(\d+)(\+?)$/.exec(l))) {
