@@ -917,7 +917,8 @@ function kfWireControls() {
 function kfWireHoursTip() {
   const box = byId("kf-hours");
   const tip = byId("kf-hours-tip");
-  box.addEventListener("mousemove", (/** @type {MouseEvent} */ e) => {
+  // Pointer events: a finger tap or drag over the bars shows the tip too.
+  const onPointer = (/** @type {PointerEvent} */ e) => {
     const hit = /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest(".kf-hit");
     if (!hit) {
       tip.hidden = true;
@@ -932,9 +933,12 @@ function kfWireHoursTip() {
     const r = box.getBoundingClientRect();
     tip.style.left = Math.min(e.clientX - r.left + 14, r.width - 170) + "px";
     tip.style.top = Math.max(0, e.clientY - r.top - 40) + "px";
-  });
-  box.addEventListener("mouseleave", () => {
-    tip.hidden = true;
+  };
+  box.addEventListener("pointermove", onPointer);
+  box.addEventListener("pointerdown", onPointer);
+  box.addEventListener("pointerleave", (/** @type {PointerEvent} */ e) => {
+    // A finger lifting also "leaves": keep the tapped bar's tip until the next tap.
+    if (e.pointerType === "mouse") tip.hidden = true;
   });
 }
 

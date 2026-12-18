@@ -406,8 +406,66 @@ function initKiosk() {
   });
 }
 
+// ---------- touch: tap shows what hover shows ----------
+
+/** Elements whose tap does something; a tooltip inside one never steals that tap. */
+const TAP_ACTIONS = "a[href], button:not(.tip-btn), input, select, textarea, label, summary, [role=button], [data-breakdown]";
+
+/**
+ * Whether a tap on a tooltip-bearing element (a [data-tip], a [title] or a
+ * "?" .tip-btn) should show its tooltip. An action (a link, a button, a
+ * threat badge that opens the breakdown) does its action instead: what its
+ * tooltip says is on the page it opens.
+ * @param {Element} el
+ */
+function tipOnTap(el) {
+  if (el.matches(".tip-btn")) return true;
+  return !el.closest(TAP_ACTIONS);
+}
+
+/** The element whose title #ttip shows now. @type {Element | null} */
+let ttipFor = null;
+
+function hideTapTitle() {
+  const tip = byId("ttip");
+  if (tip) tip.classList.remove("on");
+  ttipFor = null;
+}
+
+/**
+ * On touch screens (no hover), a tap on plain text with a title shows that
+ * title in #ttip; a tap elsewhere, a scroll or Escape hides it. Pages with a
+ * mouse keep the browser's own title tooltips.
+ */
+function wireTapTitles() {
+  if (!window.matchMedia || !window.matchMedia("(hover: none)").matches) return;
+  document.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target.closest("[title]") : null;
+    if (!t || !tipOnTap(t) || t === ttipFor) {
+      hideTapTitle();
+      return;
+    }
+    let tip = byId("ttip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "ttip";
+      tip.setAttribute("role", "tooltip");
+      document.body.appendChild(tip);
+    }
+    tip.textContent = t.getAttribute("title") || "";
+    tip.classList.add("on");
+    ttipFor = t;
+    positionFloating(tip, t.getBoundingClientRect());
+  });
+  document.addEventListener("scroll", hideTapTitle, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTapTitle();
+  });
+}
+
 if (typeof document !== "undefined" && document.addEventListener) {
   if (isKiosk() && document.body && typeof document.createElement === "function") initKiosk();
+  if (typeof window !== "undefined" && document.body && typeof document.createElement === "function") wireTapTitles();
   // Image errors do not bubble; listen in the capture phase for every page.
   document.addEventListener(
     "error",

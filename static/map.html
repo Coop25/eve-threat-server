@@ -112,6 +112,10 @@
   </div>
 
   <main class="map-main">
+    <div class="map-zoom" role="group" aria-label="Zoom">
+      <button type="button" class="btn" id="map-zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" class="btn" id="map-zoom-out" aria-label="Zoom out">&minus;</button>
+    </div>
     <canvas id="map-canvas" aria-label="Galaxy map: drag to pan, scroll or pinch to zoom, click a system for its kills"></canvas>
     <p class="map-status" id="map-status" role="status" hidden></p>
     <aside class="map-panel" id="map-panel" aria-labelledby="map-panel-name" hidden>

@@ -669,3 +669,8 @@ test("kill card chips show readable labels with a tooltip", () => {
   assert.match(html, /<span class="chip" title="Happened during AU prime time">AU TZ<\/span>/);
   assert.match(html, /<span class="chip" title="Happened in highsec \(0.5 to 1.0\)">Highsec<\/span>/);
 });
+
+test("clickRadius is larger for a finger than a mouse", () => {
+  assert.strictEqual(m.clickRadius(false), 8);
+  assert.strictEqual(m.clickRadius(true), 20);
+});

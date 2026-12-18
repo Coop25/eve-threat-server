@@ -86,3 +86,29 @@ test("kiosk-head.js sets the kiosk class only for an on value", () => {
     assert.deepStrictEqual(added, want ? ["kiosk"] : [], search);
   }
 });
+
+// ---------- touch ----------
+
+/** A fake element: `self` is what it matches itself, `inAction` puts it inside an action. */
+function el({ self = [], inAction = false } = {}) {
+  return {
+    matches: (sel) => self.some((s) => sel.split(",").map((x) => x.trim()).includes(s)),
+    closest: (sel) => (self.some((s) => sel.split(",").map((x) => x.trim()).includes(s)) || inAction ? {} : null),
+  };
+}
+
+test("tipOnTap: plain tooltip text shows its tip", () => {
+  assert.strictEqual(page().tipOnTap(el()), true);
+});
+
+test("tipOnTap: a breakdown badge does its action, no tip", () => {
+  assert.strictEqual(page().tipOnTap(el({ self: ["[data-breakdown]"] })), false);
+});
+
+test("tipOnTap: a titled span inside a link follows the link", () => {
+  assert.strictEqual(page().tipOnTap(el({ inAction: true })), false);
+});
+
+test("tipOnTap: the ? help button always shows its tip", () => {
+  assert.strictEqual(page().tipOnTap(el({ self: [".tip-btn"], inAction: true })), true);
+});

@@ -1020,6 +1020,15 @@ const CARD_MAX = 5;
 const CARD_FADE_MS = 10 * 1000;
 const CARD_FADE_OUT_MS = 600;
 const CLICK_PX = 8;
+/** How near a finger tap must land to pick a system, in CSS pixels. */
+const TAP_PX = 20;
+/** How much one press of the +/− map buttons zooms. */
+const ZOOM_STEP = 1.4;
+
+/** The pick radius for a pointer: wider for a finger or pen. @param {boolean} coarse */
+function clickRadius(coarse) {
+  return coarse ? TAP_PX : CLICK_PX;
+}
 const DRAG_PX = 5;
 const PANEL_KILLS_MAX = 25;
 // Zoom levels are relative to the whole-galaxy fit (1).
@@ -1500,7 +1509,7 @@ function wireMapCanvas(canvas) {
     if (!pointers.delete(e.pointerId)) return;
     if (e.type !== "pointerup" || pointers.size || moved > DRAG_PX || !mapState.view) return;
     const p = at(e);
-    const sys = nearestSystem(mapState.view, shownSystems(), p.x, p.y, CLICK_PX);
+    const sys = nearestSystem(mapState.view, shownSystems(), p.x, p.y, clickRadius(e.pointerType !== "mouse"));
     if (sys) void openSystemPanel(sys);
   };
   canvas.addEventListener("pointerup", up);
@@ -2307,6 +2316,8 @@ function startMap() {
   sizeMapCanvas();
   new ResizeObserver(sizeMapCanvas).observe(canvas);
   wireMapCanvas(canvas);
+  byId("map-zoom-in").addEventListener("click", () => zoomMap(mapState.width / 2, mapState.height / 2, ZOOM_STEP));
+  byId("map-zoom-out").addEventListener("click", () => zoomMap(mapState.width / 2, mapState.height / 2, 1 / ZOOM_STEP));
 
   byId("map-panel-close").addEventListener("click", closeSystemPanel);
   document.addEventListener("keydown", (e) => {
