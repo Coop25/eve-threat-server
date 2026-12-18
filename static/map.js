@@ -1722,7 +1722,7 @@ function openMapStream() {
         await api("/api/me");
       } catch (err) {
         if (/** @type {any} */ (err).status === 403) {
-          window.location.href = "/access-needed";
+          accessLost(403);
           return;
         }
       }

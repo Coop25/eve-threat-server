@@ -49,3 +49,17 @@ test("static/favicon.svg is an SVG", () => {
   const src = fs.readFileSync(path.join(staticDir, "favicon.svg"), "utf8");
   assert.match(src, /^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
 });
+
+// Kiosk pages set the kiosk class before first paint with the exact snippet
+// common.js documents; other pages have no kiosk mode.
+{
+  const { loadPage } = require("./app-source.cjs");
+  const snippet = require("node:vm").runInContext("KIOSK_HEAD_SCRIPT", loadPage(["common.js"], { URLSearchParams }));
+  for (const [f, want] of [["index.html", true], ["map.html", true], ["kills.html", true], ["profile.html", false], ["admin.html", false]]) {
+    test(`static/${f} ${want ? "has" : "lacks"} the kiosk head script`, () => {
+      assert.strictEqual(typeof snippet, "string");
+      const src = fs.readFileSync(path.join(staticDir, f), "utf8");
+      assert.strictEqual(src.includes(snippet), want);
+    });
+  }
+}

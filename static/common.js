@@ -48,7 +48,7 @@ async function api(url, init) {
   if (opts.body) opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
   const resp = await fetch(url, opts);
   if (resp.status === 401) {
-    window.location.href = "/auth/login";
+    accessLost(401);
     throw new Error("not signed in");
   }
   let data = null;
@@ -249,7 +249,165 @@ function avatarImg(url, size) {
   return '<img class="av-img" src="' + escapeHtml(src) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">';
 }
 
+// ---------- kiosk mode (?kiosk on /, /map and /kills) ----------
+
+/**
+ * The tag each kiosk page loads first in <head>: static/kiosk-head.js puts the
+ * kiosk class on <html> before first paint (the same rule as kioskFromSearch).
+ * scripts/static.test.cjs checks the pages carry it verbatim.
+ */
+const KIOSK_HEAD_SCRIPT = '<script src="/static/kiosk-head.js"></script>';
+
+/** localStorage key: the capsuleer dismissed the "screen may sleep" hint. */
+const KIOSK_HINT_KEY = "ets-kiosk-hint-dismissed";
+
+/** Whether a query string turns kiosk mode on: a kiosk param that is not "0". @param {string} search */
+function kioskFromSearch(search) {
+  const k = new URLSearchParams(search).get("kiosk");
+  return k !== null && k !== "0";
+}
+
+/**
+ * The same page with kiosk mode on or off; other params keep their order.
+ * @param {string} pathname @param {string} search @param {string} hash @param {boolean} on
+ */
+function kioskURL(pathname, search, hash, on) {
+  const params = new URLSearchParams(search);
+  params.delete("kiosk");
+  let q = params.toString();
+  if (on) q = q ? q + "&kiosk" : "kiosk";
+  return pathname + (q ? "?" + q : "") + (hash || "");
+}
+
+/** Whether this page is in kiosk mode (the head script set the class). */
+function isKiosk() {
+  const root = typeof document !== "undefined" ? /** @type {any} */ (document).documentElement : null;
+  return !!(root && root.classList && root.classList.contains("kiosk"));
+}
+
+/**
+ * The session ended (401) or access was taken away (403). A kiosk shows a
+ * full-screen notice instead of leaving the page; elsewhere the browser goes
+ * to sign-in or the access page as before.
+ * @param {401 | 403} status
+ */
+function accessLost(status) {
+  if (isKiosk()) {
+    kioskOverlay(status === 401 ? "signed-out" : "no-access");
+    return;
+  }
+  window.location.href = status === 401 ? "/auth/login" : "/access-needed";
+}
+
+/**
+ * Covers a kiosk page with a notice that it stopped updating. Tapping the
+ * signed-out notice reloads the page: the page guard sends the browser to
+ * sign-in and comes back here, kiosk mode included.
+ * @param {"signed-out" | "no-access"} kind
+ */
+function kioskOverlay(kind) {
+  let el = byId("kiosk-overlay");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "kiosk-overlay";
+    el.setAttribute("role", "alertdialog");
+    el.setAttribute("aria-modal", "true");
+    document.body.appendChild(el);
+  }
+  if (el.dataset.kind === kind) return;
+  el.dataset.kind = kind;
+  if (kind === "signed-out") {
+    el.innerHTML =
+      '<button type="button" class="ko-box"><b class="ko-h">Signed out</b><span class="ko-cta">Tap to sign in</span>' +
+      '<small>If sign-in opens Safari, come back here afterwards.</small></button>';
+    const btn = el.querySelector("button");
+    if (btn) btn.addEventListener("click", () => window.location.reload());
+  } else {
+    el.innerHTML =
+      '<div class="ko-box"><b class="ko-h">Access removed</b><span>This screen no longer updates.</span>' +
+      '<a class="ko-cta" href="/access-needed">Why?</a></div>';
+  }
+}
+
+/**
+ * Asks the browser to keep the screen on. onFail runs when the browser has no
+ * wake lock or refuses it (no HTTPS, low battery, an older iPad).
+ * @param {any} nav @param {() => void} onFail
+ */
+async function requestWakeLock(nav, onFail) {
+  try {
+    if (!nav || !nav.wakeLock) throw new Error("no wake lock");
+    await nav.wakeLock.request("screen");
+  } catch {
+    onFail();
+  }
+}
+
+/** A Kiosk button: full screen where allowed, then this page with ?kiosk. @param {HTMLElement | null} btn */
+function wireKioskButton(btn) {
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    try {
+      const root = /** @type {any} */ (document.documentElement);
+      if (root.requestFullscreen) await root.requestFullscreen();
+    } catch {
+      // Not allowed here (iPhone Safari): kiosk mode works without it.
+    }
+    const l = window.location;
+    l.href = kioskURL(l.pathname, l.search, l.hash, true);
+  });
+}
+
+/** Shows the one-time "this screen may sleep" hint unless it was dismissed. */
+function showKioskHint() {
+  try {
+    if (window.localStorage.getItem(KIOSK_HINT_KEY)) return;
+  } catch {
+    return;
+  }
+  if (byId("kiosk-hint")) return;
+  const el = document.createElement("div");
+  el.id = "kiosk-hint";
+  el.setAttribute("role", "status");
+  el.innerHTML =
+    "<span>This screen may sleep. Set Auto-Lock to Never in Settings.</span>" +
+    '<button type="button" aria-label="Dismiss">&times;</button>';
+  const btn = el.querySelector("button");
+  if (btn)
+    btn.addEventListener("click", () => {
+      try {
+        window.localStorage.setItem(KIOSK_HINT_KEY, "1");
+      } catch {
+        // Private mode: the hint just comes back next time.
+      }
+      el.remove();
+    });
+  document.body.appendChild(el);
+}
+
+/** Kiosk chrome: the Exit button, and keeping the screen awake while shown. */
+function initKiosk() {
+  const exit = document.createElement("button");
+  exit.type = "button";
+  exit.id = "kiosk-exit";
+  exit.textContent = "Exit kiosk";
+  exit.addEventListener("click", () => {
+    const d = /** @type {any} */ (document);
+    if (d.fullscreenElement && d.exitFullscreen) void d.exitFullscreen().catch(() => {});
+    const l = window.location;
+    l.href = kioskURL(l.pathname, l.search, l.hash, false);
+  });
+  document.body.appendChild(exit);
+  const wake = () => void requestWakeLock(navigator, showKioskHint);
+  wake();
+  // The browser drops the lock whenever the page is hidden: ask again on return.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") wake();
+  });
+}
+
 if (typeof document !== "undefined" && document.addEventListener) {
+  if (isKiosk() && document.body && typeof document.createElement === "function") initKiosk();
   // Image errors do not bubble; listen in the capture phase for every page.
   document.addEventListener(
     "error",

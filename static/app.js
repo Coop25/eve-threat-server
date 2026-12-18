@@ -1540,7 +1540,7 @@ function connect() {
         try {
           await api("/api/me");
         } catch (err) {
-          if (/** @type {any} */ (err).status === 403) window.location.href = "/access-needed";
+          if (/** @type {any} */ (err).status === 403) accessLost(403);
         }
         connect();
       }, 5000);
