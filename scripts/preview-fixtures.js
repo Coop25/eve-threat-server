@@ -103,6 +103,19 @@
     if (ganks) reasons.push(ganks + " " + plural(ganks, "gank", "ganks") + " in the last " + days + " days");
     if (ganker) reasons.push(ganks + " highsec " + plural(ganks, "kill", "kills") + " in Catalysts in the last " + days + " days");
     if (kills - huntingKills > 0) reasons.push((kills - huntingKills) + " " + (reasons.length ? "other " : "") + plural(kills - huntingKills, "kill", "kills") + " in the last " + days + " days");
+    // Where they kill: gankers in highsec, hunters mostly lowsec with some
+    // J-space, everyone else nullsec (the server's rule: 3+ kills and a
+    // quarter of them).
+    const spaceKills = {};
+    if (ganks) spaceKills.highsec = ganks;
+    const rest = kills - ganks;
+    if (hunter) {
+      spaceKills.lowsec = Math.ceil(rest * 0.7);
+      if (rest - spaceKills.lowsec > 0) spaceKills.wormhole = rest - spaceKills.lowsec;
+    } else if (rest > 0) spaceKills.nullsec = rest;
+    const areas = Object.keys(spaceKills)
+      .filter((k) => spaceKills[k] >= 3 && spaceKills[k] >= kills / 4)
+      .sort((a, b) => spaceKills[b] - spaceKills[a]);
     const charId = fakeId("character", t.name);
     const corpId = t.corp ? fakeId("corporation", t.corp) : 0;
     const allyId = t.ally ? fakeId("alliance", t.ally) : 0;
@@ -110,6 +123,7 @@
       character_id: charId, name: t.name, resolved: true, kills, ganks, hunting_kills: huntingKills, gank_hull_kills: ganker ? ganks : 0,
       last_kill: t.last ? ago(t.last) : null, hunter, ganker, score: scoreOf(t.level, kills, ganks), level: t.level,
       reasons: reasons.slice(0, 3),
+      space_kills: spaceKills, areas,
       corp_name: t.corp || "", alliance_name: t.ally || "",
       zkill_url: zkill("character", charId),
       corp_zkill_url: corpId ? zkill("corporation", corpId) : "",

@@ -183,7 +183,7 @@ func displayName(p PilotScore) string {
 
 // findGroups finds corp (2+) and alliance (3+) groups among resolved
 // pilots that are not blue (marks may be nil), and the boost each member
-// gets from a group with recent activity.
+// gets from a group with recent activity. NPC corps make no group.
 func findGroups(pilots []PilotInput, marks []*Mark, ctx Context) ([]GroupSignal, map[int64]groupBoost) {
 	var groups []GroupSignal
 	boosts := map[int64]groupBoost{}
@@ -192,7 +192,7 @@ func findGroups(pilots []PilotInput, marks []*Mark, ctx Context) ([]GroupSignal,
 		members := map[int64][]int64{}
 		for i, p := range pilots {
 			e := id(p)
-			if !p.Resolved || e == 0 || (marks != nil && isBlue(marks[i])) {
+			if !p.Resolved || e == 0 || (kind == "corp" && IsNPCCorp(e)) || (marks != nil && isBlue(marks[i])) {
 				continue
 			}
 			if _, ok := members[e]; !ok {

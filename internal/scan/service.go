@@ -297,7 +297,8 @@ func newEntityData() *entityData {
 }
 
 // loadEntities loads the recent activity, ganker sets and names of the
-// corporations and alliances that ent does not have yet.
+// corporations and alliances that ent does not have yet (names only for NPC
+// corps).
 func (s *Service) loadEntities(ctx context.Context, ent *entityData, corpIDs, allianceIDs []int64, e *scoreEnv, t *buildTimings) error {
 	notLoaded := func(ids []int64) []int64 {
 		var out []int64
@@ -313,14 +314,23 @@ func (s *Service) loadEntities(ctx context.Context, ent *entityData, corpIDs, al
 		return nil
 	}
 	t.entityLoads++
+	// NPC corps (University of Caille and the like) hold thousands of
+	// unrelated capsuleers: their activity and gankers say nothing about
+	// anyone in local, so only their names are loaded.
+	var playerCorps []int64
+	for _, id := range corps {
+		if !threat.IsNPCCorp(id) {
+			playerCorps = append(playerCorps, id)
+		}
+	}
 	start := time.Now()
-	recent, err := s.entityRecent(ctx, corps, alliances, e.now)
+	recent, err := s.entityRecent(ctx, playerCorps, alliances, e.now)
 	if err != nil {
 		return err
 	}
 	t.entityActivity += time.Since(start)
 	start = time.Now()
-	gankers, err := s.st.EntityGankersSince(ctx, corps, alliances, e.since)
+	gankers, err := s.st.EntityGankersSince(ctx, playerCorps, alliances, e.since)
 	if err != nil {
 		return err
 	}

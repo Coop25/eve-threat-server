@@ -580,10 +580,25 @@ Inside each level, a score orders capsuleers by how much their kills weigh:
 | When you are elsewhere: a PvE ship victim / a hunter hull | × 2 / × 1.5 |
 | A kill in the last 48 hours | × 2 |
 | A kill within a set number of jumps of you (off by default) | × 1.5 |
+| A kill in the same kind of space as you (highsec, lowsec, nullsec or J-space) | × 1.5 |
 
 **Why recent kills weigh more.** Someone who killed a miner yesterday is
 much more likely to be out hunting today than someone whose last kill was
 two months ago.
+
+**Why kills in your kind of space.** Someone who kills in lowsec is more
+of a threat to you in lowsec than someone with the same kills in nullsec,
+who is only passing through. It raises the score, never the level: a
+nullsec hunter roaming into lowsec is still a hunter.
+
+**Where they kill: the space tags.** A capsuleer gets a highsec, lowsec,
+nullsec or J-space tag for each kind of space where they made at least 3
+kills in the last 30 days (or the window, when it is shorter), and those
+kills are at least a quarter of their kills in that time. Fleet kills (50+)
+are left out: a blob's fights say little about where they hunt. When the
+tag matches the space you are in, it is filled in, and the capsuleer gets a
+reason such as "6 of 9 kills in the last 30 days were in lowsec, like this
+system".
 
 **Why nearby kills.** When turned on, a recent kill close to you, outside a
 fleet fight, raises a capsuleer to caution on its own. They are active,
