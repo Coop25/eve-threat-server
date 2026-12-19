@@ -379,8 +379,12 @@ function wakeKeeper(nav, onFail, isVisible, schedule) {
   return wake;
 }
 
-/** A Kiosk button: full screen where allowed, then this page with ?kiosk. @param {HTMLElement | null} btn */
-function wireKioskButton(btn) {
+/**
+ * A Kiosk button: full screen where allowed, then this page with ?kiosk.
+ * @param {HTMLElement | null} btn
+ * @param {() => void} [entered] called once the page is in kiosk mode
+ */
+function wireKioskButton(btn, entered) {
   if (!btn) return;
   btn.addEventListener("click", async () => {
     try {
@@ -390,6 +394,7 @@ function wireKioskButton(btn) {
       // Not allowed here (iPhone Safari): kiosk mode works without it.
     }
     enterKiosk();
+    if (entered) entered();
   });
 }
 

@@ -20,18 +20,18 @@
 
 ### Task 1: Renderer (`static/scan-render.js`, `scripts/app.test.cjs`)
 
-- [ ] Failing tests: slim has `data-breakdown` chips with ids `drv-<id>`, no reasons, no
+- [x] Failing tests: slim has `data-breakdown` chips with ids `drv-<id>`, no reasons, no
   `.strip`, non-zero counts only, escaped names, notes kept; full keeps zKill links;
   both have `#banner-toggle` with the right `aria-expanded`.
-- [ ] Implement `slimBanner(v, level, drivers, counts)` and `bannerToggle(slim)`.
+- [x] Implement `slimBanner(v, level, drivers, counts)` and `bannerToggle(slim)`.
 
 ### Task 2: State and wiring (`static/app.js`, `static/breakdown.js`, `scripts/app.test.cjs`)
 
-- [ ] Failing tests: `slimDefault(stored, kiosk)` for "1", "0" and null.
-- [ ] `toggleSlim()` stores `bannerSlim`; the Kiosk button re-renders the detail;
+- [x] Failing tests: `slimDefault(stored, kiosk)` for "1", "0" and null.
+- [x] `toggleSlim()` stores `bannerSlim`; the Kiosk button re-renders the detail;
   `closeBreakdown` prefers the opener's id, then the row badge.
 
 ### Task 3: Styles (`static/styles.css`)
 
-- [ ] `.banner.slim`, chips and arrow at least 44px on coarse pointers; check by
+- [x] `.banner.slim`, chips and arrow at least 44px on coarse pointers; check by
   screenshot at iPad landscape and portrait, phone and desktop.

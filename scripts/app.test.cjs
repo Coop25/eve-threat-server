@@ -246,6 +246,44 @@ test("renderDetail unknown system has no system link", () => {
   assert.ok(!html.includes("zkillboard.com/system/"), html);
 });
 
+test("slim banner: names open the breakdown, reasons and the count strip fold away", () => {
+  const c = withVerdict("danger", {
+    rows: [row({ character_id: 3, name: "Second" }), row({ name: "<b>Bob</b>" }), row({ character_id: 2, name: "Calm", level: "low" })],
+    unresolved: ["Typo Name"],
+    verdict: { headline: "Danger: gankers in local", driving: [1, 3], reasons: ["Second: 6 highsec kills"], coverage_warning: "History incomplete" },
+  });
+  const slim = app.renderDetail(c, detailOpts({ slim: true }));
+  const banner = slim.slice(slim.indexOf('<section class="banner'), slim.indexOf("</section>"));
+  assert.match(banner, /class="banner slim v-danger"/);
+  assert.ok(banner.includes(">DANGER<") && banner.includes(">Gankers in local<"), banner);
+  assert.match(banner, /<button type="button" class="drv" id="drv-1" data-breakdown="1" aria-haspopup="dialog">&lt;b&gt;Bob/);
+  assert.ok(banner.indexOf('id="drv-1"') < banner.indexOf('id="drv-3"'), "worst first, the verdict's own order");
+  assert.ok(!banner.includes("zkillboard.com"), banner);
+  assert.match(banner, /<b>2<\/b> high/);
+  assert.match(banner, /<b>1<\/b> low/);
+  assert.ok(!/caution|unknown/i.test(banner), "zero counts are left out");
+  assert.match(banner, /id="banner-toggle" aria-expanded="false"/);
+  assert.ok(!slim.includes('class="reasons"') && !slim.includes('class="strip"'), slim);
+  assert.ok(slim.includes("History incomplete") && slim.includes("Not found, not safe"), "warnings stay");
+
+  const full = app.renderDetail(c, detailOpts());
+  assert.match(full, /id="banner-toggle" aria-expanded="true"/);
+  assert.ok(full.includes('class="reasons"') && full.includes('class="strip"') && full.includes("Danger: gankers in local"));
+  assert.ok(!full.includes('id="drv-1"'), "the full banner keeps its zKillboard links");
+});
+
+test("slim banner of an unknown system still says unknown is not safe", () => {
+  const html = app.renderDetail(withVerdict("unknown"), detailOpts({ slim: true }));
+  assert.ok(html.includes("Unknown is not the same as safe."), html);
+});
+
+test("slimDefault: the remembered choice wins, else kiosk starts slim", () => {
+  assert.strictEqual(app.slimDefault("1", false), true);
+  assert.strictEqual(app.slimDefault("0", true), false);
+  assert.strictEqual(app.slimDefault(null, true), true);
+  assert.strictEqual(app.slimDefault(null, false), false);
+});
+
 test("renderDetail escapes server strings and shows notes", () => {
   const c = withVerdict("danger", { system_name: "<i>Sys</i>", rows: [row()], unresolved: ["<u>Ghost</u>"] });
   c.result.verdict.headline = "<s>bad</s>";
