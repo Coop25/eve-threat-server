@@ -1471,6 +1471,29 @@ html.kiosk .app { grid-template-columns: 380px minmax(0, 1fr); }
   html.kiosk .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
 }
 
+/* The capsuleer table is read from across the desk: larger again than the zoom. */
+html.kiosk .tbl-wrap th { font-size: 13px; }
+html.kiosk .tbl-wrap td { padding-top: 8px; padding-bottom: 8px; font-size: 17px; }
+html.kiosk .tbl-wrap .p-name { font-size: 20px; }
+html.kiosk .tbl-wrap .org a { font-size: 16px; }
+html.kiosk .tbl-wrap .lvl { font-size: 15px; }
+@media (max-width: 1000px) {
+  /* tablet held upright: tags, long names and "none in window" wrap, so Threat stays on screen */
+  html.kiosk .tbl-wrap td.c-name { min-width: 190px; white-space: normal; }
+  html.kiosk .tbl-wrap .last-none { display: inline-block; white-space: normal; }
+  html.kiosk .tbl-wrap .c-name :is(.tag, .raised-tag) { white-space: nowrap; }
+  html.kiosk .tbl-wrap th, html.kiosk .tbl-wrap td { padding-left: 7px; padding-right: 7px; }
+}
+
+/* iPadOS draws its own X (leave full screen) over the top-left corner and a
+   page cannot move or hide it, so the first row of each page starts beside it.
+   Only iOS supports -webkit-touch-callout. */
+@supports (-webkit-touch-callout: none) {
+  html.kiosk:fullscreen .col-h { min-height: 56px; padding-left: 80px; }
+  html.kiosk:fullscreen .page-h,
+  html.kiosk:fullscreen #map-settings { min-height: 56px; padding-left: 84px; }
+}
+
 /* Exit, the sleep hint and the signed-out notice */
 /* Bottom-left: the one corner no page uses (alerts sit bottom-right, the toast bottom-centre). */
 #kiosk-exit {
