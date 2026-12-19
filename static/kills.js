@@ -183,11 +183,13 @@ function kfSeed(s, data, now) {
 
 /**
  * kfInFeed says whether a live kill belongs in the feed: the shared map stream
- * also carries wormhole kills, and the feed is known space only.
- * @param {any} kill
+ * also carries wormhole kills, and the feed is known space only. In war mode
+ * only kills in the war systems belong.
+ * @param {any} kill @param {Set<number> | null} [ids] the war systems (warIds)
  */
-function kfInFeed(kill) {
-  return !(kill.system_id >= 31000000 && kill.system_id <= 31999999);
+function kfInFeed(kill, ids) {
+  if (kill.system_id >= 31000000 && kill.system_id <= 31999999) return false;
+  return !ids || ids.has(Number(kill.system_id));
 }
 
 /**
@@ -582,6 +584,10 @@ const kf = {
   watch: new Map(),
   /** system the list is narrowed to from the hot strip, or 0 (not saved) */
   system: 0,
+  /** the war the feed is narrowed to; off means all of known space */
+  war: warParse(null),
+  /** counts loads of today's figures, so only the newest one's answer is used */
+  loadSeq: 0,
 };
 
 /**
@@ -653,6 +659,12 @@ function kfRelease() {
 function kfRenderTiles() {
   const s = kf.state;
   const now = Date.now();
+  if (!s.seeded) {
+    // Nothing is known yet (or the load failed): a 0 would be a lie.
+    for (const id of ["kf-kills", "kf-isk", "kf-big", "kf-hour"]) byId(id).textContent = "\u2013";
+    for (const id of ["kf-ganks", "kf-avg", "kf-big-sub", "kf-hour-isk"]) byId(id).textContent = "";
+    return;
+  }
   byId("kf-kills").textContent = s.totals.kills.toLocaleString("en-US");
   byId("kf-ganks").textContent = s.totals.ganks.toLocaleString("en-US") + (s.totals.ganks === 1 ? " gank" : " ganks");
   byId("kf-isk").textContent = formatIsk(s.totals.isk);
@@ -724,7 +736,7 @@ function kfRender() {
 
 /** @param {any} kill */
 function kfOnKill(kill) {
-  if (!kfInFeed(kill)) return;
+  if (!kfInFeed(kill, warIds(kf.war))) return;
   const s = kf.state;
   const r = kfApply(s, kill, Date.now());
   if (r === "new") {
@@ -807,16 +819,45 @@ function kfApplyWatchCtl() {
 
 async function kfLoadToday() {
   clearTimeout(kf.loadRetry);
+  const seq = ++kf.loadSeq;
   void kfLoadWatch();
   try {
-    const data = await api("/api/kills/today");
+    const data = await api("/api/kills/today" + warQuery(kf.war));
+    if (seq !== kf.loadSeq) return; // a newer load, maybe for another war area
     kf.lastLoad = Date.now();
     kfSeed(kf.state, data || {}, Date.now());
     kfScheduleRender();
   } catch (e) {
+    if (seq !== kf.loadSeq) return;
     notify("Could not load today's kills: " + /** @type {Error} */ (e).message + ". Trying again in 30 seconds.", true);
     kf.loadRetry = setTimeout(kfLoadToday, KF_RETRY_MS);
   }
+}
+
+/** Names the page after the war, or after all of known space. */
+function kfRenderTitle() {
+  const on = !!warIds(kf.war);
+  byId("kf-title").textContent = on ? warTitle(kf.war) : "Kill Feed";
+  byId("kf-about").textContent = on
+    ? "Only kills in the war systems count here. Capsuleer kills only: no NPC kills or padding."
+    : "Today in EVE time (UTC), across known space. Capsuleer kills only: no NPC kills or padding.";
+}
+
+/**
+ * kfSetWar takes a changed war. A different area starts the feed over: the
+ * figures come from the server, and kills that stream in meanwhile wait for
+ * them.
+ * @param {War} war
+ */
+function kfSetWar(war) {
+  const same = warKey(war) === warKey(kf.war);
+  kf.war = war;
+  kfRenderTitle();
+  if (same) return;
+  kf.state = kfNewState();
+  kf.system = 0;
+  kfScheduleRender();
+  void kfLoadToday();
 }
 
 function kfTick() {
@@ -954,6 +995,8 @@ function startKills() {
   kfWireControls();
   wireKioskButton(byId("kiosk-btn"));
   kfWireHoursTip();
+  kf.war = mountWarBar(kfSetWar);
+  kfRenderTitle();
   new ResizeObserver(() => kfScheduleRender()).observe(byId("kf-hours"));
   kfRender();
   void kfLoadTopbar();
