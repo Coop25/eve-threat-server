@@ -495,6 +495,104 @@ function onBreakdownClick(e) {
   if (onBack) closeBreakdown();
 }
 
+/** Finger travel (px) before a touch counts as a swipe, not a tap. */
+const SWIPE_SLOP = 6;
+/** Glide after a flick: how fast it fades (ms) and the speed (px/ms) it starts and stops at. */
+const GLIDE_FADE_MS = 325;
+const GLIDE_MIN = 0.05;
+/** A finger that rests this long (ms) before lifting does not flick. */
+const GLIDE_REST_MS = 80;
+
+/**
+ * Scrolls the dialog from its touch events instead of leaving it to the
+ * browser. iOS Safari can hand a swipe on the dialog to the page behind it,
+ * even with the page inert and html locked, so every one-finger move is
+ * cancelled here and applied to the dialog: up and down to its body, sideways
+ * to the table under the finger. Two fingers still zoom.
+ * @param {HTMLElement} back the backdrop, which covers the whole page
+ * @param {HTMLElement} body the part that scrolls
+ */
+function wireSwipeScroll(back, body) {
+  /** @type {{x: number, y: number, t: number, v: number, axis: "" | "x" | "y", table: any} | null} */
+  let swipe = null;
+  let frame = 0;
+
+  /** Moves the swiped box by d px. @param {"x" | "y"} axis @param {any} table @param {number} d */
+  const scrollBy = (axis, table, d) => {
+    if (axis === "y") body.scrollTop += d;
+    else if (table) table.scrollLeft += d;
+  };
+  /** Whether that box has room left in the direction of d. @param {"x" | "y"} axis @param {any} table @param {number} d */
+  const canScroll = (axis, table, d) => {
+    const at = axis === "y" ? body.scrollTop : table ? table.scrollLeft : 0;
+    const max = axis === "y" ? body.scrollHeight - body.clientHeight : table ? table.scrollWidth - table.clientWidth : 0;
+    return d > 0 ? at < max - 1 : at > 0;
+  };
+  const stopGlide = () => {
+    const gliding = frame !== 0;
+    if (gliding) cancelAnimationFrame(frame);
+    frame = 0;
+    return gliding;
+  };
+
+  back.addEventListener("touchstart", (e) => {
+    const p = e.touches[0];
+    const target = /** @type {any} */ (e.target);
+    // Touching a glide stops it, and must not also open the kill under the finger. Close still works.
+    if (stopGlide() && e.cancelable && body.contains(target)) e.preventDefault();
+    swipe = e.touches.length === 1
+      ? { x: p.clientX, y: p.clientY, t: e.timeStamp, v: 0, axis: "", table: target && target.closest ? target.closest(".kb-tbl") : null }
+      : null;
+  }, { passive: false });
+
+  back.addEventListener("touchmove", (e) => {
+    if (!swipe || e.touches.length !== 1) {
+      swipe = null;
+      return;
+    }
+    // From the first move: once the browser starts a scroll it cannot be cancelled.
+    if (e.cancelable) e.preventDefault();
+    const p = e.touches[0];
+    const dx = swipe.x - p.clientX;
+    const dy = swipe.y - p.clientY;
+    if (!swipe.axis) {
+      // Sideways only where a table can move; elsewhere wait for the up or down part.
+      const wide = swipe.table && swipe.table.scrollWidth > swipe.table.clientWidth;
+      const ax = wide ? Math.abs(dx) : 0;
+      if (Math.max(ax, Math.abs(dy)) < SWIPE_SLOP) return;
+      swipe.axis = ax > Math.abs(dy) ? "x" : "y";
+    }
+    const d = swipe.axis === "y" ? dy : dx;
+    scrollBy(swipe.axis, swipe.table, d);
+    swipe.v = swipe.v * 0.3 + (d / Math.max(1, e.timeStamp - swipe.t)) * 0.7;
+    swipe.x = p.clientX;
+    swipe.y = p.clientY;
+    swipe.t = e.timeStamp;
+  }, { passive: false });
+
+  back.addEventListener("touchend", (e) => {
+    const s = swipe;
+    swipe = null;
+    if (!s || !s.axis || e.timeStamp - s.t > GLIDE_REST_MS || Math.abs(s.v) < GLIDE_MIN || !canScroll(s.axis, s.table, s.v)) return;
+    const axis = s.axis;
+    let v = s.v;
+    let last = 0;
+    /** @param {number} now */
+    const step = (now) => {
+      const dt = last ? Math.min(now - last, 50) : 16;
+      last = now;
+      scrollBy(axis, s.table, v * dt);
+      v *= Math.exp(-dt / GLIDE_FADE_MS);
+      frame = kb.open && Math.abs(v) >= GLIDE_MIN && canScroll(axis, s.table, v) ? requestAnimationFrame(step) : 0;
+    };
+    frame = requestAnimationFrame(step);
+  });
+
+  back.addEventListener("touchcancel", () => {
+    swipe = null;
+  });
+}
+
 /** Wires the dialog shell in index.html. */
 function wireBreakdown() {
   const back = byId("kb");
@@ -504,4 +602,7 @@ function wireBreakdown() {
   back.addEventListener("click", onBreakdownClick);
   const close = byId("kb-close");
   if (close) close.addEventListener("click", closeBreakdown);
+  const body = byId("kb-body");
+  // Only iOS supports -webkit-touch-callout; elsewhere the browser scrolls the dialog itself.
+  if (body && CSS.supports("-webkit-touch-callout", "none")) wireSwipeScroll(back, body);
 }

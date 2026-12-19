@@ -482,3 +482,118 @@ test("renderBreakdown shows the new sections before the categories", () => {
   const iCats = html.indexOf("By kind of kill");
   assert.ok(iHulls > 0 && iAct > iHulls && iLoss > iAct && (iCats < 0 || iCats > iLoss), html);
 });
+
+// ---------- swiping on iOS ----------
+
+// swipeApp wires the swipe handlers on stubs and drives them by hand.
+function swipeApp() {
+  const ctx = loadApp();
+  const on = {};
+  const back = { addEventListener: (type, fn, opts) => { on[type] = { fn, opts }; } };
+  const body = { scrollTop: 100, scrollHeight: 2000, clientHeight: 500, contains: () => inBody.yes };
+  const inBody = { yes: true };
+  const tbl = { scrollLeft: 50, scrollWidth: 820, clientWidth: 400 };
+  const frames = [];
+  ctx.requestAnimationFrame = (fn) => frames.push(fn);
+  ctx.cancelAnimationFrame = () => { frames.length = 0; };
+  vm.runInContext("kb.open = true", ctx);
+  ctx.wireSwipeScroll(back, body);
+  const send = (type, points, timeStamp, inTable = false) => {
+    const e = {
+      touches: points.map(([clientX, clientY]) => ({ clientX, clientY })), timeStamp, cancelable: true, prevented: false,
+      target: { closest: (sel) => (inTable && sel === ".kb-tbl" ? tbl : null) },
+      preventDefault() { e.prevented = true; },
+    };
+    on[type].fn(e);
+    return e;
+  };
+  return { on, body, tbl, frames, send, inBody };
+}
+
+test("a swipe anywhere on the open breakdown scrolls it and never reaches the page", () => {
+  const s = swipeApp();
+  assert.strictEqual(s.on.touchmove.opts.passive, false, "a passive listener could not stop the page's scroll");
+  s.send("touchstart", [[200, 400]], 0);
+  assert.ok(s.send("touchmove", [[201, 397]], 16).prevented, "held from the first move");
+  assert.strictEqual(s.body.scrollTop, 100, "a wobbling tap does not scroll");
+  assert.ok(s.send("touchmove", [[202, 340]], 32).prevented);
+  assert.strictEqual(s.body.scrollTop, 160, "follows the finger");
+});
+
+test("a sideways swipe on a wide table scrolls the table only", () => {
+  const s = swipeApp();
+  s.send("touchstart", [[300, 400]], 0, true);
+  s.send("touchmove", [[290, 401]], 16, true);
+  s.send("touchmove", [[250, 420]], 32, true);
+  assert.strictEqual(s.tbl.scrollLeft, 100);
+  assert.strictEqual(s.body.scrollTop, 100);
+});
+
+test("a flick keeps gliding, and a touch stops it without tapping the row under it", () => {
+  const s = swipeApp();
+  s.send("touchstart", [[200, 400]], 0);
+  for (let i = 1; i <= 5; i++) s.send("touchmove", [[200, 400 - i * 20]], i * 16);
+  s.send("touchend", [], 85);
+  const at = s.body.scrollTop;
+  assert.strictEqual(s.frames.length, 1, "a glide starts");
+  s.frames.shift()(100);
+  s.frames.shift()(116);
+  assert.ok(s.body.scrollTop > at, "it moves on");
+  assert.ok(s.send("touchstart", [[200, 300]], 130).prevented);
+  assert.strictEqual(s.frames.length, 0);
+});
+
+test("a finger that rests before lifting does not glide; a pinch is left alone", () => {
+  const s = swipeApp();
+  s.send("touchstart", [[200, 400]], 0);
+  s.send("touchmove", [[200, 380]], 16);
+  s.send("touchmove", [[200, 300]], 32);
+  s.send("touchend", [], 400);
+  assert.strictEqual(s.frames.length, 0);
+  const top = s.body.scrollTop;
+  s.send("touchstart", [[100, 100], [200, 200]], 500);
+  assert.ok(!s.send("touchmove", [[90, 90], [220, 220]], 516).prevented);
+  assert.strictEqual(s.body.scrollTop, top);
+});
+
+test("the swipe handling is for iOS only, and turns the browser's own panning off there", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "static", "styles.css"), "utf8");
+  assert.match(css, /@supports \(-webkit-touch-callout: none\) \{\s*\.kb-back, \.kb-back \* \{ touch-action: pinch-zoom; \}/);
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "breakdown.js"), "utf8");
+  assert.match(src, /CSS\.supports\("-webkit-touch-callout", "none"\)\) wireSwipeScroll\(/);
+});
+
+test("a flick never swallows a tap that has nothing to stop", () => {
+  const flick = (s) => {
+    s.send("touchstart", [[200, 400]], 0);
+    for (let i = 1; i <= 5; i++) s.send("touchmove", [[200, 400 - i * 20]], i * 16);
+    s.send("touchend", [], 85);
+  };
+  const end = swipeApp();
+  end.body.scrollTop = 1500;
+  flick(end);
+  assert.strictEqual(end.frames.length, 0, "no glide at the end of the breakdown");
+  assert.ok(!end.send("touchstart", [[200, 300]], 130).prevented);
+
+  const arriving = swipeApp();
+  flick(arriving);
+  arriving.body.scrollTop = 1500;
+  arriving.frames.shift()(100);
+  assert.strictEqual(arriving.frames.length, 0, "the glide ends where the breakdown does");
+
+  const closing = swipeApp();
+  flick(closing);
+  closing.inBody.yes = false;
+  assert.ok(!closing.send("touchstart", [[200, 300]], 130).prevented, "Close works during a glide");
+});
+
+test("a swipe that starts a little sideways still scrolls when nothing scrolls sideways", () => {
+  for (const narrow of [false, true]) {
+    const s = swipeApp();
+    if (narrow) s.tbl.scrollWidth = 400;
+    s.send("touchstart", [[200, 400]], 0, narrow);
+    s.send("touchmove", [[207, 396]], 16, narrow);
+    s.send("touchmove", [[207, 200]], 32, narrow);
+    assert.strictEqual(s.body.scrollTop, 300, narrow ? "on a table that fits" : "off the tables");
+  }
+});
