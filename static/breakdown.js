@@ -440,9 +440,11 @@ function closeBreakdown() {
   if (body) body.innerHTML = "";
   setPageInert(false);
   let el = kb.opener;
-  if (!el || el.isConnected === false) {
-    // A name in the slim banner comes back by its id; otherwise the row's badge.
-    el = (el && el.id && byId(el.id)) || Array.from(document.querySelectorAll("[data-breakdown]")).find((b) => !String(b.id || "").startsWith("drv-") && /** @type {HTMLElement} */ (b).dataset.breakdown === String(kb.id)) || null;
+  if (!el || el.isConnected === false || el.hidden) {
+    // A name in the slim banner comes back by its id, unless it folded behind
+    // "+N more"; otherwise the row's badge.
+    const twin = el && el.id ? byId(el.id) : null;
+    el = (twin && !twin.hidden && twin) || Array.from(document.querySelectorAll("[data-breakdown]")).find((b) => !String(b.id || "").startsWith("drv-") && /** @type {HTMLElement} */ (b).dataset.breakdown === String(kb.id)) || null;
   }
   kb.opener = null;
   if (el) el.focus();
