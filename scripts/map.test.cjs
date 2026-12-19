@@ -819,6 +819,8 @@ test("a resized map keeps the war framed until the capsuleer moves it", () => {
   assert.strictEqual(p.state.view.scale, scale);
 });
 
+const JITA_WAR = { on: true, mainId: 30000142, jumps: 0, systems: [{ id: 30000142, name: "Jita", security: 0.9 }] };
+
 test("History shows the whole map, and Live frames the war again", () => {
   const p = warMap();
   const whole = p.state.view.scale;
@@ -830,4 +832,15 @@ test("History shows the whole map, and Live frames the war again", () => {
   assert.strictEqual(p.state.view.scale, whole);
   p.ctx.setMapMode("live");
   assert.strictEqual(p.state.view.scale, framed);
+});
+
+test("a war changed in History drops the old area's pings once Live is back", () => {
+  const p = warMap();
+  p.state.hist.resp = { buckets: [] };
+  p.ctx.setMapWar(TAMA_WAR);
+  p.ctx.addMapPing(30002813, false);
+  p.ctx.setMapMode("history");
+  p.ctx.setMapWar(JITA_WAR);
+  p.ctx.setMapMode("live");
+  assert.strictEqual(p.state.pings.length, 0);
 });

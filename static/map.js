@@ -1202,16 +1202,26 @@ function mapWarIds() {
   return mapState.mode === "history" ? null : warIds(mapState.war);
 }
 
-/** Frames the war systems, or the whole map without one (see sizeMapCanvas). */
-function frameMap() {
+/**
+ * showWar applies a changed area to the Live map: pings and cards from outside
+ * it go, and the map frames it, or all of known space once the war is over.
+ */
+function showWar() {
+  const ids = mapWarIds();
+  if (ids) {
+    mapState.pings = mapState.pings.filter((p) => ids.has(p.systemId));
+    for (const card of Array.from(byId("map-cards").children)) {
+      if (!ids.has(Number(/** @type {HTMLElement} */ (card).dataset.system))) card.remove();
+    }
+  }
   mapState.warFly = false;
   mapState.moved = false;
   sizeMapCanvas();
 }
 
 /**
- * setMapWar takes a changed war. A different area drops what is up for systems
- * outside it and moves the map there; ending the war shows the whole map.
+ * setMapWar takes a changed war. A different area is shown at once, or when
+ * Live is back if History is open.
  * @param {War} war
  */
 function setMapWar(war) {
@@ -1223,14 +1233,7 @@ function setMapWar(war) {
     mapState.warFly = true;
     return;
   }
-  const ids = mapWarIds();
-  if (ids) {
-    mapState.pings = mapState.pings.filter((p) => ids.has(p.systemId));
-    for (const card of Array.from(byId("map-cards").children)) {
-      if (!ids.has(Number(/** @type {HTMLElement} */ (card).dataset.system))) card.remove();
-    }
-  }
-  frameMap();
+  showWar();
 }
 
 /** The systems drawn and clickable now. */
@@ -2126,7 +2129,7 @@ function setMapMode(mode) {
   scheduleMapDraw();
   // The bars changed height: the canvas box did too.
   sizeMapCanvas();
-  if (!history && mapState.warFly) frameMap();
+  if (!history && mapState.warFly) showWar();
 }
 
 /** Shows the History filter's corporations and alliances and the Between switch. */
@@ -2388,7 +2391,7 @@ async function loadMapData() {
   fillMapSettings();
   recomputeNear();
   scheduleMapDraw();
-  frameMap();
+  showWar();
   await loadMapHeat();
   openMapStream();
   setInterval(loadMapHeat, HEAT_REFRESH_MS);
