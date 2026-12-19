@@ -1267,7 +1267,7 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .kf .war-bar { border-top: 1px solid var(--line); border-right: 1px solid var(--line); margin-bottom: 10px; }
 .war-bar[hidden] { display: none; }
 .war-bar .map-num input[type="number"] { width: 52px; }
-.war-list-ctl { flex: 1; flex-wrap: wrap; min-width: 0; }
+.war-list-ctl { flex: 1 1 300px; flex-wrap: wrap; min-width: 0; }
 .war-main-chip { padding-right: 8px; border-color: var(--danger-edge); cursor: default; }
 .war-off { margin-left: auto; }
 .map-play-ctl { flex: 1; min-width: min(100%, 420px); }

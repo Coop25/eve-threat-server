@@ -226,6 +226,23 @@ Mark friendlies **blue** so they never raise a verdict, and **watch** known thre
 - **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
 - **When a list changes:** every affected open page reconnects and rescores at once.
 
+### War mode
+
+The Map and Kills pages have a **War mode** button for following one war or
+big fight. Pick the main system and how many jumps around it to include; that
+fills a list you can add systems to or remove them from. Changing the main
+system or the jumps fills the list again. While it is on:
+
+- **Kills:** the totals, charts, hot systems, list and sound cover only the
+  war systems. Your sort and filters still apply on top.
+- **Map:** the Live map moves to the war systems, outlines them and dims the
+  rest. Heat, pings and popups come only from them, and every kill there pops
+  up unless popups are off. History is unchanged.
+
+A war covers up to 20 known-space systems (the kill feed has no wormhole
+kills). It is saved in your browser and shared by both pages; nobody else sees
+it. Totals are still today's, so they start again at 00:00 EVE time.
+
 ### Kiosk mode, tablets and phones
 
 The Scan, Map and Kills pages have a **Kiosk** button (or add `?kiosk` to the

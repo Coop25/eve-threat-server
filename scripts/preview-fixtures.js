@@ -672,6 +672,16 @@
       setTimeout(() => emitAll("card_expired", { system_id: id }), 50);
       return json(204);
     }
+    // A small fake map: the kill feed's systems in a ring with a spur of
+    // filler systems off each, enough to look at heat, popups and war mode.
+    if (method === "GET" && path === "/api/map/systems") return json(200, previewMap());
+    if (method === "GET" && path === "/api/map/heat") {
+      const systems = KF_SYSTEMS.map((s, i) => ({ system_id: s[0], kills: 1 + (i * 5) % 9, ganks: i % 3 }));
+      return json(200, { window: query.get("window"), since: ago("1h"), systems, recent_since: new Date().toISOString(), recent: [] });
+    }
+    if (method === "GET" && (m = /^\/api\/map\/systems\/(\d+)\/kills$/.exec(path))) {
+      return json(200, { kills: killsToday(new Set([Number(m[1])])).kills.slice(0, 25) });
+    }
     // War mode: each fixture system is linked to the next two in KF_SYSTEMS.
     if (method === "GET" && path === "/api/systems/near") {
       const i = KF_SYSTEMS.findIndex((s) => s[0] === Number(query.get("id")));
@@ -779,6 +789,22 @@
     ["Lia Okon", "School of Applied Knowledge", ""], [null, "Snuffed Out", "Snuffed Out"], ["Haulin Hank", "Hank Logistics", ""],
     ["Jax Morrow", "Pandemic Horde Inc.", "Pandemic Horde"], ["Sable Quinn", "Sniggerdly", "Pandemic Legion"],
   ];
+  function previewMap() {
+    const systems = [];
+    const gates = [];
+    KF_SYSTEMS.forEach((s, i) => {
+      const a = (i / KF_SYSTEMS.length) * 2 * Math.PI;
+      systems.push({ id: s[0], name: s[1], security: s[2], region_id: 1, x: 500 + 120 * Math.cos(a), y: 300 + 120 * Math.sin(a) });
+      for (const step of [1, 2]) gates.push([s[0], KF_SYSTEMS[(i + step) % KF_SYSTEMS.length][0]]);
+      for (let j = 0; j < 12; j++) {
+        const id = 30100000 + i * 100 + j;
+        const r = 160 + j * 26;
+        systems.push({ id, name: "F" + i + "-" + j, security: ((i + j) % 10) / 10, region_id: 2, x: 500 + r * Math.cos(a + j * 0.05), y: 300 + r * Math.sin(a + j * 0.05) });
+        gates.push([j ? id - 1 : s[0], id]);
+      }
+    });
+    return { systems, regions: [{ id: 1, name: "Preview Core" }, { id: 2, name: "Preview Rim" }], gates };
+  }
   let kfNextId = 140500000;
   function kfFake(at, seed) {
     const r = (n) => Math.floor((Math.sin(seed * 9301 + n * 49297) * 0.5 + 0.5) * 233280) % 1000 / 1000;
