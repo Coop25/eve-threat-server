@@ -796,7 +796,7 @@ test("a war set up in History leaves that view alone and shows once Live is back
   // opening the war bar takes height from the canvas
   p.box.height = 550;
   p.ctx.sizeMapCanvas();
-  assert.strictEqual(p.state.view.scale, view.scale);
+  assert.ok(p.state.view.scale <= view.scale, "still the whole map");
   p.ctx.setMapMode("live");
   assert.ok(p.state.view.scale > view.scale);
 });
@@ -817,4 +817,17 @@ test("a resized map keeps the war framed until the capsuleer moves it", () => {
   Object.assign(p.box, { width: 400, height: 320 });
   p.ctx.sizeMapCanvas();
   assert.strictEqual(p.state.view.scale, scale);
+});
+
+test("History shows the whole map, and Live frames the war again", () => {
+  const p = warMap();
+  const whole = p.state.view.scale;
+  p.state.hist.resp = { buckets: [] };
+  p.ctx.setMapWar(TAMA_WAR);
+  const framed = p.state.view.scale;
+  assert.ok(framed > whole);
+  p.ctx.setMapMode("history");
+  assert.strictEqual(p.state.view.scale, whole);
+  p.ctx.setMapMode("live");
+  assert.strictEqual(p.state.view.scale, framed);
 });

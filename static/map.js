@@ -1202,7 +1202,7 @@ function mapWarIds() {
   return mapState.mode === "history" ? null : warIds(mapState.war);
 }
 
-/** Frames the war systems, or the whole map without a war (see sizeMapCanvas). */
+/** Frames the war systems, or the whole map without one (see sizeMapCanvas). */
 function frameMap() {
   mapState.warFly = false;
   mapState.moved = false;
@@ -1221,7 +1221,6 @@ function setMapWar(war) {
   scheduleMapDraw();
   if (mapState.mode === "history") {
     mapState.warFly = true;
-    mapState.moved = true; // a resize must not frame the war in History
     return;
   }
   const ids = mapWarIds();
@@ -1540,7 +1539,7 @@ function sizeMapCanvas() {
   if (mapState.view && !mapState.moved) {
     mapState.view = makeView(knownSpace(mapState.systems), w, h);
     mapState.fit = mapState.view.scale;
-    const systems = [...(warIds(mapState.war) || [])].map((id) => mapState.sysById.get(id)).filter(Boolean);
+    const systems = [...(mapWarIds() || [])].map((id) => mapState.sysById.get(id)).filter(Boolean);
     mapState.view = warView(mapState.view, systems, w, h, mapState.fit);
   } else if (mapState.view) {
     mapState.view = { ...mapState.view, ox: mapState.view.ox + (w - mapState.width) / 2, oy: mapState.view.oy + (h - mapState.height) / 2 };
