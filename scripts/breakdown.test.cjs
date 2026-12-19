@@ -490,7 +490,8 @@ function swipeApp() {
   const ctx = loadApp();
   const on = {};
   const back = { addEventListener: (type, fn, opts) => { on[type] = { fn, opts }; } };
-  const body = { scrollTop: 100, scrollHeight: 2000, clientHeight: 500 };
+  const body = { scrollTop: 100, scrollHeight: 2000, clientHeight: 500, contains: () => inBody.yes };
+  const inBody = { yes: true };
   const tbl = { scrollLeft: 50, scrollWidth: 820, clientWidth: 400 };
   const frames = [];
   ctx.requestAnimationFrame = (fn) => frames.push(fn);
@@ -506,7 +507,7 @@ function swipeApp() {
     on[type].fn(e);
     return e;
   };
-  return { on, body, tbl, frames, send };
+  return { on, body, tbl, frames, send, inBody };
 }
 
 test("a swipe anywhere on the open breakdown scrolls it and never reaches the page", () => {
@@ -560,4 +561,28 @@ test("the swipe handling is for iOS only, and turns the browser's own panning of
   assert.match(css, /@supports \(-webkit-touch-callout: none\) \{\s*\.kb-back, \.kb-back \* \{ touch-action: pinch-zoom; \}/);
   const src = fs.readFileSync(path.join(__dirname, "..", "static", "breakdown.js"), "utf8");
   assert.match(src, /CSS\.supports\("-webkit-touch-callout", "none"\)\) wireSwipeScroll\(/);
+});
+
+test("a flick never swallows a tap that has nothing to stop", () => {
+  const flick = (s) => {
+    s.send("touchstart", [[200, 400]], 0);
+    for (let i = 1; i <= 5; i++) s.send("touchmove", [[200, 400 - i * 20]], i * 16);
+    s.send("touchend", [], 85);
+  };
+  const end = swipeApp();
+  end.body.scrollTop = 1500;
+  flick(end);
+  assert.strictEqual(end.frames.length, 0, "no glide at the end of the breakdown");
+  assert.ok(!end.send("touchstart", [[200, 300]], 130).prevented);
+
+  const arriving = swipeApp();
+  flick(arriving);
+  arriving.body.scrollTop = 1500;
+  arriving.frames.shift()(100);
+  assert.strictEqual(arriving.frames.length, 0, "the glide ends where the breakdown does");
+
+  const closing = swipeApp();
+  flick(closing);
+  closing.inBody.yes = false;
+  assert.ok(!closing.send("touchstart", [[200, 300]], 130).prevented, "Close works during a glide");
 });

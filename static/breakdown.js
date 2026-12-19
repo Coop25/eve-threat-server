@@ -522,6 +522,12 @@ function wireSwipeScroll(back, body) {
     if (axis === "y") body.scrollTop += d;
     else if (table) table.scrollLeft += d;
   };
+  /** Whether that box has room left in the direction of d. @param {"x" | "y"} axis @param {any} table @param {number} d */
+  const canScroll = (axis, table, d) => {
+    const at = axis === "y" ? body.scrollTop : table ? table.scrollLeft : 0;
+    const max = axis === "y" ? body.scrollHeight - body.clientHeight : table ? table.scrollWidth - table.clientWidth : 0;
+    return d > 0 ? at < max - 1 : at > 0;
+  };
   const stopGlide = () => {
     const gliding = frame !== 0;
     if (gliding) cancelAnimationFrame(frame);
@@ -530,10 +536,10 @@ function wireSwipeScroll(back, body) {
   };
 
   back.addEventListener("touchstart", (e) => {
-    // Touching a glide stops it, and must not also open the kill under the finger.
-    if (stopGlide() && e.cancelable) e.preventDefault();
     const p = e.touches[0];
     const target = /** @type {any} */ (e.target);
+    // Touching a glide stops it, and must not also open the kill under the finger. Close still works.
+    if (stopGlide() && e.cancelable && body.contains(target)) e.preventDefault();
     swipe = e.touches.length === 1
       ? { x: p.clientX, y: p.clientY, t: e.timeStamp, v: 0, axis: "", table: target && target.closest ? target.closest(".kb-tbl") : null }
       : null;
@@ -564,7 +570,7 @@ function wireSwipeScroll(back, body) {
   back.addEventListener("touchend", (e) => {
     const s = swipe;
     swipe = null;
-    if (!s || !s.axis || e.timeStamp - s.t > GLIDE_REST_MS || Math.abs(s.v) < GLIDE_MIN) return;
+    if (!s || !s.axis || e.timeStamp - s.t > GLIDE_REST_MS || Math.abs(s.v) < GLIDE_MIN || !canScroll(s.axis, s.table, s.v)) return;
     const axis = s.axis;
     let v = s.v;
     let last = 0;
@@ -574,7 +580,7 @@ function wireSwipeScroll(back, body) {
       last = now;
       scrollBy(axis, s.table, v * dt);
       v *= Math.exp(-dt / GLIDE_FADE_MS);
-      frame = kb.open && Math.abs(v) >= GLIDE_MIN ? requestAnimationFrame(step) : 0;
+      frame = kb.open && Math.abs(v) >= GLIDE_MIN && canScroll(axis, s.table, v) ? requestAnimationFrame(step) : 0;
     };
     frame = requestAnimationFrame(step);
   });
