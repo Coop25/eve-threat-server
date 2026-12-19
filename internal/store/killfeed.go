@@ -15,6 +15,12 @@ import (
 // publishes.
 const feedKillFilter = mapKillFilter + ` AND solar_system_id < 31000000`
 
+// feedSystemsFilter narrows the feed to the systems in the query parameter
+// it names (an int array); NULL, a nil slice, means every system.
+func feedSystemsFilter(param string) string {
+	return ` AND (` + param + `::int[] IS NULL OR solar_system_id = ANY(` + param + `))`
+}
+
 // HourStat is one hour's kill count and ISK destroyed.
 type HourStat struct {
 	Kills int
@@ -39,16 +45,17 @@ type KillDayStats struct {
 
 // KillDayStats totals the feed's kills in the 24 hours from dayStart (a UTC
 // midnight): kills, ganks and ISK, per UTC hour, and the topGroups ship groups
-// lost most (by count, then name).
-func (s *Store) KillDayStats(ctx context.Context, dayStart time.Time, topGroups int) (KillDayStats, error) {
+// lost most (by count, then name). systems narrows it to those systems; nil
+// means all.
+func (s *Store) KillDayStats(ctx context.Context, dayStart time.Time, topGroups int, systems []int32) (KillDayStats, error) {
 	var out KillDayStats
 	dayEnd := dayStart.Add(24 * time.Hour)
 	rows, err := s.pool.Query(ctx, `
 		SELECT extract(hour FROM killmail_time AT TIME ZONE 'UTC')::int, count(*),
 		       count(*) FILTER (WHERE 'ganked' = ANY(labels)), coalesce(sum(total_value), 0)
 		  FROM killmails
-		 WHERE killmail_time >= $1 AND killmail_time < $2 AND `+feedKillFilter+`
-		 GROUP BY 1`, dayStart, dayEnd)
+		 WHERE killmail_time >= $1 AND killmail_time < $2 AND `+feedKillFilter+feedSystemsFilter("$3")+`
+		 GROUP BY 1`, dayStart, dayEnd, systems)
 	if err != nil {
 		return out, fmt.Errorf("kill day hours: %w", err)
 	}
@@ -75,8 +82,8 @@ func (s *Store) KillDayStats(ctx context.Context, dayStart time.Time, topGroups 
 	rows, err = s.pool.Query(ctx, `
 		SELECT coalesce(t.group_name, '') AS g, count(*) AS n
 		  FROM killmails k LEFT JOIN ship_types t ON t.type_id = k.victim_ship_type_id
-		 WHERE k.killmail_time >= $1 AND k.killmail_time < $2 AND `+feedKillFilter+`
-		 GROUP BY g ORDER BY n DESC, g LIMIT $3`, dayStart, dayEnd, topGroups)
+		 WHERE k.killmail_time >= $1 AND k.killmail_time < $2 AND `+feedKillFilter+feedSystemsFilter("$4")+`
+		 GROUP BY g ORDER BY n DESC, g LIMIT $3`, dayStart, dayEnd, topGroups, systems)
 	if err != nil {
 		return out, fmt.Errorf("kill day groups: %w", err)
 	}
@@ -108,11 +115,11 @@ func scanFeedKill(row pgx.Row) (killmail.Killmail, error) {
 }
 
 // FeedKills returns the newest feed kills since the given time, at most
-// limit, with their player attackers.
-func (s *Store) FeedKills(ctx context.Context, since time.Time, limit int) ([]killmail.Killmail, error) {
+// limit, with their player attackers, in systems (nil means all).
+func (s *Store) FeedKills(ctx context.Context, since time.Time, limit int, systems []int32) ([]killmail.Killmail, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+feedKillColumns+` FROM killmails
-		 WHERE killmail_time >= $1 AND `+feedKillFilter+`
-		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $2`, since, limit)
+		 WHERE killmail_time >= $1 AND `+feedKillFilter+feedSystemsFilter("$3")+`
+		 ORDER BY killmail_time DESC, killmail_id DESC LIMIT $2`, since, limit, systems)
 	if err != nil {
 		return nil, fmt.Errorf("feed kills: %w", err)
 	}
@@ -168,11 +175,12 @@ func (s *Store) feedAttackers(ctx context.Context, kms []killmail.Killmail) erro
 }
 
 // BiggestKill returns the most valuable feed kill in the 24 hours from
-// dayStart, with its player attackers, or nil when there is none.
-func (s *Store) BiggestKill(ctx context.Context, dayStart time.Time) (*killmail.Killmail, error) {
+// dayStart, with its player attackers, or nil when there is none. systems
+// narrows it to those systems; nil means all.
+func (s *Store) BiggestKill(ctx context.Context, dayStart time.Time, systems []int32) (*killmail.Killmail, error) {
 	km, err := scanFeedKill(s.pool.QueryRow(ctx, `SELECT `+feedKillColumns+` FROM killmails
-		 WHERE killmail_time >= $1 AND killmail_time < $2 AND `+feedKillFilter+`
-		 ORDER BY total_value DESC, killmail_id LIMIT 1`, dayStart, dayStart.Add(24*time.Hour)))
+		 WHERE killmail_time >= $1 AND killmail_time < $2 AND `+feedKillFilter+feedSystemsFilter("$3")+`
+		 ORDER BY total_value DESC, killmail_id LIMIT 1`, dayStart, dayStart.Add(24*time.Hour), systems))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -196,13 +204,14 @@ type FeedRecentKill struct {
 	Group  string
 }
 
-// FeedRecent lists the feed kills since the given time, oldest first.
-func (s *Store) FeedRecent(ctx context.Context, since time.Time) ([]FeedRecentKill, error) {
+// FeedRecent lists the feed kills since the given time in systems (nil means
+// all), oldest first.
+func (s *Store) FeedRecent(ctx context.Context, since time.Time, systems []int32) ([]FeedRecentKill, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT k.killmail_id, k.killmail_time, k.total_value, 'ganked' = ANY(k.labels), coalesce(t.group_name, '')
 		  FROM killmails k LEFT JOIN ship_types t ON t.type_id = k.victim_ship_type_id
-		 WHERE k.killmail_time >= $1 AND `+feedKillFilter+`
-		 ORDER BY k.killmail_time, k.killmail_id`, since)
+		 WHERE k.killmail_time >= $1 AND `+feedKillFilter+feedSystemsFilter("$2")+`
+		 ORDER BY k.killmail_time, k.killmail_id`, since, systems)
 	if err != nil {
 		return nil, fmt.Errorf("feed recent: %w", err)
 	}

@@ -105,12 +105,13 @@ type MapStore interface {
 	StaticBuild(ctx context.Context) (string, error)
 }
 
-// KillsStore is the slice of the store the kill feed routes need.
+// KillsStore is the slice of the store the kill feed routes need. systems
+// narrows each to those systems; nil means all.
 type KillsStore interface {
-	KillDayStats(ctx context.Context, dayStart time.Time, topGroups int) (store.KillDayStats, error)
-	FeedKills(ctx context.Context, since time.Time, limit int) ([]killmail.Killmail, error)
-	BiggestKill(ctx context.Context, dayStart time.Time) (*killmail.Killmail, error)
-	FeedRecent(ctx context.Context, since time.Time) ([]store.FeedRecentKill, error)
+	KillDayStats(ctx context.Context, dayStart time.Time, topGroups int, systems []int32) (store.KillDayStats, error)
+	FeedKills(ctx context.Context, since time.Time, limit int, systems []int32) ([]killmail.Killmail, error)
+	BiggestKill(ctx context.Context, dayStart time.Time, systems []int32) (*killmail.Killmail, error)
+	FeedRecent(ctx context.Context, since time.Time, systems []int32) ([]store.FeedRecentKill, error)
 }
 
 // NameSource is the server's stored names by kind and ID; *store.Store
@@ -142,6 +143,8 @@ type SystemIndex interface {
 	SystemByName(name string) (int32, bool)
 	SystemName(id int32) string
 	SearchSystems(q string, limit int) []staticdata.SystemMatch
+	SystemSecurity(id int32) (float64, bool)
+	JumpsWithin(from int32, max int) map[int32]int
 }
 
 const defaultCardTTL = 15 * time.Minute
@@ -222,6 +225,7 @@ func (s *Server) routeLive() {
 	s.mux.Handle("GET /api/stream", s.withHubEpoch(lookup(s.handleStream)))
 	s.mux.Handle("POST /api/scans", lookup(s.handlePostScan))
 	s.mux.Handle("GET /api/systems", lookup(s.handleSystems))
+	s.mux.Handle("GET /api/systems/near", lookup(s.handleSystemsNear))
 	if s.deps.Breakdowns != nil {
 		s.mux.Handle("GET /api/capsuleers/{id}/breakdown", lookup(s.handleBreakdown))
 	}
