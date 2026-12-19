@@ -1227,8 +1227,8 @@ function showWar() {
 function setMapWar(war) {
   const same = warKey(war) === warKey(mapState.war);
   mapState.war = war;
+  scheduleMapDraw(); // even for the same area: the main system may differ
   if (same) return;
-  scheduleMapDraw();
   if (mapState.mode === "history") {
     mapState.warFly = true;
     return;

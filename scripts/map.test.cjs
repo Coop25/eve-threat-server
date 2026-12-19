@@ -844,3 +844,12 @@ test("a war changed in History drops the old area's pings once Live is back", ()
   p.ctx.setMapMode("live");
   assert.strictEqual(p.state.pings.length, 0);
 });
+
+test("a new main system in the same area redraws the map", () => {
+  const p = warMap();
+  const both = [...TAMA_WAR.systems, ...JITA_WAR.systems];
+  p.ctx.setMapWar({ ...TAMA_WAR, systems: both });
+  p.state.layerDirty = false;
+  p.ctx.setMapWar({ ...JITA_WAR, systems: both });
+  assert.strictEqual(p.state.layerDirty, true);
+});
