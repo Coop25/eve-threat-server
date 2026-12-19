@@ -249,6 +249,16 @@ test("turning war mode off while a system is being added stays off", async () =>
   assert.strictEqual(b.changes.at(-1).on, false);
 });
 
+test("a system being added never lands in a war around another main system", async () => {
+  const b = mountBar(war({ systems: [TAMA] }));
+  addSys(b, "Kedama");
+  b.win.storage({ key: "war-mode", newValue: JSON.stringify({ on: true, mainId: NOUR.id, jumps: 1, systems: [NOUR] }) });
+  b.calls[0].answer([KEDAMA]);
+  await tick();
+  assert.deepStrictEqual(b.changes.at(-1).systems, [NOUR]);
+  assert.strictEqual(b.changes.length, 1);
+});
+
 test("more than 20 in range is said", async () => {
   const b = mountBar(war());
   setJumps(b, 5);

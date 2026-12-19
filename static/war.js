@@ -211,8 +211,10 @@ function mountWarBar(onChange) {
   const addByName = async () => {
     const name = add.value.trim();
     if (!name) return;
+    const forMain = war.mainId;
     try {
       const sys = await lookup(name);
+      if (war.mainId !== forMain) return; // it was meant for another war
       const r = warAdd(war, sys); // the war as it is now, not before the lookup
       if (add.value.trim() === name) add.value = "";
       if (r.error) notify(r.error, true);
