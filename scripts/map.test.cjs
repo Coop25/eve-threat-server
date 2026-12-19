@@ -793,6 +793,10 @@ test("a war set up in History leaves that view alone and shows once Live is back
   const view = p.state.view;
   p.ctx.setMapWar(TAMA_WAR);
   assert.strictEqual(p.state.view, view);
+  // opening the war bar takes height from the canvas
+  p.box.height = 550;
+  p.ctx.sizeMapCanvas();
+  assert.strictEqual(p.state.view.scale, view.scale);
   p.ctx.setMapMode("live");
   assert.ok(p.state.view.scale > view.scale);
 });

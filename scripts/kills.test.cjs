@@ -478,3 +478,32 @@ test("until totals load, or when they can't, the tiles say nothing rather than 0
   for (const id of ["kf-kills", "kf-isk", "kf-big", "kf-hour"]) assert.strictEqual(p.el(id).textContent, "\u2013", id);
   for (const id of ["kf-ganks", "kf-avg", "kf-big-sub", "kf-hour-isk"]) assert.strictEqual(p.el(id).textContent, "", id);
 });
+
+test("charts and hot systems don't claim there are no kills while totals are missing", async () => {
+  const p = warPage();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  p.totals()[0].answer({ error: "boom" }, 500);
+  await tick();
+  assert.ok(p.el("kf-groups").innerHTML.includes("Loading"), p.el("kf-groups").innerHTML);
+  assert.ok(p.el("kf-hot-list").innerHTML.includes("Loading"), p.el("kf-hot-list").innerHTML);
+  void p.ctx.kfLoadToday();
+  p.totals()[1].answer(warToday(0));
+  await tick();
+  assert.ok(p.el("kf-groups").innerHTML.includes("No losses yet today."));
+  assert.ok(p.el("kf-hot-list").innerHTML.includes("Quiet"));
+});
+
+test("the hour tooltip says nothing until totals load", () => {
+  const p = warPage();
+  const on = {};
+  p.el("kf-hours").addEventListener = (t, fn) => (on[t] = fn);
+  p.ctx.kfWireHoursTip();
+  const bar = { getAttribute: () => "3" };
+  const over = () => on.pointermove({ target: { closest: () => bar }, clientX: 0, clientY: 0 });
+  p.el("kf-hours-tip").style = {};
+  over();
+  assert.strictEqual(p.el("kf-hours-tip").hidden, true);
+  p.ctx.kfSeed(p.kf.state, warToday(3), Date.now());
+  over();
+  assert.strictEqual(p.el("kf-hours-tip").hidden, false);
+});

@@ -228,6 +228,27 @@ test("turning war mode off during a fill stays off", async () => {
   assert.strictEqual(b.changes.at(-1).on, false);
 });
 
+const addSys = (b, name) => { b.el("war-add").value = name; b.el("war-add").on.change({}); };
+
+test("two systems added quickly are both kept", async () => {
+  const b = mountBar(war({ systems: [TAMA] }));
+  addSys(b, "Kedama");
+  addSys(b, "Nourvukaiken");
+  b.calls[0].answer([KEDAMA]);
+  b.calls[1].answer([NOUR]);
+  await tick();
+  assert.deepStrictEqual(b.changes.at(-1).systems, [TAMA, KEDAMA, NOUR]);
+});
+
+test("turning war mode off while a system is being added stays off", async () => {
+  const b = mountBar(war({ systems: [TAMA] }));
+  addSys(b, "Kedama");
+  b.el("war-off").on.click({});
+  b.calls[0].answer([KEDAMA]);
+  await tick();
+  assert.strictEqual(b.changes.at(-1).on, false);
+});
+
 test("more than 20 in range is said", async () => {
   const b = mountBar(war());
   setJumps(b, 5);

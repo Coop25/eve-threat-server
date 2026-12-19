@@ -1221,6 +1221,7 @@ function setMapWar(war) {
   scheduleMapDraw();
   if (mapState.mode === "history") {
     mapState.warFly = true;
+    mapState.moved = true; // a resize must not frame the war in History
     return;
   }
   const ids = mapWarIds();

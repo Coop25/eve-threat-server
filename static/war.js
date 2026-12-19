@@ -212,7 +212,8 @@ function mountWarBar(onChange) {
     const name = add.value.trim();
     if (!name) return;
     try {
-      const r = warAdd(war, await lookup(name));
+      const sys = await lookup(name);
+      const r = warAdd(war, sys); // the war as it is now, not before the lookup
       if (add.value.trim() === name) add.value = "";
       if (r.error) notify(r.error, true);
       else if (r.war !== war) change(r.war);

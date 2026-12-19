@@ -688,7 +688,7 @@ function kfRenderCharts() {
   const s = kf.state;
   const box = byId("kf-hours");
   box.innerHTML = kfHoursSvg(s.hours, box.clientWidth, new Date().getUTCHours());
-  byId("kf-groups").innerHTML = kfGroupsHtml(kfTopGroups(s, KF_TOP_GROUPS));
+  byId("kf-groups").innerHTML = !s.seeded ? `<p class="kf-empty">Loading…</p>` : kfGroupsHtml(kfTopGroups(s, KF_TOP_GROUPS));
 }
 
 function kfRenderList() {
@@ -718,6 +718,10 @@ function kfListFilter() {
 }
 
 function kfRenderHot() {
+  if (!kf.state.seeded) {
+    byId("kf-hot-list").innerHTML = `<span class="kf-hot-none">Loading…</span>`;
+    return;
+  }
   const hot = kfHotSystems(kf.state.kills, Date.now());
   // Keep a picked system in the strip while it is picked, even once it cools.
   if (kf.system && !hot.some((h) => h.system_id === kf.system)) {
@@ -963,7 +967,7 @@ function kfWireHoursTip() {
   // Pointer events: a finger tap or drag over the bars shows the tip too.
   const onPointer = (/** @type {PointerEvent} */ e) => {
     const hit = /** @type {Element} */ (e.target).closest && /** @type {Element} */ (e.target).closest(".kf-hit");
-    if (!hit) {
+    if (!hit || !kf.state.seeded) {
       tip.hidden = true;
       return;
     }
