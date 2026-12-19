@@ -586,3 +586,14 @@ test("a flick never swallows a tap that has nothing to stop", () => {
   closing.inBody.yes = false;
   assert.ok(!closing.send("touchstart", [[200, 300]], 130).prevented, "Close works during a glide");
 });
+
+test("a swipe that starts a little sideways still scrolls when nothing scrolls sideways", () => {
+  for (const narrow of [false, true]) {
+    const s = swipeApp();
+    if (narrow) s.tbl.scrollWidth = 400;
+    s.send("touchstart", [[200, 400]], 0, narrow);
+    s.send("touchmove", [[207, 396]], 16, narrow);
+    s.send("touchmove", [[207, 200]], 32, narrow);
+    assert.strictEqual(s.body.scrollTop, 300, narrow ? "on a table that fits" : "off the tables");
+  }
+});

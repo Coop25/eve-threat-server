@@ -556,8 +556,11 @@ function wireSwipeScroll(back, body) {
     const dx = swipe.x - p.clientX;
     const dy = swipe.y - p.clientY;
     if (!swipe.axis) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_SLOP) return;
-      swipe.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+      // Sideways only where a table can move; elsewhere wait for the up or down part.
+      const wide = swipe.table && swipe.table.scrollWidth > swipe.table.clientWidth;
+      const ax = wide ? Math.abs(dx) : 0;
+      if (Math.max(ax, Math.abs(dy)) < SWIPE_SLOP) return;
+      swipe.axis = ax > Math.abs(dy) ? "x" : "y";
     }
     const d = swipe.axis === "y" ? dy : dx;
     scrollBy(swipe.axis, swipe.table, d);
