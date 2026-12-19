@@ -675,3 +675,13 @@ function labelInfo(label) {
   }
   return { text: String(label), desc: "zKillboard label “" + label + "”" };
 }
+
+/**
+ * pickedSuggestion says whether an input event came from choosing a datalist
+ * option: Chromium fires only "input" (insertReplacementText) then, and
+ * "change" not until the box loses focus; Firefox fires a plain Event.
+ * @param {Event} e
+ */
+function pickedSuggestion(e) {
+  return typeof InputEvent === "undefined" || !(e instanceof InputEvent) || e.inputType === "insertReplacementText";
+}

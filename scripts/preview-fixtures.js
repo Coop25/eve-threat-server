@@ -637,7 +637,10 @@
       if (method === "PUT") settings = Object.assign({}, settings, body);
       return json(200, settings);
     }
-    if (method === "GET" && path === "/api/kills/today") return json(200, killsToday());
+    if (method === "GET" && path === "/api/kills/today") {
+      const only = query.get("systems");
+      return json(200, killsToday(only ? new Set(only.split(",").map(Number)) : null));
+    }
     if (method === "GET" && path === "/api/standings") return json(200, {
       server: [{ kind: "alliance", id: 99000007, name: "Pandemic Legion", standing: "watch", level: "high", note: "Hunts Uedama", created_at: new Date().toISOString() }],
       personal: [{ kind: "character", id: 91234567, name: "Kael Drift", standing: "watch", level: "caution", note: "", created_at: new Date().toISOString() }],
@@ -669,10 +672,19 @@
       setTimeout(() => emitAll("card_expired", { system_id: id }), 50);
       return json(204);
     }
+    // War mode: each fixture system is linked to the next two in KF_SYSTEMS.
+    if (method === "GET" && path === "/api/systems/near") {
+      const i = KF_SYSTEMS.findIndex((s) => s[0] === Number(query.get("id")));
+      if (i < 0) return json(404, { error: "unknown system" });
+      const jumps = Number(query.get("jumps") || 1);
+      const systems = KF_SYSTEMS.map((s, j) => ({ id: s[0], name: s[1], security: s[2], jumps: Math.ceil(((j - i + KF_SYSTEMS.length) % KF_SYSTEMS.length) / 2) }))
+        .filter((s) => s.jumps <= jumps).sort((a, b) => a.jumps - b.jumps || a.name.localeCompare(b.name));
+      return json(200, { systems, truncated: false });
+    }
     if (method === "GET" && path === "/api/systems") {
       const q = (query.get("q") || "").toLowerCase();
-      const all = SYSTEMS.map((s) => ({ id: s.id, name: s.name, security: s.security }))
-        .concat([{ id: 30000142, name: "Jita", security: 0.9 }, { id: 30000144, name: "Perimeter", security: 1.0 }]);
+      const all = SYSTEMS.map((s) => ({ id: s.id, name: s.name, security: s.security })).concat([{ id: 30000144, name: "Perimeter", security: 1.0 }]);
+      for (const [id, name, security] of KF_SYSTEMS) if (!all.some((s) => s.name === name)) all.push({ id, name, security });
       const prefix = all.filter((s) => s.name.toLowerCase().startsWith(q));
       const contains = all.filter((s) => !prefix.includes(s) && s.name.toLowerCase().includes(q));
       return json(200, prefix.concat(contains).slice(0, 10));
@@ -790,7 +802,8 @@
       attacker_ids: r(12) < 0.1 ? [91234567, 98000042] : [],
     };
   }
-  function killsToday() {
+  /** @param only a Set of war systems: real totals of the fake kills there; null for all of New Eden */
+  function killsToday(only) {
     const now = Date.now();
     const day = Math.floor(now / 86400000) * 86400000;
     const hours = Array.from({ length: 24 }, () => ({ kills: 0, isk: 0 }));
@@ -799,7 +812,8 @@
       for (let i = 0; i < 400; i++) {
         const at = now - i * 47000;
         if (at < day) break;
-        kills.push(kfFake(at, i + 1));
+        const k = kfFake(at, i + 1);
+        if (!only || only.has(k.system_id)) kills.push(k);
       }
       const nowH = new Date(now).getUTCHours();
       const shape = [620, 480, 410, 380, 350, 440, 580, 710, 830, 960, 1040, 1180, 1310, 1490, 1660, 1580, 1410, 1370, 1290, 1150, 990, 880, 760, 690];
@@ -812,6 +826,25 @@
     const biggest = EMPTY ? null : Object.assign(kfFake(day + 14 * 3600000 + 22 * 60000, 77), { total_value: 78.4e9, attacker_count: 212, system_id: 30004759, system_name: "1DQ1-A", system_security: -0.4, region_name: "Delve" });
     if (biggest) Object.assign(biggest.victim, { ship_name: "Nyx", ship_group: "Supercarrier", ship_type_id: 23913 });
     const recentSince = Math.max(day, now - 3600000);
+    const recent = kills.filter((k) => Date.parse(k.time) >= recentSince).map((k) => ({ killmail_id: k.killmail_id, time: k.time, total_value: k.total_value, ganked: k.ganked, ship_group: k.victim.ship_group }));
+    if (only) {
+      const warHours = hours.map(() => ({ kills: 0, isk: 0 }));
+      const groups = new Map();
+      for (const k of kills) {
+        const h = warHours[new Date(k.time).getUTCHours()];
+        h.kills++;
+        h.isk += k.total_value;
+        groups.set(k.victim.ship_group, (groups.get(k.victim.ship_group) || 0) + 1);
+      }
+      return {
+        day_start: new Date(day).toISOString(),
+        totals: { kills: kills.length, ganks: kills.filter((k) => k.ganked).length, isk: kills.reduce((a, k) => a + k.total_value, 0) },
+        hours: warHours,
+        groups: [...groups].map(([name, n]) => ({ name, kills: n })).sort((a, b) => b.kills - a.kills).slice(0, 6),
+        biggest: kills.reduce((a, k) => (!a || k.total_value > a.total_value ? k : a), null),
+        kills, recent_since: new Date(recentSince).toISOString(), recent,
+      };
+    }
     return {
       day_start: new Date(day).toISOString(),
       totals: { kills: tot.kills, ganks: Math.round(tot.kills * 0.043), isk: tot.isk },
@@ -820,7 +853,7 @@
       biggest,
       kills: kills.slice(0, 300),
       recent_since: new Date(recentSince).toISOString(),
-      recent: kills.filter((k) => Date.parse(k.time) >= recentSince).map((k) => ({ killmail_id: k.killmail_id, time: k.time, total_value: k.total_value, ganked: k.ganked, ship_group: k.victim.ship_group })),
+      recent,
     };
   }
   function streamKills(es) {

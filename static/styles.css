@@ -1261,6 +1261,15 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .map-who .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .map-who .x { padding: 0 4px; color: var(--muted); }
 .map-who:hover .x, .map-who:focus-visible .x { color: var(--text); }
+/* war mode (war.js), on the Map and Kills pages */
+.war-btn[aria-pressed="true"] { color: var(--text); background: var(--accent-tint); border-color: var(--accent); }
+.war-bar { border-left: 4px solid var(--danger-edge); }
+.kf .war-bar { border-top: 1px solid var(--line); border-right: 1px solid var(--line); margin-bottom: 10px; }
+.war-bar[hidden] { display: none; }
+.war-bar .map-num input[type="number"] { width: 52px; }
+.war-list-ctl { flex: 1; flex-wrap: wrap; min-width: 0; }
+.war-main-chip { padding-right: 8px; border-color: var(--danger-edge); cursor: default; }
+.war-off { margin-left: auto; }
 .map-play-ctl { flex: 1; min-width: min(100%, 420px); }
 .map-play { min-width: 74px; }
 .map-slider { flex: 1; min-width: 120px; accent-color: var(--accent); }
@@ -1593,6 +1602,7 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .btn, .btn-sm, .tabs a, .col-toggle, .kf-fold { min-height: 44px; }
   .seg span { display: flex; align-items: center; justify-content: center; min-height: 42px; }
   .chip span { min-height: 44px; }
+  .war-bar .map-who { min-height: 44px; }
   .map-panel-x, .kb-x, .da-x, .col-toggle { min-width: 44px; min-height: 44px; }
   .b-toggle { width: 44px; height: 44px; }
   .banner:not(.slim) .b-headline { padding-right: 44px; }

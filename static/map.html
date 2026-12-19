@@ -77,6 +77,7 @@
       <button type="button" class="btn btn-sm" id="map-near-go" title="Show the Near system on the map">Locate</button>
     </div>
     <span class="live map-live" id="map-live" hidden>Live</span>
+    <button type="button" class="btn btn-sm war-btn" id="war-btn" aria-pressed="false" title="Watch one system and a few around it: the feed, its totals and the map show only those">War mode</button>
     <button type="button" class="btn btn-sm kiosk-btn" id="kiosk-btn" title="Full screen, no account controls: for a tablet beside your monitor">Kiosk</button>
   </form>
   <div class="map-bar map-hist" id="map-hist" role="group" aria-label="History" hidden>
@@ -111,6 +112,22 @@
     </div>
   </div>
 
+  <form class="map-bar war-bar" id="war-bar" autocomplete="off" aria-label="War mode" hidden>
+    <div class="map-ctl">
+      <label class="lbl" for="war-main">War in</label>
+      <input id="war-main" class="map-near" type="text" list="war-main-options" placeholder="main system…" autocomplete="off">
+      <datalist id="war-main-options"></datalist>
+      <label class="lbl" for="war-jumps">within</label>
+      <span class="map-num"><input id="war-jumps" type="number" min="0" max="5" step="1" inputmode="numeric" title="Changing this refills the list"><span aria-hidden="true">jumps</span></span>
+    </div>
+    <div class="map-ctl war-list-ctl">
+      <span class="map-who-list" id="war-list" role="group" aria-label="War systems"></span>
+      <span id="war-add-ctl" hidden><input id="war-add" class="map-near" type="text" list="war-add-options" placeholder="add a system…" autocomplete="off" aria-label="Add a system to the war"></span>
+      <datalist id="war-add-options"></datalist>
+    </div>
+    <button type="button" class="btn btn-sm war-off" id="war-off">Turn off</button>
+  </form>
+
   <main class="map-main">
     <div class="map-zoom" role="group" aria-label="Zoom">
       <button type="button" class="btn" id="map-zoom-in" aria-label="Zoom in">+</button>
@@ -134,6 +151,7 @@
 
   <p id="notice" class="toast" role="status" aria-live="polite" hidden></p>
   <script src="/static/common.js"></script>
+  <script src="/static/war.js"></script>
   <script src="/static/map.js"></script>
 </body>
 </html>
