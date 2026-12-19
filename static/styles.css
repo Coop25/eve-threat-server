@@ -718,6 +718,12 @@ button.lvl:hover { filter: brightness(1.2); text-decoration: underline; text-und
 /* The page behind must not scroll: a swipe on the backdrop, on a short breakdown or
    past the end of a long one would otherwise move it instead (setPageInert). */
 html.kb-open { overflow: hidden; }
+/* iOS may still give the swipe to the page, so there wireSwipeScroll (breakdown.js)
+   scrolls the breakdown and the browser's own panning is off. Only iOS supports
+   -webkit-touch-callout. */
+@supports (-webkit-touch-callout: none) {
+  .kb-back, .kb-back * { touch-action: pinch-zoom; }
+}
 .kb {
   position: relative; display: flex; flex-direction: column; width: min(1080px, 100%); max-height: 100%; min-height: 0;
   background: var(--panel); border: 1px solid var(--line-2); border-top: 3px solid var(--accent);
