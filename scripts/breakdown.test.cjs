@@ -254,7 +254,7 @@ function dialogApp(respond) {
     calls.push(url);
     return respond(url);
   };
-  return { ctx, back, body, close, link1, link2, dialog, appEl, badges, calls, rootClasses };
+  return { byIdMap, ctx, back, body, close, link1, link2, dialog, appEl, badges, calls, rootClasses };
 }
 
 function key(k, shift) {
@@ -341,6 +341,22 @@ test("focus returns to the rebuilt badge when the table re-rendered meanwhile", 
   d.ctx.closeBreakdown();
   assert.strictEqual(fresh.focused, 1);
   assert.strictEqual(opener.focused, 0);
+});
+
+test("focus returns to the rebuilt slim banner name, or to the row badge when the name is folded away", async () => {
+  for (const hidden of [false, true]) {
+    const d = dialogApp(() => Promise.resolve(breakdown()));
+    const opener = el("old name", { id: "drv-7" });
+    await d.ctx.openBreakdown(row(), 1, opener);
+    opener.isConnected = false;
+    const name = el("name", { id: "drv-7", hidden, dataset: { breakdown: "7" } });
+    const badge = el("badge", { dataset: { breakdown: "7" } });
+    d.byIdMap["drv-7"] = name;
+    d.badges.push(name, badge);
+    d.ctx.closeBreakdown();
+    assert.strictEqual(name.focused, hidden ? 0 : 1);
+    assert.strictEqual(badge.focused, hidden ? 1 : 0);
+  }
 });
 
 test("a late answer after closing is dropped, and errors show in the dialog", async () => {

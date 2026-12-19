@@ -611,13 +611,46 @@ function reasonItem(reason, names) {
   return "<li>" + escapeHtml(text) + "</li>";
 }
 
+/** The arrow that folds the verdict banner to one line and back. @param {boolean} slim */
+function bannerToggle(slim) {
+  const label = slim ? "Show the full verdict" : "Slim down the verdict";
+  return '<button type="button" class="b-toggle" id="banner-toggle" aria-expanded="' + !slim + '" aria-label="' + label + '" title="' + label + '">' +
+    '<svg width="14" height="14" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>';
+}
+
+/**
+ * The verdict and the counts on one line, so more of the table fits. A name
+ * opens the kill breakdown (a zKillboard link would leave the kiosk).
+ * @param {any} v the verdict
+ * @param {string} level a key of VERDICT_LABEL
+ * @param {any[]} drivers rows driving the verdict
+ * @param {Record<string, number>} counts
+ */
+function slimBanner(v, level, drivers, counts) {
+  // The level stands right beside it: "Danger: gankers in local" drops its prefix.
+  const head = String(v.headline || "").replace(/^(danger|caution|unknown):\s*/i, "");
+  const order = v.driving || [];
+  const names = drivers.slice().sort((a, b) => order.indexOf(a.character_id) - order.indexOf(b.character_id)).map((r) => {
+    const id = Number(r.character_id) || 0;
+    return '<button type="button" class="drv" id="drv-' + id + '" data-breakdown="' + id + '" aria-haspopup="dialog">' + escapeHtml(r.name) + "</button>";
+  }).join("");
+  const tally = ["high", "caution", "unknown", "low"].filter((k) => counts[k])
+    .map((k) => '<span class="s-' + k + '"><b>' + thousands(counts[k]) + "</b> " + k + "</span>").join("");
+  return '<section class="banner slim v-' + level + '" aria-label="Verdict">' +
+    '<div class="b-level">' + VERDICT_LABEL[level] + "</div>" +
+    '<div class="b-headline">' + escapeHtml(head.charAt(0).toUpperCase() + head.slice(1)) + "</div>" +
+    '<div class="b-drv" id="drivers">' + (names || (level === "unknown" ? "Unknown is not the same as safe." : "")) + "</div>" +
+    '<div class="b-tally">' + tally + "</div>" + bannerToggle(true) + "</section>";
+}
+
 /**
  * The detail area for one system: a progress line while a scan of it is
  * scored (opts.progress) or why it stopped, header, verdict banner, count
  * strip, notes, and the capsuleer table, ending with how many names are
- * still to score while the scan runs.
+ * still to score while the scan runs. With opts.slim the banner and the
+ * count strip are one line (slimBanner).
  * @param {any} card
- * @param {{meId?: string, now?: number, showLow: boolean, raised: Map<number,string>, settings: any, progress?: any}} opts
+ * @param {{meId?: string, now?: number, showLow: boolean, slim?: boolean, raised: Map<number,string>, settings: any, progress?: any}} opts
  * @returns {string}
  */
 function renderDetail(card, opts) {
@@ -675,15 +708,16 @@ function renderDetail(card, opts) {
     drv = "Nobody in local has kills or ganks above your thresholds.";
   }
   const reasons = v.reasons || [];
-  h += '<section class="banner v-' + level + '" aria-label="Verdict">' +
+  if (opts.slim) h += slimBanner(v, level, drivers, counts);
+  else h += '<section class="banner v-' + level + '" aria-label="Verdict">' +
     '<div class="b-level">' + VERDICT_LABEL[level] + "</div>" +
     '<div class="b-headline">' + escapeHtml(v.headline) + "</div>" +
     '<div class="b-drv" id="drivers">' + drv + "</div>" +
     (reasons.length ? '<ul class="reasons">' + reasons.map((/** @type {string} */ r) => reasonItem(r, driverNames)).join("") + "</ul>" : "") +
-    "</section>";
+    bannerToggle(false) + "</section>";
 
   // count strip
-  h += '<div class="strip">' +
+  if (!opts.slim) h += '<div class="strip">' +
     stat(counts.high, "high", "High") + stat(counts.caution, "caution", "Caution") +
     stat(counts.unknown, "unknown", "Unknown") + stat(counts.low, "low", "Low") +
     mixBar(counts, "mixbar") + "</div>";

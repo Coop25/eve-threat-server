@@ -611,6 +611,35 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .banner .reasons li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 6px; height: 6px; background: var(--edge); }
 .banner .reasons b { font-weight: 600; }
 
+/* the arrow folds the banner to one line (slim) and back */
+.banner { position: relative; }
+.b-toggle {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px;
+  padding: 0; border: 1px solid transparent; background: none; color: var(--muted);
+}
+.b-toggle:hover { color: var(--text); border-color: var(--line-2); }
+.b-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.banner:not(.slim) .b-headline { padding-right: 32px; }
+
+/* one line where it fits; the names, then the counts, wrap below where it does not.
+   The arrow stays in the corner, in the space the right padding keeps. */
+.banner.slim { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 42px; padding: 4px 48px 4px 12px; }
+.slim .b-level { font-size: 28px; line-height: 1; }
+.slim .b-headline { align-self: center; font-size: 17px; white-space: nowrap; }
+/* room for a name and "+N more" */
+.slim .b-drv { flex: 1 1 190px; min-width: 0; }
+.slim .b-drv:empty { flex-basis: 0; }
+.slim .b-drv .drv { max-width: 100%; font-family: inherit; line-height: 1.2; min-height: 30px; cursor: pointer; }
+.slim .b-drv .drv:hover { border-color: var(--edge); color: #fff; }
+.slim #drv-more { min-height: 30px; }
+.b-tally { display: flex; gap: 10px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.b-tally b { font: 700 18px/1 var(--display); }
+.b-tally .s-high b { color: var(--danger); }
+.b-tally .s-caution b { color: var(--caution); }
+.b-tally .s-unknown b { color: var(--unknown); }
+.b-tally .s-low b { color: #8fb8a3; }
+.slim .b-toggle { top: 4px; right: 4px; }
+
 /* one strip: four equal count cells with the mix bar as its bottom edge */
 .strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 10px; border: 1px solid var(--line); background: var(--panel); }
 .stat { display: flex; align-items: baseline; gap: 8px; padding: 7px 12px; min-width: 0; }
@@ -865,6 +894,12 @@ b.kb-conf-high { color: var(--text); }
   .banner { grid-template-columns: 1fr; padding: 14px; border-left-width: 6px; }
   .b-level { grid-row: auto; font-size: 42px; }
   .b-headline { font-size: 20px; }
+  /* slim on a phone: verdict and arrow, then the names, then the counts */
+  .banner.slim { padding: 4px 48px 8px 12px; }
+  .slim .b-level { font-size: 26px; }
+  .slim .b-headline { flex: 1 1 0; min-width: 0; font-size: 16px; white-space: normal; }
+  .slim .b-drv { flex: 1 0 100%; }
+  .slim .b-drv:empty { display: none; }
 }
 @media (max-width: 520px) {
   .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1559,6 +1594,10 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .seg span { display: flex; align-items: center; justify-content: center; min-height: 42px; }
   .chip span { min-height: 44px; }
   .map-panel-x, .kb-x, .da-x, .col-toggle { min-width: 44px; min-height: 44px; }
+  .b-toggle { width: 44px; height: 44px; }
+  .banner:not(.slim) .b-headline { padding-right: 44px; }
+  .banner.slim { min-height: 54px; }
+  .slim .b-drv .drv, .slim #drv-more { min-height: 44px; }
   /* small controls keep their look; an invisible box around them takes the tap */
   .tip-btn, .linkbtn, .row-menu { position: relative; } /* .tile-remove is already absolute */
   .tip-btn::after, .linkbtn::after, .row-menu::after, .tile-remove::after {

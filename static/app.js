@@ -316,6 +316,23 @@ function readCollapsed() {
   }
 }
 
+/** localStorage key for the one-line verdict banner: "1" slim, "0" full, missing until chosen. */
+const SLIM_KEY = "bannerSlim";
+
+/** Whether the banner is slim: the remembered choice, else slim in kiosk mode only. @param {string | null} stored @param {boolean} kiosk */
+function slimDefault(stored, kiosk) {
+  return stored === null ? kiosk : stored === "1";
+}
+
+/** The remembered banner choice; null when never chosen or storage is unavailable. */
+function readSlim() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(SLIM_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
 const state = {
   /** Live cards by system_id; each carries the event's `scan` and `raisedFrom` (trackRaised). @type {Map<number, any>} */
   cards: new Map(),
@@ -345,6 +362,8 @@ const state = {
   /** System names seen on cards, for a scanning system that has no card yet. @type {Map<number, string>} */
   systemNames: new Map(),
   collapsed: readCollapsed(),
+  /** The remembered banner choice (slimDefault). @type {string | null} */
+  slim: readSlim(),
   /** The system whose Driving list is opened past its first row. @type {number | null} */
   driversOpen: null,
   /** What the detail last rendered, so unrelated card events leave it (and its scroll) alone. @type {{card: any, showLow: boolean, settings: any, progress: any} | null} */
@@ -610,6 +629,7 @@ function renderDetailArea(force) {
     meId: state.me ? state.me.user.id : "",
     now: Date.now(),
     showLow: state.showLow,
+    slim: slimDefault(state.slim, isKiosk()),
     raised: card.raisedFrom,
     settings: state.settings,
     progress: progress || undefined,
@@ -665,6 +685,19 @@ function toggleDrivers() {
   const btn = byId("drv-more");
   if (btn) btn.focus({ preventScroll: true });
   updateBelow();
+}
+
+/** Folds the verdict banner to one line or back, and remembers it on this device. */
+function toggleSlim() {
+  state.slim = slimDefault(state.slim, isKiosk()) ? "0" : "1";
+  try {
+    localStorage.setItem(SLIM_KEY, state.slim);
+  } catch {
+    // Not remembered; the toggle still works for this page.
+  }
+  renderDetailArea(true);
+  const btn = byId("banner-toggle");
+  if (btn) btn.focus({ preventScroll: true });
 }
 
 /** The focusable controls of a capsuleer row, by class. */
@@ -744,6 +777,7 @@ function onDetailClick(e) {
   const menu = /** @type {HTMLElement | null} */ (target.closest("[data-standing-menu]"));
   if (menu) openStandingMenu(menu);
   else if (badge) openBadgeBreakdown(badge);
+  else if (target.closest("#banner-toggle")) toggleSlim();
   else if (target.closest("#drv-more")) toggleDrivers();
   else if (target.closest("#more-low")) setShowLow(true);
   else if (target.closest("#below")) {
@@ -1778,7 +1812,7 @@ async function start() {
   wireTips();
   wireRichTips();
   wireBreakdown();
-  wireKioskButton(byId("kiosk-btn"));
+  wireKioskButton(byId("kiosk-btn"), () => renderDetailArea(true));
   wireSettingsFold();
   applyCollapsed();
   renderAll();
