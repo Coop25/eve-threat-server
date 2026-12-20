@@ -164,7 +164,9 @@ func (st *Stream) addBatch(ctx context.Context, chars []store.Character, unresol
 	for id, f := range killFacts(st.env.snap, st.env.near, aks) {
 		st.facts[id] = f
 	}
-	concord, err := st.s.st.ConcordLossCounts(ctx, need, st.env.since)
+	// For the whole batch, not only need: a batch that failed after loading
+	// the kills is tried again with them cached.
+	concord, err := st.s.st.ConcordLossCounts(ctx, watch.Characters, st.env.since)
 	if err != nil {
 		return Update{}, err
 	}

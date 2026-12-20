@@ -127,3 +127,21 @@ func TestNewKillHereNamesFinalBlowFirst(t *testing.T) {
 		t.Fatalf("chars %+v", chars)
 	}
 }
+
+func TestAddSeenAgainAfterAPartialLoadCountsConcordLosses(t *testing.T) {
+	svc := newStreamEnv(t)
+	ctx := context.Background()
+	stream := runStream(t, svc, "Bob Hunter")
+	carl := charsOf(t, "Carl")
+	if _, err := svc.st.UpsertKillmails(ctx, []killmail.Killmail{concordLoss(950, testNow.Add(-time.Hour), carl[0].ID)}); err != nil {
+		t.Fatal(err)
+	}
+	// The first try got as far as the kills.
+	if _, err := svc.attackerKills(ctx, stream.kills, []int64{carl[0].ID}, stream.env.since); err != nil {
+		t.Fatal(err)
+	}
+	u, _, err := stream.AddSeen(ctx, carl)
+	if err != nil || len(u.Rows) != 1 || u.Rows[0].ConcordLosses != 1 {
+		t.Fatalf("err %v rows %+v", err, u.Rows)
+	}
+}
