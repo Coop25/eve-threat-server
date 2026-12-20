@@ -476,7 +476,7 @@ test("until totals load, or when they can't, the tiles say nothing rather than 0
   p.totals()[0].answer({ error: "boom" }, 500);
   await tick();
   for (const id of ["kf-kills", "kf-isk", "kf-big", "kf-hour"]) assert.strictEqual(p.el(id).textContent, "\u2013", id);
-  for (const id of ["kf-ganks", "kf-avg", "kf-big-sub", "kf-hour-isk"]) assert.strictEqual(p.el(id).textContent, "", id);
+  for (const id of ["kf-gank-total", "kf-avg", "kf-big-sub", "kf-hour-isk"]) assert.strictEqual(p.el(id).textContent, "", id);
 });
 
 test("charts and hot systems don't claim there are no kills while totals are missing", async () => {

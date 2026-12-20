@@ -1716,8 +1716,10 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .kf-table .kf-att::after { content: " attackers"; font-family: var(--ui); color: var(--muted); }
   .kf-table .kf-labs { grid-area: labs; }
   .kf-table .kf-labs:empty { display: none; }
-  .kf-row.kf-gank td:first-child { box-shadow: none; }
+  .kf-row:is(.kf-gank, .kf-watch) td:first-child { box-shadow: none; }
   .kf-row.kf-gank { box-shadow: inset 3px 0 0 var(--danger-edge); }
+  .kf-row.kf-watch-high { box-shadow: inset 3px 0 0 var(--danger-edge); }
+  .kf-row.kf-watch-caution { box-shadow: inset 3px 0 0 var(--caution); }
 
   /* Profile: each desktop app token is a labelled card. */
   .pf-tbl-wrap { overflow-x: visible; }

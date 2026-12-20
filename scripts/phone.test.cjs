@@ -133,3 +133,18 @@ test("a long name wraps instead of covering the badge, and the picked hot system
   assert.ok(/\.tbl-wrap td\.c-name \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere/.test(css));
   assert.ok(/\.kf-hot-sys\[aria-pressed="true"\] \{[^}]*position: sticky; left: 0; right: 0;[^}]*max-width: 60%/.test(css));
 });
+
+test("no page uses an id twice (a repeated id made Ganks only read the tile, not the checkbox)", () => {
+  for (const f of ["index.html", "map.html", "kills.html", "profile.html", "admin.html"]) {
+    const ids = [...read(f).matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], f);
+  }
+  assert.ok(/<input type="checkbox" id="kf-ganks">/.test(read("kills.html")));
+});
+
+test("on a phone a watched kill's colour runs down the card, not beside the time", () => {
+  const css = read("styles.css");
+  const cards = css.slice(css.indexOf(".kf-table tr.kf-row {"));
+  assert.ok(/\.kf-row:is\(\.kf-gank, \.kf-watch\) td:first-child \{ box-shadow: none; \}/.test(cards));
+  for (const l of ["high", "caution"]) assert.ok(new RegExp("\\.kf-row\\.kf-watch-" + l + " \\{ box-shadow: inset 3px").test(cards), l);
+});
