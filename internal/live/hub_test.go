@@ -126,6 +126,9 @@ type fakeScorer struct {
 	// While refreshHold is set, Refresh waits for it after reading the level
 	// (refreshHeld is closed when one does).
 	refreshHold, refreshHeld chan struct{}
+	seenErr                  error         // the next AddSeen returns it
+	nameHold                 chan struct{} // KillHere waits for it, when set
+	naming, namingMost       int           // KillHere calls running now, and at most
 	// hub, when set, is checked by every Scorer and CardStream call: none may
 	// run while the hub's mutex is held. underLock lists the calls that did.
 	hub       *Hub
@@ -194,6 +197,17 @@ func (f *fakeScorer) CachedIDs(_ context.Context, names []string) (map[string]in
 
 func (f *fakeScorer) KillHere(_ context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
 	f.checkUnlocked("KillHere")
+	f.mu.Lock()
+	f.naming++
+	f.namingMost = max(f.namingMost, f.naming)
+	hold := f.nameHold
+	f.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	f.mu.Lock()
+	f.naming--
+	f.mu.Unlock()
 	return scan.NewKillHere(km, map[int64]string{1: "Bob", 2: "Alice", 3: "Carol"}, nil)
 }
 
@@ -365,6 +379,13 @@ func (fs *fakeStream) Refresh(_ context.Context, chars, corps, allies []int64, a
 
 func (fs *fakeStream) AddSeen(_ context.Context, chars []store.Character) (scan.Update, bool, error) {
 	fs.f.checkUnlocked("AddSeen")
+	fs.f.mu.Lock()
+	err := fs.f.seenErr
+	fs.f.seenErr = nil
+	fs.f.mu.Unlock()
+	if err != nil {
+		return scan.Update{}, false, err
+	}
 	fs.mu.Lock()
 	var u scan.Update
 	for _, c := range chars {

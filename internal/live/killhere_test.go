@@ -132,3 +132,28 @@ func TestConcordLossRescoresTheCapsuleer(t *testing.T) {
 		t.Fatalf("refreshed %v", got)
 	}
 }
+
+func TestKillNameLookupsAreBounded(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	s := openTama(t, h, viewer("u"))
+	hold := make(chan struct{})
+	src.mu.Lock()
+	src.nameHold = hold
+	src.mu.Unlock()
+	const kills = 3 * maxKillLookups
+	for i := int64(0); i < kills; i++ {
+		h.KillCommitted(killIn(10+i, tama, t0.Add(-time.Second), 2))
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(hold)
+	for range kills {
+		if ev := nextAny(t, s); ev.Type != EventKillHere {
+			t.Fatalf("got %s", ev.Type)
+		}
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if src.namingMost != maxKillLookups {
+		t.Fatalf("%d lookups at once, want %d", src.namingMost, maxKillLookups)
+	}
+}
