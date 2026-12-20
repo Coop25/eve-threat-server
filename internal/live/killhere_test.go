@@ -145,6 +145,15 @@ func TestKillNameLookupsAreBounded(t *testing.T) {
 	for i := int64(0); i < kills; i++ {
 		h.KillCommitted(killIn(10+i, tama, t0.Add(-time.Second), 2))
 	}
+	// Once the first lookups all run, no other may join them.
+	running := func() int {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.naming
+	}
+	for end := time.Now().Add(5 * time.Second); running() < maxKillLookups && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	time.Sleep(20 * time.Millisecond)
 	close(hold)
 	for range kills {
