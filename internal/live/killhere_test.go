@@ -159,6 +159,25 @@ func TestKillNameLookupsAreBounded(t *testing.T) {
 	}
 }
 
+func TestKillWaitingTooLongForNamesIsAnnouncedWithout(t *testing.T) {
+	h, src, _ := newTestHub(t)
+	h.killTimeout = 50 * time.Millisecond
+	s := openTama(t, h, viewer("u"))
+	hold := make(chan struct{})
+	defer close(hold)
+	src.mu.Lock()
+	src.nameHold = hold // the lookups running never end
+	src.mu.Unlock()
+	for i := range int64(maxKillLookups + 2) {
+		h.KillCommitted(killIn(10+i, tama, t0.Add(-time.Second), 2))
+	}
+	for range 2 {
+		if ev := nextAny(t, s); ev.Type != EventKillHere || ev.Kill.Killers[0].Name != "" || ev.Kill.Killers[0].CharacterID != 2 {
+			t.Fatalf("got %+v", ev)
+		}
+	}
+}
+
 func TestKillerThatCouldNotBeAddedIsTriedAgain(t *testing.T) {
 	h, src, fc := newTestHub(t)
 	s := openTama(t, h, viewer("u"))

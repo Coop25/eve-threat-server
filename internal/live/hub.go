@@ -471,6 +471,8 @@ type Hub struct {
 	// feed sends a kill again when its labels change.
 	announced map[int64]time.Time
 	naming    chan struct{} // one token per kill whose names are being looked up
+	// killTimeout is killHereTimeout; tests shorten it.
+	killTimeout time.Duration
 }
 
 // NewHub starts a hub. Re-scores of one card run at most once per debounce
@@ -488,7 +490,7 @@ func NewHub(src Scorer, debounce, cardTTL time.Duration, clock Clock) *Hub {
 		src: src, debounce: debounce, ttl: cardTTL, clock: clock, ctx: ctx, cancel: cancel,
 		subs: map[string]map[*Subscription]struct{}{}, cards: map[cardKey]*entry{},
 		changed: map[string]uint64{}, removed: map[cardKey]removal{}, announced: map[int64]time.Time{},
-		naming: make(chan struct{}, maxKillLookups),
+		naming: make(chan struct{}, maxKillLookups), killTimeout: killHereTimeout,
 	}
 	h.wg.Add(1)
 	go h.expireLoop()
@@ -1316,8 +1318,8 @@ const (
 	killHereWindow = 15 * time.Minute
 	// maxKillsHere is how many kills a card lists.
 	maxKillsHere = 5
-	// killHereTimeout bounds looking up a kill's names; without them it is
-	// announced all the same.
+	// killHereTimeout bounds waiting for and looking up a kill's names;
+	// without them it is announced all the same.
 	killHereTimeout = 10 * time.Second
 	// maxKillLookups is how many kills' names are looked up at once; the
 	// others wait their turn.
@@ -1363,14 +1365,14 @@ func (h *Hub) announceKill(km killmail.Killmail) {
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
+		ctx, cancel := context.WithTimeout(h.ctx, h.killTimeout)
+		defer cancel()
 		select {
 		case h.naming <- struct{}{}:
-		case <-h.ctx.Done():
-			return
+			defer func() { <-h.naming }()
+		case <-ctx.Done():
+			// No turn in time (or the hub closed): announced without names.
 		}
-		defer func() { <-h.naming }()
-		ctx, cancel := context.WithTimeout(h.ctx, killHereTimeout)
-		defer cancel()
 		kill, killers := h.src.KillHere(ctx, km)
 		h.putKill(km, kill, killers)
 	}()

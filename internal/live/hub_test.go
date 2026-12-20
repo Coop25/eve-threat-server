@@ -195,8 +195,11 @@ func (f *fakeScorer) CachedIDs(_ context.Context, names []string) (map[string]in
 	return ids, nil
 }
 
-func (f *fakeScorer) KillHere(_ context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
+func (f *fakeScorer) KillHere(ctx context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
 	f.checkUnlocked("KillHere")
+	if ctx.Err() != nil { // too late to look names up
+		return scan.NewKillHere(km, nil, nil)
+	}
 	f.mu.Lock()
 	f.naming++
 	f.namingMost = max(f.namingMost, f.naming)
