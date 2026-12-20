@@ -107,3 +107,29 @@ test("the pages carry the phone's fold buttons", () => {
   assert.ok(/id="map-more"[^>]*aria-expanded="false"/.test(read("map.html")));
   assert.ok(/id="kf-more"[^>]*aria-expanded="false"/.test(read("kills.html")));
 });
+
+test("a submitted scan never wipes what was typed for the next one", async () => {
+  const run = async (during) => {
+    const els = {};
+    const el = (id) => (els[id] ||= { value: "", blur() { this.blurred = true; } });
+    const ctx = loadApp({ window: media(true), document: { body: { dataset: {} }, getElementById: el, querySelectorAll: () => [], addEventListener() {} } });
+    ctx.notify = ctx.applyScanFold = () => {};
+    ctx.api = async () => during(el);
+    el("paste").value = "Bob";
+    el("system").value = "Tama";
+    await ctx.submitScan();
+    return els;
+  };
+  const same = await run(() => {});
+  assert.deepStrictEqual([same.paste.value, same.system.value, same.paste.blurred], ["", "", true]);
+  const sys = await run((el) => { el("system").value = "Jita"; });
+  assert.deepStrictEqual([sys.paste.value, sys.system.value, sys.system.blurred], ["", "Jita", undefined]);
+  const paste = await run((el) => { el("paste").value = "Ann"; });
+  assert.deepStrictEqual([paste.paste.value, paste.paste.blurred], ["Ann", undefined]);
+});
+
+test("a long name wraps instead of covering the badge, and the picked hot system stays in view", () => {
+  const css = read("styles.css");
+  assert.ok(/\.tbl-wrap td\.c-name \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere/.test(css));
+  assert.ok(/\.kf-hot-sys\[aria-pressed="true"\] \{[^}]*position: sticky; left: 0; right: 0/.test(css));
+});

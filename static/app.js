@@ -1865,15 +1865,18 @@ function wireSettingsFold() {
 
 async function submitScan() {
   const text = byId("paste").value;
+  const system = byId("system").value;
   if (!text.trim()) {
     notify("Paste the local list first.", true);
     return;
   }
   byId("scan").disabled = true;
   try {
-    await api("/api/scans", { method: "POST", body: JSON.stringify({ text, system: byId("system").value.trim() }) });
-    byId("paste").value = "";
-    if (isPhone()) {
+    await api("/api/scans", { method: "POST", body: JSON.stringify({ text, system: system.trim() }) });
+    // What was typed while this was sending belongs to the next scan: keep it.
+    const pasteSame = byId("paste").value === text;
+    if (pasteSame) byId("paste").value = "";
+    if (isPhone() && pasteSame && byId("system").value === system) {
       // Done here: put the keyboard and the paste box away for the result.
       byId("system").value = "";
       byId("paste").blur();

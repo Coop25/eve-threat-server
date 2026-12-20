@@ -1784,7 +1784,7 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   html:not(.kiosk) .tbl-wrap tr.row-caution { box-shadow: inset 3px 0 0 var(--caution-edge); }
   html:not(.kiosk) .tbl-wrap tr.row-unknown { box-shadow: inset 3px 0 0 var(--unknown-edge); }
   html:not(.kiosk) .tbl-wrap tr.raised { background: rgba(255, 106, 95, .13); box-shadow: inset 5px 0 0 var(--danger); animation: settle 6s ease-out forwards; }
-  html:not(.kiosk) .tbl-wrap td.c-name { grid-area: name; width: auto; white-space: normal; line-height: 1.7; }
+  html:not(.kiosk) .tbl-wrap td.c-name { grid-area: name; width: auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.7; }
   html:not(.kiosk) .tbl-wrap td.c-lvl { grid-area: lvl; text-align: right; }
   html:not(.kiosk) .tbl-wrap td.c-org { grid-area: org; width: auto; max-width: none; min-width: 0; }
   html:not(.kiosk) .tbl-wrap td.c-kills { grid-area: kills; }
@@ -1863,4 +1863,6 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   html:not(.kiosk) .kf-hot-w { display: none; }
   html:not(.kiosk) .kf-hot-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 10px; }
   html:not(.kiosk) .kf-hot-sys { flex: none; min-height: 44px; }
+  /* the picked system limits the feed: it stays in view however far the row is swiped */
+  html:not(.kiosk) .kf-hot-sys[aria-pressed="true"] { position: sticky; left: 0; right: 0; z-index: 1; background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--panel); }
 }
