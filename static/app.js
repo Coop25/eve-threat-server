@@ -360,6 +360,8 @@ const state = {
   alerts: new Map(),
   /** The kill each alerting system alerts for, when it is a kill and not the verdict. @type {Map<number, any>} */
   alertKills: new Map(),
+  /** The changed rows of the batch each danger alert came from. @type {Map<number, any[]>} */
+  alertRows: new Map(),
   /** Kills told before their system's first card came; they alert with it. @type {Map<number, any[]>} */
   earlyKills: new Map(),
   /** @type {any} */
@@ -422,6 +424,7 @@ function reselect() {
 function dropAlert(id) {
   state.alerts.delete(id);
   state.alertKills.delete(id);
+  state.alertRows.delete(id);
 }
 
 /** The verdict is below danger: its alert goes, one for a kill stays. @param {number} id */
@@ -1464,7 +1467,9 @@ function onCardRowsEvent(data) {
     // A re-score that changed rows alone: who rose is marked raised.
     card.raisedFrom = trackRaised(state.raisedMemory, card);
   }
-  showCard(card, { alert: markAlert(id, reason), reason });
+  const alert = markAlert(id, reason);
+  if (alert) state.alertRows.set(id, ev.rows || []);
+  showCard(card, { alert, reason });
 }
 
 /**
@@ -1476,7 +1481,16 @@ function onCardRowsEvent(data) {
  */
 function onlyKillersRose(id, rows) {
   const kill = state.alertKills.get(id);
-  if (!kill) return false;
+  return Boolean(kill) && highAreKillers(kill, rows);
+}
+
+/**
+ * Whether rows has High ones and all of them took part in the kill.
+ * @param {any} kill
+ * @param {any[] | undefined} rows
+ * @returns {boolean}
+ */
+function highAreKillers(kill, rows) {
   const high = (rows || []).filter((r) => r.level === "high");
   return high.length > 0 && high.every((r) => tookPart(kill, r));
 }
@@ -1518,15 +1532,14 @@ const KILL_NEWS_MS = 10000;
  * killers' rows can be scored before the kill's names are looked up. The kill
  * then takes the alert over without a second sound.
  * @param {number} id
- * @param {any} card
  * @param {any} kill
  * @returns {boolean}
  */
-function raisedByKill(id, card, kill) {
+function raisedByKill(id, kill) {
   const at = state.alerts.get(id);
   if (at === undefined || state.alertKills.has(id)) return false;
   if (Date.now() - at > KILL_NEWS_MS || at < Date.parse(kill.time)) return false;
-  return (card.rows || []).some((/** @type {any} */ r) => r.level === "high" && tookPart(kill, r));
+  return highAreKillers(kill, state.alertRows.get(id));
 }
 
 /**
@@ -1563,7 +1576,7 @@ function onKillHereEvent(data) {
   }
   const card = applyKillHere(before, ev.kill);
   if (!card) return;
-  const told = raisedByKill(id, card, ev.kill);
+  const told = raisedByKill(id, ev.kill);
   if (!ev.quiet) putKillAlert(id, ev.kill);
   showCard(card, { alert: !ev.quiet && !told, reason: "kill" });
 }

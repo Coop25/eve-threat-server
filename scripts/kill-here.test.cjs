@@ -91,17 +91,20 @@ test("the killers' own rows raising the card to danger do not alert again; other
 });
 
 test("a kill told just after its killers raised the card takes that alert over silently", () => {
-  const high = card("danger", { rows: [row({ key: "amy", character_id: 2, name: "Amy", level: "high" })] });
-  const alertedAgo = (ms, killers) => {
-    const a = liveApp(high, true);
+  const amy = row({ key: "amy", character_id: 2, name: "Amy", level: "high" });
+  const alertedAgo = (ms, killers, rose = amy) => {
+    const a = liveApp(card("quiet", { rows: [rose === amy ? row() : amy] }), true);
+    a.ctx.onCardRowsEvent(JSON.stringify({ system_id: SYS, rows: [rose], verdict: { level: "danger", headline: "h", driving: [], reasons: [] }, groups: [], scored: 2, total: 2, raised: true }));
+    assert.strictEqual(a.beeps(), 1);
     a.state.alerts.set(SYS, Date.now() - ms);
     a.send(kill(5, { time: new Date(Date.now() - 30000).toISOString(), ...(killers ? { killers } : {}) }));
     assert.ok(a.state.alertKills.has(SYS));
-    return a.beeps();
+    return a.beeps() - 1;
   };
   assert.strictEqual(alertedAgo(2000), 0);
   assert.strictEqual(alertedAgo(20000), 1, "an older alert");
   assert.strictEqual(alertedAgo(2000, [{ character_id: 9 }]), 1, "somebody else's kill");
+  assert.strictEqual(alertedAgo(2000, null, row({ level: "high" })), 1, "Bob set the alert off; Amy, High all along, killed");
 });
 
 test("killers in a running scan's batch do not repeat the kill's alert", () => {
