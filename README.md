@@ -280,7 +280,10 @@ their own scans. A button in the bottom-left corner leaves kiosk mode.
 
 The site also works with touch: a tap shows what hovering shows, and the
 Map has +/− buttons. On phones, a tab bar along the bottom replaces the top
-links, and the Kills and Profile tables show as cards.
+links and the intel comes first: on Scan the verdict and the capsuleers lead,
+with low threats hidden until you ask for them. Tap the channel name for
+members and invites, **+ Scan** to paste local, and **Filters** on Map and Kills
+for the rest of the controls.
 
 ### Data health
 

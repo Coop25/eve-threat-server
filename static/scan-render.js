@@ -635,8 +635,10 @@ function renderRow(row, raisedFrom, settings, extra) {
       "</div>"
     : '<div class="org">—</div>';
 
-  /** @param {any} n */
-  const num = (n) => (unknown ? '<td class="num zero">–</td>' : '<td class="num' + (Number(n) ? "" : " zero") + '">' + escapeHtml(Number(n) || 0) + "</td>");
+  // data-unit: what the number counts, shown on the phone's cards.
+  /** @param {any} n @param {string} unit "kill" or "gank" */
+  const num = (n, unit) => '<td class="num' + (!unknown && Number(n) ? "" : " zero") + " c-" + unit + 's" data-unit="' + unit + (Number(n) === 1 ? "" : "s") + '">' +
+    (unknown ? "–" : escapeHtml(Number(n) || 0)) + "</td>";
 
   let last;
   if (unknown) last = '<span class="last-none">no data</span>';
@@ -653,9 +655,9 @@ function renderRow(row, raisedFrom, settings, extra) {
   return '<tr class="row-' + level + (isBlueRow(row) ? " row-blue" : "") + (raisedFrom ? " raised" : "") + '" data-row="' + escapeHtml(row.character_id || row.name) + '">' +
     '<td class="c-name">' + name + tags + menu + "</td>" +
     '<td class="c-org">' + org + "</td>" +
-    num(row.kills) + num(row.ganks) +
-    "<td>" + last + "</td>" +
-    "<td>" + levelBadge(row, level, unknown) + "</td></tr>";
+    num(row.kills, "kill") + num(row.ganks, "gank") +
+    '<td class="c-last">' + last + "</td>" +
+    '<td class="c-lvl">' + levelBadge(row, level, unknown) + "</td></tr>";
 }
 
 /**

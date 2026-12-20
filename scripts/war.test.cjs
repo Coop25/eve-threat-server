@@ -160,6 +160,17 @@ test("the War mode button opens the bar, and Turn off keeps the list", () => {
   assert.strictEqual(b.calls.length, 0);
 });
 
+test("Turn off moves focus to Filters when the War mode button is folded away", () => {
+  const b = mountBar(war());
+  b.el("war-off").on.click({});
+  assert.strictEqual(b.el("war-btn").focused, true);
+  const f = mountBar(war());
+  f.el("war-btn").offsetParent = null;
+  f.el("war-off").on.click({});
+  assert.strictEqual(f.el("map-more").focused, true);
+  assert.strictEqual(f.el("war-btn").focused, undefined);
+});
+
 test("choosing the main system fills the list", async () => {
   const b = mountBar({ on: true });
   setMain(b, "tama");

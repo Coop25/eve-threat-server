@@ -285,6 +285,21 @@ function isKiosk() {
   return !!(root && root.classList && root.classList.contains("kiosk"));
 }
 
+/**
+ * Whether the page has the phone layout (styles.css, ≤760px). Kiosk mode is a
+ * display of its own at any width.
+ */
+function isPhone() {
+  return !isKiosk() && typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
+}
+
+/** A button that opens and closes `box` (class "open"); styles.css folds it on phones only. @param {any} btn @param {any} box */
+function wireFold(btn, box) {
+  btn.addEventListener("click", () => {
+    btn.setAttribute("aria-expanded", String(box.classList.toggle("open")));
+  });
+}
+
 /** Set once the session ended or access went: retry loops stop then. */
 let accessGone = false;
 

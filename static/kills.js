@@ -567,6 +567,8 @@ function kfShouldDing(kill, settings, lastDing, now, watch) {
 const kf = {
   state: kfNewState(),
   settings: { ...KF_DEFAULT_SETTINGS },
+  /** whether the charts show now (kfChartsStart) */
+  chartsOpen: true,
   renderQueued: false,
   /** @type {EventSource | null} */
   stream: null,
@@ -626,8 +628,23 @@ function kfDing(watched) {
   });
 }
 
+/** How many filters hide kills: the phone's folded "Filters" button says so. @param {any} s kf.settings */
+function kfFilterCount(s) {
+  return [s.minM > 0, s.ganksOnly, s.watchOnly, s.sec !== "all"].filter(Boolean).length;
+}
+
+function kfRenderFilterCount() {
+  const n = kfFilterCount(kf.settings);
+  byId("kf-more").textContent = n ? "Filters (" + n + ")" : "Filters";
+}
+
+/** Whether the charts start open: as saved, but always folded on a phone. @param {boolean} saved @param {boolean} phone */
+function kfChartsStart(saved, phone) {
+  return saved && !phone;
+}
+
 function kfApplyFold() {
-  const open = kf.settings.chartsOpen;
+  const open = kf.chartsOpen;
   byId("kf-charts").hidden = !open;
   const btn = byId("kf-fold");
   btn.textContent = open ? "Hide charts" : "Show charts";
@@ -684,7 +701,7 @@ function kfRenderTiles() {
 }
 
 function kfRenderCharts() {
-  if (!kf.settings.chartsOpen) return;
+  if (!kf.chartsOpen) return;
   const s = kf.state;
   const box = byId("kf-hours");
   box.innerHTML = kfHoursSvg(s.hours, box.clientWidth, new Date().getUTCHours());
@@ -927,8 +944,11 @@ function kfWireControls() {
     // Held kills only wait while sorted by newest.
     if (s.sort !== "newest") kfRelease();
     kfSaveSettings();
+    kfRenderFilterCount();
     kfScheduleRender();
   });
+  wireFold(byId("kf-more"), form);
+  kfRenderFilterCount();
   byId("kf-min").addEventListener("input", () => form.dispatchEvent(new Event("change")));
   byId("kf-new").addEventListener("click", () => {
     kfRelease();
@@ -943,9 +963,12 @@ function kfWireControls() {
     kfScheduleRender();
   });
   byId("kf-fold").addEventListener("click", () => {
-    s.chartsOpen = !s.chartsOpen;
+    kf.chartsOpen = !kf.chartsOpen;
     kfApplyFold();
-    kfSaveSettings();
+    if (!isPhone()) {
+      s.chartsOpen = kf.chartsOpen;
+      kfSaveSettings();
+    }
     kfScheduleRender();
   });
   kfApplyFold();
@@ -996,6 +1019,7 @@ function kfWireHoursTip() {
 
 function startKills() {
   kf.settings = kfLoadSettings(window.localStorage);
+  kf.chartsOpen = kfChartsStart(kf.settings.chartsOpen, isPhone());
   kfWireControls();
   wireKioskButton(byId("kiosk-btn"));
   kfWireHoursTip();

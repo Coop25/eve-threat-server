@@ -202,10 +202,10 @@ function kbKillRow(k, now) {
   const yes = Boolean(k.counts);
   return '<tr class="kb-k' + (yes ? " kb-k-yes" : "") + '">' +
     '<td class="kb-when">' + when + "</td>" +
-    "<td>" + sys + "</td>" +
+    '<td class="kb-sys">' + sys + "</td>" +
     '<td class="kb-ship">' + victim + "</td>" +
-    "<td>" + escapeHtml(k.attacker_ship_name || "—") + "</td>" +
-    '<td class="num">' + thousands(k.attackers) + "</td>" +
+    '<td class="kb-with">' + escapeHtml(k.attacker_ship_name || "—") + "</td>" +
+    '<td class="num kb-att" data-unit="' + (Number(k.attackers) === 1 ? "attacker" : "attackers") + '">' + thousands(k.attackers) + "</td>" +
     '<td class="kb-why"><span class="kb-tag">' + tag + "</span>" + kbConfChip(k.confidence) + escapeHtml(k.explanation) +
     (k.note ? '<span class="kb-note">' + escapeHtml(k.note) + "</span>" : "") + kbTrail(k.steps, k.confidence) + "</td>" +
     '<td class="kb-yn">' + (yes ? '<span aria-hidden="true">✓</span><span class="sr">counts</span>' : '<span aria-hidden="true">–</span><span class="sr">doesn&#39;t count</span>') + "</td></tr>";
@@ -311,10 +311,10 @@ function kbLosses(losses, now) {
       : ageTime(l.time, now);
     const sec = securityOf(l);
     return '<tr class="kb-k"><td class="kb-when">' + when + "</td>" +
-      "<td>" + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
+      '<td class="kb-sys">' + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
       '<td class="kb-ship"><b>' + escapeHtml(l.ship_name || "Unknown ship") + "</b></td>" +
-      '<td class="num">' + thousands(l.attackers) + "</td>" +
-      '<td class="num">' + iskText(l.value) + "</td></tr>";
+      '<td class="num kb-att" data-unit="' + (Number(l.attackers) === 1 ? "attacker" : "attackers") + '">' + thousands(l.attackers) + "</td>" +
+      '<td class="num kb-val">' + iskText(l.value) + "</td></tr>";
   }).join("");
   return h + "</tbody></table></div></section>";
 }
@@ -348,10 +348,10 @@ function kbConcord(c, days, now) {
   h += list.map((/** @type {any} */ l) => {
     const sec = securityOf(l);
     return '<tr class="kb-k"><td class="kb-when">' + link(l.zkill_url, ageTime(l.time, now), "Open this loss") + "</td>" +
-      "<td>" + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
+      '<td class="kb-sys">' + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
       '<td class="kb-ship"><b>' + escapeHtml(l.ship_name || "Unknown ship") + "</b></td>" +
-      '<td class="num">' + (Number(l.value) ? iskText(l.value) : "—") + "</td>" +
-      "<td>" + (l.kill_url ? link(l.kill_url, escapeHtml(l.kill_ship_name || "Unknown ship"), "Open the kill") : '<span class="kb-none">no kill found</span>') + "</td></tr>";
+      '<td class="num kb-val">' + (Number(l.value) ? iskText(l.value) : "—") + "</td>" +
+      '<td class="kb-before">' + (l.kill_url ? link(l.kill_url, escapeHtml(l.kill_ship_name || "Unknown ship"), "Open the kill") : '<span class="kb-none">no kill found</span>') + "</td></tr>";
   }).join("");
   return h + "</tbody></table></div>" + (n > list.length ? '<p class="kb-capnote">Showing newest ' + thousands(list.length) + " of " + thousands(n) + ".</p>" : "") + "</section>";
 }

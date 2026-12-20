@@ -2413,6 +2413,7 @@ function startMap() {
   wireHistory();
   mapState.war = mountWarBar(setMapWar);
   setChoice("map-view", "live");
+  wireFold(byId("map-more"), byId("map-settings"));
   wireKioskButton(byId("kiosk-btn"));
 
   const canvas = byId("map-canvas");

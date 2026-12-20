@@ -191,7 +191,7 @@ test("renderRow puts hunter tag next to the name and the level badge alone in th
   assert.strictEqual(cells.length, 6);
   assert.ok(cells[0].includes("Bob Hunter") && cells[0].includes('class="tag tag-hunter"'), cells[0]);
   const last = cells[5];
-  assert.ok(/^><button type="button" class="lvl lvl-high"[^>]*>HIGH<\/button><\/td><\/tr>$/.test(last), last);
+  assert.ok(/^ class="c-lvl"><button type="button" class="lvl lvl-high"[^>]*>HIGH<\/button><\/td><\/tr>$/.test(last), last);
 });
 
 test("renderRow shows Raised with the previous level in its tooltip", () => {
