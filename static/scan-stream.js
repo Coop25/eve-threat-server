@@ -16,14 +16,15 @@ function streamKey(v) {
 
 /**
  * Opens (or re-opens) a card. A shown system keeps its rows, except those of
- * capsuleers who left, and its verdict until the first batch replaces it.
+ * capsuleers who left or were only seen killing here after the last scan
+ * (row.seen), and its verdict until the first batch replaces it.
  * @param {any} prev the card now shown for the system, or null/undefined
  * @param {any} ev card_start data
  * @returns {any}
  */
 function applyStart(prev, ev) {
   const left = new Set(((ev.card && ev.card.left) || []).map((/** @type {any} */ l) => streamKey(l && typeof l === "object" ? l.name : l)));
-  const kept = prev ? (prev.rows || []).filter((/** @type {any} */ r) => !left.has(streamKey(r.key || r.name))) : [];
+  const kept = prev ? (prev.rows || []).filter((/** @type {any} */ r) => !r.seen && !left.has(streamKey(r.key || r.name))) : [];
   const result = prev && prev.result ? prev.result : { verdict: { level: "unknown", headline: "", driving: [], reasons: [], coverage_warning: "" }, groups: [] };
   const next = { ...(prev || {}), ...(ev.card || {}), rows: kept, result, scan: ev.scan, scanning: true, scored: 0, total: ev.card ? ev.card.total : 0 };
   delete next.failed;

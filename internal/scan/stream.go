@@ -51,6 +51,7 @@ type Stream struct {
 	mu     sync.Mutex
 	inputs map[string]threat.PilotInput // scored capsuleers by key
 	rows   map[string]Row               // carried and scored rows by key
+	seen   map[string]bool              // keys AddSeen put on the card
 	result threat.Result                // so far, floored, Pilots nil
 }
 
@@ -62,7 +63,7 @@ func (s *Service) NewStream(names []string, systemID int32, set threat.Settings,
 	st := &Stream{
 		s: s, header: s.header(systemID), index: map[string]int{},
 		kills: &killCache{have: map[int64]bool{}}, facts: map[int64][]threat.KillFact{}, ent: newEntityData(),
-		sent: map[string]string{}, inputs: map[string]threat.PilotInput{}, rows: map[string]Row{},
+		sent: map[string]string{}, inputs: map[string]threat.PilotInput{}, rows: map[string]Row{}, seen: map[string]bool{},
 	}
 	st.env = s.newScoreEnv(systemID, st.header.Space, set)
 	for _, n := range names {
@@ -83,6 +84,8 @@ func (s *Service) NewStream(names []string, systemID int32, set threat.Settings,
 			if _, done := st.rows[r.Key]; done {
 				continue
 			}
+			// A row marked Seen keeps the mark: the page drops it when this
+			// card starts, so it must count as changed once scored.
 			h, err := rowHash(r)
 			if err != nil {
 				continue // not carried; it is sent once scored
@@ -180,6 +183,7 @@ func (st *Stream) addBatch(ctx context.Context, chars []store.Character, unresol
 		if _, in := st.index[key]; !in {
 			st.index[key] = len(st.order)
 			st.order = append(st.order, p.Name)
+			st.seen[key] = true
 		}
 		st.inputs[key] = p
 	}
@@ -210,6 +214,7 @@ func (st *Stream) rescore() (u Update, verdictChanged bool, err error) {
 		if isPending[i] {
 			continue
 		}
+		r.Seen = st.seen[r.Key]
 		h, err := rowHash(r)
 		if err != nil {
 			return Update{}, false, err

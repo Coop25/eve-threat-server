@@ -145,6 +145,9 @@ type Row struct {
 	// not change the threat level.
 	ConcordLosses int `json:"concord_losses,omitempty"`
 	ConcordNoKill int `json:"concord_no_kill,omitempty"`
+	// Seen marks a capsuleer who is not in the scan: they killed somebody in
+	// the system after it. The next scan's card starts without them.
+	Seen bool `json:"seen,omitempty"`
 }
 
 // Watch lists the IDs on a card.

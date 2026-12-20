@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -85,6 +86,19 @@ func TestAddSeenJoinsTheCard(t *testing.T) {
 	}
 	if _, changed, err = stream.AddSeen(context.Background(), carl); err != nil || changed {
 		t.Fatalf("again: changed %v err %v", changed, err)
+	}
+	// The mark goes once a scan has them, and the row is sent again: the page
+	// dropped it when that scan's card started.
+	if !u.Rows[0].Seen {
+		t.Fatalf("row not marked seen: %+v", u.Rows[0])
+	}
+	next := svc.NewStream([]string{"Bob Hunter", "Carl"}, 30002813, threat.DefaultSettings(), &c)
+	var sent []Row
+	if err := next.Run(context.Background(), func(u Update) { sent = append(sent, u.Rows...) }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(sent, func(r Row) bool { return r.Key == "carl" }); i < 0 || sent[i].Seen {
+		t.Fatalf("rescan sent %+v", sent)
 	}
 	// A failed load leaves the card as it was.
 	ctx, cancel := context.WithCancel(context.Background())

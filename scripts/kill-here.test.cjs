@@ -77,6 +77,12 @@ test("a kill in a system that is not shown is ignored", () => {
   assert.strictEqual(state.alerts.size, 0);
 });
 
+test("the next scan's card starts without killers who were not in a scan", () => {
+  const prev = card("quiet", { rows: [row(), row({ key: "amy", character_id: 2, name: "Amy", seen: true })] });
+  const next = app.applyStart(prev, { card: { system_id: SYS, total: 1, left: [] }, scan: { id: 2 } });
+  assert.deepStrictEqual(Array.from(next.rows, (r) => r.key), ["bob"]);
+});
+
 test("the card keeps its newest 5 kills", () => {
   let c = card("quiet");
   for (let i = 1; i <= 7; i++) c = app.applyKillHere(c, kill(i, { time: new Date(NOW - (8 - i) * 60000).toISOString() }));
