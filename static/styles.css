@@ -1736,3 +1736,129 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   /* contain the visually hidden header labels, or they widen the page */
   .adm-tbl-wrap { position: relative; }
 }
+
+/* =========================================================================
+   PHONE, INTEL FIRST (≤760px): the verdict and the capsuleers lead, controls
+   fold away. Kiosk mode keeps its own layout.
+   ========================================================================= */
+.phone-bar, .phone-more { display: none; }
+@media (max-width: 760px) {
+  /* Scan: channel in one line; a tap unfolds the session block, "+ Scan" the paste box. */
+  .side > .brand { display: none; }
+  .side > .phone-bar { order: 0; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .phone-bar .live { flex: none; font-size: 12px; text-transform: uppercase; }
+  .phone-bar .btn { flex: none; min-height: 44px; }
+  .pb-chan {
+    flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 6px; padding: 0;
+    font: 400 15px/1.2 var(--ui); text-align: left; color: var(--text); background: none; border: 0;
+  }
+  .pb-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pb-name b { font-weight: 600; }
+  .pb-n, .pb-chan svg { flex: none; color: var(--muted); }
+  .pb-chan[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .app:not(.sess-open) .session-box, .app:not(.scan-open) .composer { display: none; }
+  .composer .hint kbd, .composer .hint > span:first-child { display: none; }
+  html:not(.kiosk) .tiles-col { padding: 8px 0; margin-top: 8px; border-top: 1px solid var(--line); }
+  html:not(.kiosk) .tiles-col .col-h { min-height: 0; }
+  html:not(.kiosk) .tiles-collapsed .tile { min-height: 44px; }
+  html:not(.kiosk) .detail { padding-top: 10px; }
+  html:not(.kiosk) .d-meta { gap: 2px 10px; font-size: 13px; }
+
+  /* Capsuleers as cards: name, badge, then corp and numbers. Nothing scrolls sideways. */
+  html:not(.kiosk) .tbl-wrap { overflow: visible; }
+  html:not(.kiosk) .tbl-wrap table { display: block; min-width: 0; }
+  html:not(.kiosk) .tbl-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  html:not(.kiosk) .tbl-wrap tbody { display: block; }
+  html:not(.kiosk) .tbl-wrap tr { display: block; border-bottom: 1px solid var(--line); }
+  html:not(.kiosk) .tbl-wrap tbody tr:last-child { border-bottom: 0; }
+  html:not(.kiosk) .tbl-wrap td { display: block; padding: 0; border: 0; }
+  html:not(.kiosk) .tbl-wrap tr[data-row] {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 4px 10px; align-items: center; padding: 9px 10px 9px 12px;
+    grid-template-areas: "name name name lvl" "org kills ganks last";
+  }
+  /* the level edge and the raised highlight belong to the whole card */
+  html:not(.kiosk) .tbl-wrap tr[data-row] td { box-shadow: none; background: none; animation: none; }
+  html:not(.kiosk) .tbl-wrap tr.row-high { box-shadow: inset 3px 0 0 var(--danger-edge); }
+  html:not(.kiosk) .tbl-wrap tr.row-caution { box-shadow: inset 3px 0 0 var(--caution-edge); }
+  html:not(.kiosk) .tbl-wrap tr.row-unknown { box-shadow: inset 3px 0 0 var(--unknown-edge); }
+  html:not(.kiosk) .tbl-wrap tr.raised { background: rgba(255, 106, 95, .13); box-shadow: inset 5px 0 0 var(--danger); animation: settle 6s ease-out forwards; }
+  html:not(.kiosk) .tbl-wrap td.c-name { grid-area: name; width: auto; white-space: normal; line-height: 1.7; }
+  html:not(.kiosk) .tbl-wrap td.c-lvl { grid-area: lvl; text-align: right; }
+  html:not(.kiosk) .tbl-wrap td.c-org { grid-area: org; width: auto; max-width: none; min-width: 0; }
+  html:not(.kiosk) .tbl-wrap td.c-kills { grid-area: kills; }
+  html:not(.kiosk) .tbl-wrap td.c-ganks { grid-area: ganks; }
+  html:not(.kiosk) .tbl-wrap td.c-last { grid-area: last; text-align: right; }
+  html:not(.kiosk) .tbl-wrap td.num.zero { display: none; }
+  .tbl-wrap td[data-unit]::after { content: " " attr(data-unit); font-weight: 400; color: var(--muted); }
+  html.kiosk .tbl-wrap td[data-unit]::after { content: none; }
+  html:not(.kiosk) .tbl-wrap :is(.to-go, .more-row) td, html:not(.kiosk) .tbl-wrap td.empty-low { padding: 0; }
+  html:not(.kiosk) .tbl-wrap .to-go td, html:not(.kiosk) .tbl-wrap td.empty-low { padding: 12px; }
+  .more-btn { min-height: 44px; }
+
+  /* Kill breakdown: over the tab bar, clear of the notch, its tables as cards. */
+  .kb-back { z-index: 96; }
+  .kb { max-height: none; padding-top: env(safe-area-inset-top, 0px); }
+  .kb-x { top: calc(10px + env(safe-area-inset-top, 0px)); }
+  .kb-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .kb-tbl { position: relative; overflow: visible; }
+  .kb-tbl table { display: block; min-width: 0; }
+  .kb-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .kb-tbl tbody { display: block; }
+  .kb-tbl tr.kb-k {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line);
+    grid-template-areas: "ship val" "sys when" "with att" "before before" "why why";
+  }
+  .kb-tbl tbody tr.kb-k:last-child { border-bottom: 0; }
+  .kb-tbl tr.kb-k td { display: block; min-width: 0; padding: 1px 0; border: 0; white-space: normal; }
+  .kb-tbl .kb-ship { grid-area: ship; }
+  .kb-tbl :is(.kb-val, .kb-yn) { grid-area: val; text-align: right; }
+  .kb-tbl .kb-sys { grid-area: sys; }
+  .kb-tbl .kb-when { grid-area: when; text-align: right; }
+  .kb-tbl .kb-with { grid-area: with; color: var(--muted); }
+  .kb-tbl .kb-with::before { content: "flying "; }
+  .kb-tbl .kb-att { grid-area: att; color: var(--muted); }
+  .kb-tbl .kb-att::after { content: " " attr(data-unit); }
+  .kb-tbl .kb-before { grid-area: before; }
+  .kb-tbl .kb-before::before { content: "Killed just before: "; color: var(--muted); }
+  .kb-tbl td.kb-why { grid-area: why; margin-top: 4px; }
+  .kb-k-yes td:first-child { box-shadow: none; }
+  .kb-tbl tr.kb-k-yes { box-shadow: inset 3px 0 0 var(--danger-edge); }
+
+  /* Map and Kills: what is used all the time stays in the row, the rest is behind "Filters". */
+  html:not(.kiosk) .phone-more { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .phone-more[aria-expanded="true"] { color: var(--text); background: var(--accent-tint); border-color: var(--accent); }
+  html:not(.kiosk) #map-settings { gap: 8px; }
+  html:not(.kiosk) #map-settings .map-ctl:has(.map-find) { flex: 1 1 90px; }
+  html:not(.kiosk) #map-settings .map-find { height: 44px; }
+  html:not(.kiosk) #map-settings .map-ctl:has([name="map-view"]) > .lbl { display: none; }
+  html:not(.kiosk) #map-settings:not(.open) > :is(#map-win-ctl, #map-mode-ctl, #map-min-ctl, .map-ctl:has(#map-wh), .map-ctl:has(#map-near), .war-btn) { display: none; }
+  /* connected: just the dot; a lost connection is spelled out on a line of its own */
+  html:not(.kiosk) .map-live { order: -1; }
+  html:not(.kiosk) :is(.map-live, .kf-live):not(.bad) { font-size: 0; gap: 0; }
+  html:not(.kiosk) .map-live.bad { flex-basis: 100%; }
+  /* History keeps its player; dates and names fold too, unless someone is filtered on */
+  html:not(.kiosk) #map-settings:not(.open) ~ #map-hist > .map-ctl:not(.map-play-ctl, :has(.map-who)) { display: none; }
+
+  html:not(.kiosk) #kf-controls:not(.open) > .map-ctl:not(:has([name="kf-sort"])) { display: none; }
+  html:not(.kiosk) #kf-controls .map-ctl:has([name="kf-sort"]) > .lbl { display: none; }
+  html:not(.kiosk) #kf-controls .kf-chk { min-height: 44px; }
+  html:not(.kiosk) main.page.kf { padding-top: 10px; }
+  html:not(.kiosk) .kf .page-h { gap: 6px 10px; margin-bottom: 10px; }
+  html:not(.kiosk) .kf .page-h h1 { font-size: 24px; }
+  html:not(.kiosk) .kf .page-h p { display: none; }
+  html:not(.kiosk) .kf .page-h .btn, html:not(.kiosk) .kf-fold { padding: 0 10px; font-size: 13px; }
+  /* totals in one compact block */
+  html:not(.kiosk) .kf-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; background: var(--panel); border: 1px solid var(--line); }
+  html:not(.kiosk) .kf-tile { padding: 6px 10px; background: none; border: 0; }
+  html:not(.kiosk) .kf-tile .lbl { font-size: 11px; white-space: nowrap; }
+  html:not(.kiosk) .kf-v { margin-top: 0; font-size: 20px; }
+  html:not(.kiosk) .kf-d { display: none; }
+  html:not(.kiosk) .kf-tile-big { order: 1; grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 44px; border-top: 1px solid var(--line); }
+  html:not(.kiosk) .kf-tile-big .kf-v { flex: none; max-width: 60%; font-size: 17px; }
+  html:not(.kiosk) .kf-tile-big .kf-d { display: block; flex: 1; margin: 0; min-height: 0; }
+  /* hot systems: one row to swipe */
+  html:not(.kiosk) .kf-hot { flex-wrap: nowrap; padding: 6px 0 6px 10px; }
+  html:not(.kiosk) .kf-hot-w { display: none; }
+  html:not(.kiosk) .kf-hot-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 10px; }
+  html:not(.kiosk) .kf-hot-sys { flex: none; min-height: 44px; }
+}

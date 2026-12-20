@@ -307,6 +307,26 @@ function renderSessionBlock(cur, meId) {
     "</div></div></section>";
 }
 
+/**
+ * The phone's one-line stand-in for the session block.
+ * @param {any} cur GET /api/sessions/current
+ * @returns {string}
+ */
+function phoneBarLabel(cur) {
+  if (!cur) return "Loading session…";
+  if (!cur.shared) return "Personal session";
+  return "<b>" + escapeHtml((cur.owner_name || "Unknown") + "'s channel") + '</b> <span class="pb-n">· ' + (Number(cur.member_count) || 0) + "</span>";
+}
+
+/**
+ * Whether the phone shows the paste box: as last tapped, else only with no
+ * live systems to look at, or with text typed in it.
+ * @param {boolean | null} choice @param {boolean} empty @param {boolean} typed
+ */
+function scanFoldOpen(choice, empty, typed) {
+  return choice === null ? empty || typed : choice;
+}
+
 // ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
@@ -316,21 +336,22 @@ const COLLAPSED_KEY = "tilesCollapsed";
 const EDGE_FADE_PX = 32;
 const CHEVRON_DOWN = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 
-/** Whether the live-systems column was left collapsed; false when storage is unavailable. */
+/** Whether the live-systems column was left collapsed. Until chosen, only a phone starts collapsed. */
 function readCollapsed() {
   try {
-    return typeof localStorage !== "undefined" && Boolean(localStorage.getItem(COLLAPSED_KEY));
+    const stored = typeof localStorage !== "undefined" ? localStorage.getItem(COLLAPSED_KEY) : null;
+    return stored === null ? isPhone() : Boolean(stored);
   } catch {
-    return false;
+    return isPhone();
   }
 }
 
 /** localStorage key for the one-line verdict banner: "1" slim, "0" full, missing until chosen. */
 const SLIM_KEY = "bannerSlim";
 
-/** Whether the banner is slim: the remembered choice, else slim in kiosk mode only. @param {string | null} stored @param {boolean} kiosk */
-function slimDefault(stored, kiosk) {
-  return stored === null ? kiosk : stored === "1";
+/** Whether the banner is slim: the remembered choice, else slim in kiosk mode and on phones. @param {string | null} stored @param {boolean} small */
+function slimDefault(stored, small) {
+  return stored === null ? small : stored === "1";
 }
 
 /** The remembered banner choice; null when never chosen or storage is unavailable. */
@@ -349,7 +370,12 @@ const state = {
   selected: null,
   /** The system the user clicked; wins back the selection when its card returns after a reopen. @type {number | null} */
   wanted: null,
-  showLow: true,
+  /** A phone starts with the low threats hidden. */
+  showLow: !isPhone(),
+  /** Phone: whether the paste box was tapped open or closed; null until then (scanFoldOpen). @type {boolean | null} */
+  scanOpen: null,
+  /** The stream has settled without any live system. */
+  noSystems: false,
   /** trackRaised memory: per system, last level per capsuleer. Never cleared on a stream reopen. @type {Map<number, any>} */
   raisedMemory: new Map(),
   /** When this page last sent a list edit (ms). */
@@ -597,8 +623,11 @@ function isOwnScan(scan) {
 function showSelected(id) {
   const again = scrollToTile(id);
   if (again) again.focus({ preventScroll: true });
-  // Phones: the detail is below the row; take the reader there.
-  if (window.matchMedia("(max-width: 760px)").matches) byId("detail").scrollIntoView({ block: "start" });
+  // Phones: the detail is below the row; take the reader there unless it
+  // already starts in the upper half of the screen.
+  if (!window.matchMedia("(max-width: 760px)").matches) return;
+  const top = byId("detail").getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight / 2) byId("detail").scrollIntoView({ block: "start" });
 }
 
 function applyCollapsed() {
@@ -656,7 +685,7 @@ function renderDetailArea(force) {
     meId: state.me ? state.me.user.id : "",
     now: Date.now(),
     showLow: state.showLow,
-    slim: slimDefault(state.slim, isKiosk()),
+    slim: slimDefault(state.slim, isKiosk() || isPhone()),
     raised: card.raisedFrom,
     settings: state.settings,
     progress: progress || undefined,
@@ -716,7 +745,7 @@ function toggleDrivers() {
 
 /** Folds the verdict banner to one line or back, and remembers it on this device. */
 function toggleSlim() {
-  state.slim = slimDefault(state.slim, isKiosk()) ? "0" : "1";
+  state.slim = slimDefault(state.slim, isKiosk() || isPhone()) ? "0" : "1";
   try {
     localStorage.setItem(SLIM_KEY, state.slim);
   } catch {
@@ -1022,6 +1051,9 @@ function renderAll() {
   pruneAlerts(Date.now());
   const list = sortSystems([...state.cards.values()]);
   renderTiles(list);
+  if (state.cards.size || state.progress.size) state.noSystems = false;
+  else if (state.es && Date.now() >= state.settleUntil) state.noSystems = true;
+  applyScanFold();
   renderDetailArea();
   renderCorner();
   document.title = tabTitle(list);
@@ -1157,10 +1189,36 @@ function relayoutMembers() {
 }
 
 function applyConnection() {
-  const el = byId("conn");
-  if (!el) return;
-  el.textContent = state.conn.text;
-  el.className = state.conn.ok ? "live" : "live bad";
+  for (const id of ["conn", "phone-conn"]) {
+    const el = byId(id);
+    if (!el) continue;
+    el.textContent = state.conn.text;
+    el.className = state.conn.ok ? "live" : "live bad";
+  }
+}
+
+/** Phone: shows or folds the paste box (wider screens always show it). */
+function applyScanFold() {
+  const btn = byId("scan-fold");
+  if (!btn) return;
+  const open = scanFoldOpen(state.scanOpen, state.noSystems, byId("paste").value.trim() !== "");
+  byId("app").classList.toggle("scan-open", open);
+  btn.setAttribute("aria-expanded", String(open));
+  btn.textContent = open ? "Close" : "+ Scan";
+}
+
+/** Phone: the one-line bar's two buttons. */
+function wirePhoneBar() {
+  byId("sess-fold").addEventListener("click", () => {
+    const open = byId("app").classList.toggle("sess-open");
+    byId("sess-fold").setAttribute("aria-expanded", String(open));
+    const ul = byId("members");
+    if (open && ul) layoutMembers(ul, state.membersOpen);
+  });
+  byId("scan-fold").addEventListener("click", () => {
+    state.scanOpen = byId("scan-fold").getAttribute("aria-expanded") !== "true";
+    applyScanFold();
+  });
 }
 
 /** @param {boolean} open */
@@ -1180,6 +1238,7 @@ function renderSession() {
   const key = JSON.stringify(cur);
   if (key === state.sessionKey) return;
   state.sessionKey = key;
+  byId("phone-chan").innerHTML = phoneBarLabel(cur);
   byId("session-box").innerHTML = renderSessionBlock(cur, state.me ? state.me.user.id : "");
   applyConnection();
   setInviteOpen(state.inviteOpen);
@@ -1676,7 +1735,10 @@ function onSettled() {
   // A system that did not come back (it expired meanwhile, or another
   // session) is new again the next time it is scanned.
   for (const id of [...state.scanAlerts.keys()]) if (!state.cards.has(id)) state.scanAlerts.delete(id);
-  if (state.cards.size === 0) renderAll();
+  if (state.cards.size === 0) {
+    state.noSystems = state.progress.size === 0;
+    renderAll();
+  }
 }
 
 /** @param {string} text @param {boolean} ok */
@@ -1782,6 +1844,8 @@ async function submitScan() {
   try {
     await api("/api/scans", { method: "POST", body: JSON.stringify({ text, system: byId("system").value.trim() }) });
     byId("paste").value = "";
+    state.scanOpen = null;
+    applyScanFold();
     notify("Scan submitted.");
   } catch (e) {
     notify(/** @type {Error} */ (e).message, true);
@@ -1936,6 +2000,7 @@ async function start() {
   wireBreakdown();
   wireKioskButton(byId("kiosk-btn"), () => renderDetailArea(true));
   wireSettingsFold();
+  wirePhoneBar();
   applyCollapsed();
   renderAll();
   const tiles = byId("tiles");
