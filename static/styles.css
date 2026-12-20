@@ -1332,15 +1332,19 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
   .map-cards { top: 8px; right: 8px; }
   .map-ctl { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
   .map-ctl:has(.map-find) { flex-basis: 100%; }
-  /* a long war list scrolls sideways in one row, and the page scrolls rather
-     than squeezing the map away */
+  .map-find { flex: 1; width: auto; min-width: 0; }
+}
+
+/* War mode must not squeeze the map away: the map keeps a minimum height and
+   the page scrolls when the bars need the rest of the window. */
+body[data-page="map"]:has(.war-bar:not([hidden])) { overflow-y: auto; }
+body[data-page="map"]:has(.war-bar:not([hidden])) > * { flex-shrink: 0; }
+body[data-page="map"]:has(.war-bar:not([hidden])) > .map-main { min-height: 280px; }
+/* On small screens, either way up, a long war list is one row that scrolls sideways. */
+@media (max-width: 760px), (max-height: 600px) {
   .war-list-ctl { flex-basis: 100%; }
   .war-bar .map-who-list { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; overflow-x: auto; }
   .war-bar .map-who { flex: none; white-space: nowrap; }
-  body[data-page="map"]:has(.war-bar:not([hidden])) { overflow-y: auto; }
-  body[data-page="map"]:has(.war-bar:not([hidden])) > * { flex-shrink: 0; }
-  body[data-page="map"]:has(.war-bar:not([hidden])) > .map-main { min-height: 280px; }
-  .map-find { flex: 1; width: auto; min-width: 0; }
 }
 
 /* ---------- sign-in page (static/login.html) ---------- */
