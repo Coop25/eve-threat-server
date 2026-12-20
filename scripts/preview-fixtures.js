@@ -13,8 +13,10 @@
 // progress, row batches, card_done), ?scanning=new (the same for Jita, which
 // has no card yet), ?breakdown=anti /
 // ?breakdown=hunter (opens the kill breakdown of Sera Valkyr, an anti-ganker
-// in Uedama, or of Korrin Thale, a hunter in Tama). Submitting the paste box
-// plays such a scan too.
+// in Uedama, or of Korrin Thale, a hunter in Tama; ?breakdown=ganker: Murl
+// Gantry, who lost ships to CONCORD), ?kill=1 (three seconds in, a capsuleer
+// nobody scanned kills someone in Tama). Submitting the paste box plays such
+// a scan too.
 // Never served by the Go binary.
 (function () {
   "use strict";
@@ -130,6 +132,7 @@
       alliance_zkill_url: allyId ? zkill("alliance", allyId) : "",
       corporation_id: corpId, alliance_id: allyId,
       standing: t.standing,
+      concord_losses: t.concord ? t.concord[0] : undefined, concord_no_kill: t.concord ? t.concord[1] : undefined,
     };
   }
 
@@ -225,7 +228,7 @@
         threat("Pell Morrow", "Ninth Ledger", "", 3, 0, "12d", "caution"),
       ].concat(lows(61)) },
     { id: 30002768, name: "Uedama", security: 0.5, space: "highsec", by: "coop25", age: "2m", coverage: true,
-      rows: [threat("Murl Gantry", "Saltgrave Collective", "", 6, 5, "1d", "caution", ["ganker"]),
+      rows: [Object.assign(threat("Murl Gantry", "Saltgrave Collective", "", 6, 5, "1d", "caution", ["ganker"]), { concord: [9, 4] }),
         threat("Sera Valkyr", "Highway Patrol Watch", "Safe Lanes Accord", 19, 0, "3h", "low")].concat(lows(22)) },
     { id: 30003504, name: "Rancer", security: 0.4, space: "lowsec", by: "Halvard", age: "3m", character: "Halvard Rask",
       rows: [threat("Isk Harrow", "Gatecamp Gentry", "", 19, 0, "2h", "high", ["hunter"])].concat(lows(14)) },
@@ -514,11 +517,28 @@
       kills,
       hulls: hullsOf(kills),
       hours: hoursOf(kills),
+      concord: concordOf(r),
       losses: level === "high"
         ? [{ killmail_id: 9100001, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 22456, ship_name: "Sabre", attackers: 7, value: 74300000, zkill_url: "https://zkillboard.com/kill/9100001/" },
           { killmail_id: 9100002, time: ago("3d"), system_id: 30002813, system_name: "Tama", security: 0.3, space: "lowsec", ship_type_id: 670, ship_name: "Capsule", attackers: 7, value: 1200000, zkill_url: "https://zkillboard.com/kill/9100002/" }]
         : [],
     };
+  }
+
+  /** Ships lost to CONCORD: the failed attempts newest, as scan.breakdownConcord lists them. */
+  function concordOf(r) {
+    const n = r.concord_losses || 0;
+    const noKill = r.concord_no_kill || 0;
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const id = 9200001 + i;
+      list.push({
+        killmail_id: id, time: ago(5 + i * 31 + "h"), system_id: 30002768, system_name: "Uedama", security: 0.5, space: "highsec",
+        ship_type_id: 16240, ship_name: "Catalyst", attackers: 3, value: i % 3 ? 9400000 : 0, zkill_url: zkill("kill", id),
+        kill_ship_name: i % 2 === 0 || i >= noKill * 2 ? "Retriever" : "", kill_url: i % 2 === 0 || i >= noKill * 2 ? zkill("kill", id - 100) : "",
+      });
+    }
+    return { losses: n, no_kill: noKill, list };
   }
 
   /** Top attacking hulls of the sample kills, as scan.topHulls counts them. */
@@ -599,7 +619,7 @@
   function openBreakdownOnLoad() {
     const which = params.get("breakdown");
     if (!which) return;
-    const [sysId, name] = which === "hunter" ? [30002813, "Korrin Thale"] : [30002768, "Sera Valkyr"];
+    const [sysId, name] = which === "hunter" ? [30002813, "Korrin Thale"] : which === "ganker" ? [30002768, "Murl Gantry"] : [30002768, "Sera Valkyr"];
     setTimeout(() => {
       const tile = document.querySelector('.tile[data-system="' + sysId + '"]');
       if (tile) tile.click();
@@ -915,6 +935,24 @@
     for (const es of sources) emit(es, type, data);
   }
 
+  /** A kill in Tama by Korrin Thale and a stranger, who joins the card as the server's re-score adds them. */
+  function killInTama(es) {
+    const sys = SYSTEMS[0];
+    const stranger = row(threat("Sable Renn", "Pator Tech School", "", 1, 0, "20s", "low"));
+    const victim = fakeId("character", "Dorn Vask");
+    emit(es, "kill_here", {
+      system_id: sys.id, quiet: false,
+      kill: {
+        killmail_id: 9300001, time: ago("20s"), victim_id: victim, victim_name: "Dorn Vask", ship_name: "Vexor", value: 31000000,
+        killers: [stranger, row(sys.rows[0])].map((r) => ({ character_id: r.character_id, name: r.name })), killer_count: 2, zkill_url: zkill("kill", 9300001),
+      },
+    });
+    setTimeout(() => {
+      const c = cardEvent(sys).card;
+      emit(es, "card_rows", { system_id: sys.id, rows: [Object.assign({ key: "sable renn" }, stranger)], verdict: c.result.verdict, groups: [], scored: c.rows.length + 1, total: c.rows.length + 1, raised: false });
+    }, 2000);
+  }
+
   /** The initial burst the server sends on connect: every live card, oldest first. */
   function initialCards(es) {
     if (EMPTY) return;
@@ -926,6 +964,7 @@
     }).sort((a, b) => Date.parse(a.scan.created_at) - Date.parse(b.scan.created_at));
     for (const ev of evs) emit(es, "card", ev);
     setTimeout(() => emit(es, "card", cardEvent(SYSTEMS[0], { raised: true })), 1500);
+    if (params.get("kill") === "1") setTimeout(() => killInTama(es), 3000);
     if (params.get("scanning") === "1") setTimeout(() => simulateScan(SYSTEMS[0], 1200, 500, 1500), 2000);
     if (params.get("scanning") === "new") setTimeout(() => simulateScan(JITA, 3060, 500, 3000), 2000);
   }

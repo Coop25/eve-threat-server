@@ -17,6 +17,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/esi"
 	"github.com/Coop25/eve-threat-server/internal/ingest"
 	"github.com/Coop25/eve-threat-server/internal/killfeed"
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/standings"
@@ -90,7 +91,8 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	ec.Observe = m.esiObserve
 	cards := scan.NewService(esi.NewResolver(ec, st, nil), st, static.Load(), nil)
 	cards.SetOnCardScored(m.cardScored)
-	hub := live.NewHub(scorer{cards}, rescoreDebounce, cfg.CardTTL, live.Clock{})
+	feedNames := esi.NewFeedNames(ec, st)
+	hub := live.NewHub(scorer{cards, st, feedNames, static.Load}, rescoreDebounce, cfg.CardTTL, live.Clock{})
 	defer hub.Close()
 	zc := zkill.NewClient(zkill.Options{
 		BaseR2Z2: opts.R2Z2BaseURL, BaseAPI: opts.ZkillAPIBaseURL, UserAgent: ua,
@@ -109,7 +111,6 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 		log.Printf("map systems not loaded yet: %v", err)
 	}
 	feed := killfeed.New(newKillNamer(st, static.Load), mapSet.has, time.Now)
-	feedNames := esi.NewFeedNames(ec, st)
 	feed.SetFiller(feedNames, feedNameGather, feedNameTimeout)
 	w.start("kill feed", feed.Run)
 	w.start("static data", func(ctx context.Context) error {
@@ -308,7 +309,35 @@ func webDeps(cfg config.Config, st *store.Store) (web.Deps, error) {
 
 // scorer is the hub's live.Scorer: a *scan.Service whose NewStream returns
 // the stream as a live.CardStream.
-type scorer struct{ *scan.Service }
+type scorer struct {
+	*scan.Service
+	names nameSource
+	// fill caches the names of a kill's capsuleers that are not yet known.
+	fill killfeed.Filler
+	snap func() *staticdata.Snapshot
+}
+
+// KillHere implements live.Scorer.
+func (s scorer) KillHere(ctx context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
+	if ctx.Err() != nil {
+		return scan.NewKillHere(km, nil, s.snap()) // it waited too long for its turn
+	}
+	named := km // only the attackers that will be shown need a name
+	named.Attackers = scan.KillersOf(km)
+	// Its own limit, so that cached names are still read when ESI is slow.
+	fctx, cancel := context.WithTimeout(ctx, feedNameTimeout)
+	defer cancel()
+	s.fill.Fill(fctx, []killmail.Killmail{named})
+	ids := []int64{km.Victim.CharacterID}
+	for _, a := range named.Attackers {
+		ids = append(ids, a.CharacterID)
+	}
+	names, err := s.names.CharacterNames(ctx, ids)
+	if err != nil {
+		log.Printf("kill here: names: %v", err)
+	}
+	return scan.NewKillHere(km, names, s.snap())
+}
 
 func (s scorer) NewStream(names []string, systemID int32, set threat.Settings, base *scan.Card) live.CardStream {
 	return s.Service.NewStream(names, systemID, set, base)

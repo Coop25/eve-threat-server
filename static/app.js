@@ -155,13 +155,22 @@ async function toggleNotify(on) {
 /**
  * Title, body and tag of a card's notification: "<system> · <VERDICT>", the
  * dangerous arrivals as "Name (new)" (for an arrival) or the driving
- * capsuleers, at most NOTIFY_NAMES then "+N", else the headline.
+ * capsuleers, at most NOTIFY_NAMES then "+N", else the headline. For a kill in
+ * the system ("kill"), card.alert_kill and who did it.
  * @param {any} card
- * @param {string} reason from alertReason
+ * @param {string} reason from alertReason, or "kill"
  * @returns {{title: string, body: string, tag: string}}
  */
 function notificationText(card, reason) {
   const v = verdictOf(card);
+  const kill = reason === "kill" ? card.alert_kill : null;
+  if (kill) {
+    return {
+      title: systemName(card) + " · KILL",
+      body: (kill.ship_name || "A ship") + " destroyed by " + killersText(kill),
+      tag: "ets-system-" + card.system_id,
+    };
+  }
   const names = reason === "arrival"
     ? dangerousArrivals(card).map((r) => String(r.name) + " (new)")
     : drivingRows(card).map((/** @type {any} */ r) => String(r.name));
@@ -349,6 +358,12 @@ const state = {
   progress: new Map(),
   /** Systems that set off the danger sound and were not opened, dismissed or timed out (DANGER_ALERT_MS) yet, oldest first, with when they alerted (ms). @type {Map<number, number>} */
   alerts: new Map(),
+  /** The kill each alerting system alerts for, when it is a kill and not the verdict. @type {Map<number, any>} */
+  alertKills: new Map(),
+  /** The changed rows of the batch each danger alert came from. @type {Map<number, any[]>} */
+  alertRows: new Map(),
+  /** Kills told before their system's first card came; they alert with it. @type {Map<number, any[]>} */
+  earlyKills: new Map(),
   /** @type {any} */
   alertTimer: null,
   /** Per system, the alert memory of its current scan (scanAlertMemory), so batches, re-scores and a reconnect's snapshot never alert twice. Never cleared on a reopen; dropped when the card expires. @type {Map<number, {scanId: any, seen: Set<string>, danger: boolean}>} */
@@ -405,6 +420,18 @@ function reselect() {
   state.selected = pickSelected(cards, keep);
 }
 
+/** Takes a system's alert down. @param {number} id */
+function dropAlert(id) {
+  state.alerts.delete(id);
+  state.alertKills.delete(id);
+  state.alertRows.delete(id);
+}
+
+/** The verdict is below danger: its alert goes, one for a kill stays. @param {number} id */
+function dropDangerAlert(id) {
+  if (!state.alertKills.has(id)) dropAlert(id);
+}
+
 /**
  * The user picked a system: show it, and keep it picked across reopens.
  * @param {number} id
@@ -414,7 +441,7 @@ function selectSystem(id) {
   if (!state.cards.has(id)) return false;
   state.wanted = id;
   state.selected = id;
-  state.alerts.delete(id);
+  dropAlert(id);
   renderAll();
   return true;
 }
@@ -1008,7 +1035,7 @@ function renderAll() {
 function pruneAlerts(now) {
   let next = Infinity;
   for (const [id, at] of [...state.alerts]) {
-    if (now - at >= DANGER_ALERT_MS) state.alerts.delete(id);
+    if (now - at >= DANGER_ALERT_MS) dropAlert(id);
     else next = Math.min(next, at + DANGER_ALERT_MS);
   }
   clearTimeout(state.alertTimer);
@@ -1027,7 +1054,8 @@ function renderCorner() {
   const dangers = byId("dangers");
   const scan = byId("scan-now");
   if (!dangers || !scan) return;
-  setHtml(dangers, renderDangerAlerts([...state.alerts.keys()].reverse().map((id) => state.cards.get(id)).filter(Boolean)));
+  setHtml(dangers, renderDangerAlerts([...state.alerts.keys()].reverse().filter((id) => state.cards.has(id))
+    .map((id) => ({ ...state.cards.get(id), alert_kill: state.alertKills.get(id) }))));
 
   const running = [...state.progress.entries()].sort((a, b) => b[1].at - a[1].at);
   const name = (/** @type {number} */ id) => state.systemNames.get(id) || "";
@@ -1048,7 +1076,7 @@ function onDangersClick(e) {
   const btn = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (e.target).closest("button"));
   if (!btn) return;
   if (btn.dataset.dismiss) {
-    state.alerts.delete(Number(btn.dataset.dismiss));
+    dropAlert(Number(btn.dataset.dismiss));
     renderAll();
     return;
   }
@@ -1310,7 +1338,7 @@ function scanAlertMemory(systemId, scan) {
 function markAlert(systemId, reason) {
   if (!reason) return false;
   if (!(state.settings && state.settings.alert_sound) && !notifyActive()) return false;
-  state.alerts.delete(systemId); // back in as the newest
+  dropAlert(systemId); // back in as the newest
   state.alerts.set(systemId, Date.now());
   return true;
 }
@@ -1345,7 +1373,7 @@ function showCard(card, opts) {
   if (o.follow) scrollToTile(card.system_id);
   if (o.alert) {
     if (state.settings && state.settings.alert_sound) beep();
-    maybeNotify(card, o.reason || "");
+    maybeNotify({ ...card, alert_kill: state.alertKills.get(card.system_id) }, o.reason || "");
   }
 }
 
@@ -1403,7 +1431,7 @@ function onCardStartEvent(data) {
   const total = Number(ev.card.total) || 0;
   if (total > 0) state.progress.set(id, { stage: "scoring", done: 0, total, names: total, rows: false, at: Date.now() });
   else state.progress.delete(id);
-  showCard(card, { follow: followOwnScan(id, ev.scan) });
+  showCard(card, { follow: followOwnScan(id, ev.scan), alert: takeEarlyKill(id, card), reason: "kill" });
 }
 
 /**
@@ -1424,6 +1452,7 @@ function onCardRowsEvent(data) {
   /** @type {string} */
   let reason = "";
   if (settled()) reason = batchAlert(before, ev, mem.seen, Boolean(before.firstSight) && !mem.danger);
+  if (reason && onlyKillersRose(id, ev.rows)) reason = "";
   // Every High arrival in the batch counts as seen, whatever alerted.
   const arrived = new Set((before.arrived || []).map((/** @type {any} */ n) => String(n).toLowerCase()));
   for (const r of ev.rows || []) {
@@ -1438,7 +1467,32 @@ function onCardRowsEvent(data) {
     // A re-score that changed rows alone: who rose is marked raised.
     card.raisedFrom = trackRaised(state.raisedMemory, card);
   }
-  showCard(card, { alert: markAlert(id, reason), reason });
+  const alert = markAlert(id, reason);
+  if (alert) state.alertRows.set(id, ev.rows || []);
+  showCard(card, { alert, reason });
+}
+
+/**
+ * Whether a batch's High rows are all killers of the kill whose alert is still
+ * up: that alert already told the person, so it stays and no second one sounds.
+ * @param {number} id
+ * @param {any[]} rows
+ * @returns {boolean}
+ */
+function onlyKillersRose(id, rows) {
+  const kill = state.alertKills.get(id);
+  return Boolean(kill) && highAreKillers(kill, rows);
+}
+
+/**
+ * Whether rows has High ones and all of them took part in the kill.
+ * @param {any} kill
+ * @param {any[] | undefined} rows
+ * @returns {boolean}
+ */
+function highAreKillers(kill, rows) {
+  const high = (rows || []).filter((r) => r.level === "high");
+  return high.length > 0 && high.every((r) => tookPart(kill, r));
 }
 
 /**
@@ -1456,11 +1510,75 @@ function onCardDoneEvent(data) {
   card.raisedFrom = trackRaised(state.raisedMemory, card);
   endProgress(id);
   const danger = verdictOf(card).level === "danger";
-  if (!danger) state.alerts.delete(id);
+  if (!danger) dropDangerAlert(id);
   const mem = scanAlertMemory(id, card.scan);
   const reason = danger && ev.raised && settled() ? "raised" : "";
   if (danger) mem.danger = true;
   showCard(card, { alert: markAlert(id, reason), reason });
+}
+
+/** Puts a kill's alert up as the system's newest. @param {number} id @param {any} kill */
+function putKillAlert(id, kill) {
+  dropAlert(id); // back in as the newest
+  state.alerts.set(id, Date.now());
+  state.alertKills.set(id, kill);
+}
+
+/** How long after a danger alert the news of the kill behind it may come (ms). */
+const KILL_NEWS_MS = 10000;
+
+/**
+ * Whether the danger alert that just sounded was this kill's doing: its
+ * killers' rows can be scored before the kill's names are looked up. The kill
+ * then takes the alert over without a second sound.
+ * @param {number} id
+ * @param {any} kill
+ * @returns {boolean}
+ */
+function raisedByKill(id, kill) {
+  const at = state.alerts.get(id);
+  if (at === undefined || state.alertKills.has(id)) return false;
+  if (Date.now() - at > KILL_NEWS_MS || at < Date.parse(kill.time)) return false;
+  return highAreKillers(kill, state.alertRows.get(id));
+}
+
+/**
+ * Alerts, once, for the kills told before this card came: the newest one the
+ * card lists.
+ * @param {number} id
+ * @param {any} card
+ * @returns {boolean} whether it alerts
+ */
+function takeEarlyKill(id, card) {
+  const early = new Set((state.earlyKills.get(id) || []).map((k) => k.killmail_id));
+  state.earlyKills.delete(id);
+  const kill = (card.kills_here || []).find((/** @type {any} */ k) => early.has(k.killmail_id)); // newest first
+  if (!kill) return false;
+  putKillAlert(id, kill);
+  return true;
+}
+
+/**
+ * Somebody was killed in a live system (kill_here). Unless only blues took
+ * part, the system's tile flashes and the corner names the kill whatever the
+ * sound and notification switches say; those play and show when on.
+ * @param {string} data
+ */
+function onKillHereEvent(data) {
+  const ev = parseSystemEvent(data);
+  if (!ev || !ev.kill) return;
+  const id = ev.system_id;
+  const before = state.cards.get(id);
+  if (!before) {
+    // The system's first card is about to open and lists the kill.
+    if (!ev.quiet) state.earlyKills.set(id, [...(state.earlyKills.get(id) || []), ev.kill]);
+    return;
+  }
+  const card = applyKillHere(before, ev.kill);
+  if (!card) return;
+  const told = raisedByKill(id, ev.kill);
+  if (!ev.quiet) putKillAlert(id, ev.kill);
+  showCard(card, { alert: !ev.quiet && !told, reason: "kill" });
 }
 
 /**
@@ -1498,7 +1616,7 @@ function onCardEvent(data) {
     state.progress.set(id, { stage: "scoring", done: Number(card.scored) || 0, total, names: total, rows: true, at: Date.now() });
   } else {
     endProgress(id);
-    if (verdictOf(card).level !== "danger") state.alerts.delete(id);
+    if (verdictOf(card).level !== "danger") dropDangerAlert(id);
   }
   const arrivals = dangerousArrivals(card).map((r) => String(r.name).toLowerCase());
   const fresh = arrivals.filter((k) => !mem.seen.has(k));
@@ -1506,8 +1624,9 @@ function onCardEvent(data) {
   const isNew = firstSight && settled() && !mem.danger;
   if (verdictOf(card).level === "danger") mem.danger = true;
   const event = { card, raised: Boolean(ev.raised) && settled(), isNew, arrival: settled() && fresh.length > 0 };
-  const reason = alertReason(event);
-  showCard(card, { follow: followOwnScan(id, ev.scan), alert: markAlert(id, reason), reason });
+  const early = takeEarlyKill(id, card);
+  const reason = early ? "kill" : alertReason(event);
+  showCard(card, { follow: followOwnScan(id, ev.scan), alert: early || markAlert(id, reason), reason });
 }
 
 /** @param {string} data */
@@ -1519,7 +1638,8 @@ function onExpiredEvent(data) {
     return;
   }
   state.cards.delete(id);
-  state.alerts.delete(id);
+  dropAlert(id);
+  state.earlyKills.delete(id);
   state.scanAlerts.delete(id);
   // Removed mid-scan: no scanning tile in its place.
   state.progress.delete(id);
@@ -1537,6 +1657,7 @@ function onExpiredEvent(data) {
  */
 function onStreamOpen() {
   state.cards.clear();
+  state.earlyKills.clear();
   state.progress.clear();
   state.scanDone = null;
   state.settleUntil = Date.now() + SETTLE_MS;
@@ -1551,7 +1672,7 @@ function onStreamOpen() {
  */
 function onSettled() {
   if (state.wanted != null && !state.cards.has(state.wanted)) state.wanted = null;
-  for (const id of [...state.alerts.keys()]) if (!state.cards.has(id)) state.alerts.delete(id);
+  for (const id of [...state.alerts.keys()]) if (!state.cards.has(id)) dropAlert(id);
   // A system that did not come back (it expired meanwhile, or another
   // session) is new again the next time it is scanned.
   for (const id of [...state.scanAlerts.keys()]) if (!state.cards.has(id)) state.scanAlerts.delete(id);
@@ -1587,6 +1708,7 @@ function connect() {
   es.addEventListener("card_start", (e) => onCardStartEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_rows", (e) => onCardRowsEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_done", (e) => onCardDoneEvent(/** @type {MessageEvent} */ (e).data));
+  es.addEventListener("kill_here", (e) => onKillHereEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_failed", (e) => onScanFailedEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("card_expired", (e) => onExpiredEvent(/** @type {MessageEvent} */ (e).data));
   es.addEventListener("scan_progress", (e) => onProgressEvent(/** @type {MessageEvent} */ (e).data));

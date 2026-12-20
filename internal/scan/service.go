@@ -108,6 +108,9 @@ type Card struct {
 	Scanning bool `json:"scanning,omitempty"`
 	Scored   int  `json:"scored,omitempty"`
 	Total    int  `json:"total,omitempty"`
+	// KillsHere are the newest kills in the system, newest first; the live
+	// hub fills it.
+	KillsHere []KillHere `json:"kills_here,omitempty"`
 }
 
 // Departed is a capsuleer in the previous scan who is not in this one.
@@ -137,6 +140,14 @@ type Row struct {
 	// capsuleer themselves is not counted).
 	CorpGankers     int `json:"corp_gankers,omitempty"`
 	AllianceGankers int `json:"alliance_gankers,omitempty"`
+	// ConcordLosses counts the ships they lost to CONCORD in the window,
+	// ConcordNoKill those with no kill of theirs just before. A hint: it does
+	// not change the threat level.
+	ConcordLosses int `json:"concord_losses,omitempty"`
+	ConcordNoKill int `json:"concord_no_kill,omitempty"`
+	// Seen marks a capsuleer who is not in the scan: they killed somebody in
+	// the system after it. The next scan's card starts without them.
+	Seen bool `json:"seen,omitempty"`
 }
 
 // Watch lists the IDs on a card.
@@ -289,11 +300,13 @@ type entityData struct {
 	recent  map[int64]threat.EntityActivity
 	gankers map[int64][]int64
 	names   map[int64]string
+	// concord counts the capsuleers' own losses to CONCORD, by character.
+	concord map[int64]store.ConcordCount
 }
 
 func newEntityData() *entityData {
 	return &entityData{loaded: map[int64]bool{}, recent: map[int64]threat.EntityActivity{},
-		gankers: map[int64][]int64{}, names: map[int64]string{}}
+		gankers: map[int64][]int64{}, names: map[int64]string{}, concord: map[int64]store.ConcordCount{}}
 }
 
 // loadEntities loads the recent activity, ganker sets and names of the
@@ -375,6 +388,8 @@ func (e *scoreEnv) score(pilots []threat.PilotInput, isPending []bool, nPending 
 			row.AllianceName, row.AllianceZkillURL = ent.names[p.AllianceID], zkillURL("alliance", p.AllianceID)
 			row.CorpGankers = othersIn(ent.gankers[p.CorporationID], p.CharacterID)
 			row.AllianceGankers = othersIn(ent.gankers[p.AllianceID], p.CharacterID)
+			c := ent.concord[p.CharacterID]
+			row.ConcordLosses, row.ConcordNoKill = c.Losses, c.NoKill
 		}
 		rows[i] = row
 	}
@@ -455,6 +470,9 @@ func (s *Service) build(ctx context.Context, names []string, systemID int32, set
 	}
 
 	ent := newEntityData()
+	if ent.concord, err = s.st.ConcordLossCounts(ctx, card.Watch.Characters, env.since); err != nil {
+		return Card{}, t, err
+	}
 	if err := s.loadEntities(ctx, ent, card.Watch.Corporations, card.Watch.Alliances, &env, &t); err != nil {
 		return Card{}, t, err
 	}

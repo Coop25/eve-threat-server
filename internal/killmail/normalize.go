@@ -75,6 +75,9 @@ func (e esiKillmail) base() Killmail {
 		AttackerCount: len(e.Attackers),
 	}
 	for _, a := range e.Attackers {
+		if a.CorporationID == ConcordCorpID && km.Victim.CharacterID != 0 {
+			km.Concord = true
+		}
 		if a.CharacterID == 0 {
 			continue
 		}

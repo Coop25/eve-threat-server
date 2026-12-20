@@ -226,6 +226,24 @@ Mark friendlies **blue** so they never raise a verdict, and **watch** known thre
 - **Watched:** raised to at least the entry's level, **High** (the default) or **Caution**. A High watch drives the Danger verdict and the alerts even with a clean killboard.
 - **When a list changes:** every affected open page reconnects and rescores at once.
 
+### Kills in a system you have open
+
+When a capsuleer is killed in a system on your board, its tile flashes and a
+corner alert names the kill, even if nobody on the card was involved. The alert
+sound plays and a desktop notification shows if you have those on. The kill is
+listed on the card, and its killers get a **killed here** tag. If they came after
+your scan they are added to the table and scored like anyone else. Kills are
+announced once and only when at most 15 minutes old. zKillboard usually has a
+kill within seconds, but some arrive later. If every attacker is blue to you, the
+kill is listed without flash or sound.
+
+### CONCORD losses
+
+A **CONCORD ×N** tag counts the ships a capsuleer lost to CONCORD in your
+window. It shows gankers whose targets got away, who have no kills to show for
+it. The kill breakdown lists each loss with what they killed just before, or "no
+kill found". The tag is a hint: it does not change the threat level.
+
 ### War mode
 
 The Map and Kills pages have a **War mode** button for following one war or

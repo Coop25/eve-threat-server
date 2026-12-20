@@ -51,6 +51,7 @@ type Stream struct {
 	mu     sync.Mutex
 	inputs map[string]threat.PilotInput // scored capsuleers by key
 	rows   map[string]Row               // carried and scored rows by key
+	seen   map[string]bool              // keys AddSeen put on the card
 	result threat.Result                // so far, floored, Pilots nil
 }
 
@@ -62,7 +63,7 @@ func (s *Service) NewStream(names []string, systemID int32, set threat.Settings,
 	st := &Stream{
 		s: s, header: s.header(systemID), index: map[string]int{},
 		kills: &killCache{have: map[int64]bool{}}, facts: map[int64][]threat.KillFact{}, ent: newEntityData(),
-		sent: map[string]string{}, inputs: map[string]threat.PilotInput{}, rows: map[string]Row{},
+		sent: map[string]string{}, inputs: map[string]threat.PilotInput{}, rows: map[string]Row{}, seen: map[string]bool{},
 	}
 	st.env = s.newScoreEnv(systemID, st.header.Space, set)
 	for _, n := range names {
@@ -83,6 +84,8 @@ func (s *Service) NewStream(names []string, systemID int32, set threat.Settings,
 			if _, done := st.rows[r.Key]; done {
 				continue
 			}
+			// A row marked Seen keeps the mark: the page drops it when this
+			// card starts, so it must count as changed once scored.
 			h, err := rowHash(r)
 			if err != nil {
 				continue // not carried; it is sent once scored
@@ -105,6 +108,31 @@ func (st *Stream) Header() Card { return st.header }
 // capsuleer scored so far (a group can raise one scored earlier) and returns
 // the rows that are new or changed since they were last sent.
 func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved []string) (Update, error) {
+	return st.addBatch(ctx, chars, unresolved, false)
+}
+
+// AddSeen puts capsuleers seen in the system after the scan on the card,
+// scored like the rest, and returns the rows that changed. Those already
+// scored are left as they are; changed is false when all were. Call it only
+// when Refresh may be called.
+func (st *Stream) AddSeen(ctx context.Context, chars []store.Character) (u Update, changed bool, err error) {
+	var fresh []store.Character
+	for _, c := range chars {
+		if p, ok := st.inputs[strings.ToLower(c.Name)]; c.Name != "" && !(ok && p.Resolved) {
+			fresh = append(fresh, c)
+		}
+	}
+	if len(fresh) == 0 {
+		return Update{}, false, nil
+	}
+	u, err = st.addBatch(ctx, fresh, nil, true)
+	return u, err == nil, err
+}
+
+// addBatch is add; with extend, characters that are not in the scan join it
+// (once their data is loaded, so a failure or a Snapshot meanwhile never
+// shows them half done).
+func (st *Stream) addBatch(ctx context.Context, chars []store.Character, unresolved []string, extend bool) (Update, error) {
 	if !st.holesLoaded {
 		if err := st.s.loadHoles(ctx, &st.env, &st.took); err != nil {
 			return Update{}, err
@@ -114,7 +142,7 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 	batch := make([]threat.PilotInput, 0, len(chars))
 	watch := newWatchList()
 	for _, c := range chars {
-		if _, in := st.index[strings.ToLower(c.Name)]; !in {
+		if _, in := st.index[strings.ToLower(c.Name)]; !in && !extend {
 			continue
 		}
 		p := threat.PilotInput{CharacterID: c.ID, Name: c.Name, CorporationID: c.CorporationID, AllianceID: c.AllianceID, Resolved: true}
@@ -136,6 +164,15 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 	for id, f := range killFacts(st.env.snap, st.env.near, aks) {
 		st.facts[id] = f
 	}
+	// For the whole batch, not only need: a batch that failed after loading
+	// the kills is tried again with them cached.
+	concord, err := st.s.st.ConcordLossCounts(ctx, watch.Characters, st.env.since)
+	if err != nil {
+		return Update{}, err
+	}
+	for id, c := range concord {
+		st.ent.concord[id] = c
+	}
 	if err := st.s.loadEntities(ctx, st.ent, watch.Corporations, watch.Alliances, &st.env, &st.took); err != nil {
 		return Update{}, err
 	}
@@ -144,7 +181,13 @@ func (st *Stream) add(ctx context.Context, chars []store.Character, unresolved [
 	defer st.mu.Unlock()
 	for _, p := range batch {
 		p.Kills = st.facts[p.CharacterID]
-		st.inputs[strings.ToLower(p.Name)] = p
+		key := strings.ToLower(p.Name)
+		if _, in := st.index[key]; !in {
+			st.index[key] = len(st.order)
+			st.order = append(st.order, p.Name)
+			st.seen[key] = true
+		}
+		st.inputs[key] = p
 	}
 	for _, n := range unresolved {
 		key := strings.ToLower(n)
@@ -173,6 +216,7 @@ func (st *Stream) rescore() (u Update, verdictChanged bool, err error) {
 		if isPending[i] {
 			continue
 		}
+		r.Seen = st.seen[r.Key]
 		h, err := rowHash(r)
 		if err != nil {
 			return Update{}, false, err
@@ -243,6 +287,10 @@ func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all
 		return Update{}, false, err
 	}
 	st.took.killQuery += time.Since(start)
+	concord, err := st.s.st.ConcordLossCounts(ctx, ids, st.env.since)
+	if err != nil {
+		return Update{}, false, err
+	}
 	fresh := newEntityData()
 	var corpIDs, allyIDs []int64
 	for _, id := range corps {
@@ -276,6 +324,12 @@ func (st *Stream) Refresh(ctx context.Context, chars, corps, allies []int64, all
 		delete(st.ent.recent, id)
 		delete(st.ent.gankers, id)
 		delete(st.ent.names, id)
+	}
+	for _, id := range ids {
+		delete(st.ent.concord, id)
+	}
+	for id, c := range concord {
+		st.ent.concord[id] = c
 	}
 	for id, a := range fresh.recent {
 		st.ent.recent[id] = a

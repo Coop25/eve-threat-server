@@ -38,6 +38,7 @@ type streamCardStartJSON struct {
 	Left       []scan.Departed `json:"left"`
 	Total      int             `json:"total"`
 	Scanning   bool            `json:"scanning"`
+	KillsHere  []scan.KillHere `json:"kills_here"`
 }
 
 // streamCardStart is a "card_start" event's data.
@@ -92,6 +93,13 @@ type streamProgressJSON struct {
 	Stage    string `json:"stage"`
 	Done     int    `json:"done"`
 	Total    int    `json:"total"`
+}
+
+// streamKillHere is a "kill_here" event's data.
+type streamKillHere struct {
+	SystemID int32          `json:"system_id"`
+	Kill     *scan.KillHere `json:"kill"`
+	Quiet    bool           `json:"quiet"`
 }
 
 // streamIDJSON is the data of events that only name a system ("card_expired")
@@ -205,7 +213,7 @@ func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]st
 		out := streamCardStart{SystemID: ev.SystemID, Scan: s.streamScan(r, ev.Scan, names)}
 		if c := ev.Card; c != nil {
 			out.Card = streamCardStartJSON{SystemID: c.SystemID, SystemName: c.SystemName, Security: c.Security,
-				Space: c.Space, Compared: c.Compared, Arrived: c.Arrived, Left: c.Left, Total: ev.Total, Scanning: c.Scanning}
+				Space: c.Space, Compared: c.Compared, Arrived: c.Arrived, Left: c.Left, Total: ev.Total, Scanning: c.Scanning, KillsHere: c.KillsHere}
 		}
 		return out
 	case live.EventCardRows:
@@ -223,6 +231,8 @@ func (s *Server) streamEvent(r *http.Request, ev live.Event, names map[string]st
 			out.Unresolved, out.Watch, out.Hash = c.Unresolved, c.Watch, c.Hash
 		}
 		return out
+	case live.EventKillHere:
+		return streamKillHere{SystemID: ev.SystemID, Kill: ev.Kill, Quiet: ev.Quiet}
 	case live.EventScanFailed:
 		return streamScanFailed{SystemID: ev.SystemID, Reason: ev.Reason}
 	case live.EventCard:

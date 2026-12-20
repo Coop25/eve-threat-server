@@ -202,6 +202,8 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag-hunter { color: var(--hunter-text); border-color: var(--hunter-line); }
 .tag-ganker { color: var(--ganker-text); border-color: var(--caution-line); }
 .tag-gank-org { color: var(--ganker-text); border-style: dashed; border-color: var(--caution-line); }
+.tag-concord { color: var(--ganker-text); border-color: var(--caution-line); }
+.tag-killed { color: #fff; background: var(--danger-solid); border-color: var(--danger-solid); }
 .tag-nearby { color: var(--accent); border-color: var(--accent-line); }
 /* where a capsuleer kills: colored like the security of that space; filled
    when it is the space being scanned */
@@ -656,6 +658,12 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .note svg { flex: none; margin-top: 2px; }
 .note-cov { border-color: var(--caution-line); background: var(--caution-tint); color: #f6d593; }
 .note-cov svg { color: var(--caution); }
+/* kills in this system since the scan */
+.note-kill { border-color: var(--danger-line); color: var(--text); }
+.note-kill svg, .note-kill b { color: var(--danger); }
+.note-kill b { font-weight: 600; }
+.note-kill ul { margin: 0; padding: 0; list-style: none; min-width: 0; }
+.note-kill a { color: inherit; text-decoration: underline; }
 .note-labels { border-color: var(--line); color: var(--muted); }
 .note-labels svg { color: var(--caution); }
 .note-unres { border-color: #47302f; background: #140d0e; color: var(--text); }
@@ -793,6 +801,8 @@ a.kb-name:hover { color: var(--accent); }
 .kb-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; border: 1px solid; }
 .kb-yes { color: var(--hunter-text); border-color: var(--hunter-line); }
 .kb-no { color: var(--muted); border-color: var(--line-2); }
+.kb-conc-sum { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.kb-none { color: var(--caution); }
 .kb-capnote { margin: 0 0 8px; color: var(--caution); font-size: 13px; }
 .kb-tbl { overflow-x: auto; border: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .kb-tbl table { width: 100%; min-width: 820px; border-collapse: collapse; }

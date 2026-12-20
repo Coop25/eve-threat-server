@@ -41,6 +41,25 @@ type Breakdown struct {
 	Hours [24]int `json:"hours"`
 	// Losses are their newest losses in the window that this server has.
 	Losses []BreakdownLoss `json:"losses"`
+	// Concord is what they lost to CONCORD in the window.
+	Concord BreakdownConcord `json:"concord"`
+}
+
+// BreakdownConcord counts a capsuleer's losses to CONCORD in the window;
+// NoKill had no kill of theirs just before. List has the newest
+// MaxBreakdownLosses.
+type BreakdownConcord struct {
+	Losses int                    `json:"losses"`
+	NoKill int                    `json:"no_kill"`
+	List   []BreakdownConcordLoss `json:"list"`
+}
+
+// BreakdownConcordLoss is one ship lost to CONCORD, with the kill it paid
+// for; KillURL is empty when no kill was found.
+type BreakdownConcordLoss struct {
+	BreakdownLoss
+	KillShipName string `json:"kill_ship_name"`
+	KillURL      string `json:"kill_url"`
 }
 
 // HullCount is how many kills a capsuleer made in one ship type.
@@ -213,16 +232,10 @@ func (s *Service) KillBreakdown(ctx context.Context, characterID int64, systemID
 	}
 	b.Losses = make([]BreakdownLoss, 0, len(losses))
 	for _, l := range losses {
-		sec, known := snap.SystemSecurity(l.SystemID)
-		sp := threat.UnknownSpace
-		if known {
-			sp = threat.SecurityClass(sec, l.SystemID)
-		}
-		b.Losses = append(b.Losses, BreakdownLoss{
-			KillmailID: l.KillmailID, Time: l.Time, SystemID: l.SystemID, SystemName: snap.SystemName(l.SystemID),
-			Security: sec, Space: sp, ShipTypeID: l.ShipTypeID, ShipName: snap.ShipName(l.ShipTypeID), Attackers: l.AttackerCount,
-			Value: l.TotalValue, ZkillURL: "https://zkillboard.com/kill/" + strconv.FormatInt(l.KillmailID, 10) + "/",
-		})
+		b.Losses = append(b.Losses, breakdownLoss(snap, l))
+	}
+	if b.Concord, err = s.breakdownConcord(ctx, snap, characterID, now.Add(-window)); err != nil {
+		return Breakdown{}, err
 	}
 	sort.SliceStable(b.Summary.ByCategory, func(i, j int) bool {
 		a, c := b.Summary.ByCategory[i], b.Summary.ByCategory[j]
@@ -235,6 +248,48 @@ func (s *Service) KillBreakdown(ctx context.Context, characterID int64, systemID
 		return order[a.Category] < order[c.Category]
 	})
 	return b, nil
+}
+
+func breakdownLoss(snap *staticdata.Snapshot, l store.Loss) BreakdownLoss {
+	sec, known := snap.SystemSecurity(l.SystemID)
+	sp := threat.UnknownSpace
+	if known {
+		sp = threat.SecurityClass(sec, l.SystemID)
+	}
+	return BreakdownLoss{
+		KillmailID: l.KillmailID, Time: l.Time, SystemID: l.SystemID, SystemName: snap.SystemName(l.SystemID),
+		Security: sec, Space: sp, ShipTypeID: l.ShipTypeID, ShipName: snap.ShipName(l.ShipTypeID), Attackers: l.AttackerCount,
+		Value: l.TotalValue, ZkillURL: killURL(l.KillmailID),
+	}
+}
+
+func killURL(id int64) string {
+	return "https://zkillboard.com/kill/" + strconv.FormatInt(id, 10) + "/"
+}
+
+func (s *Service) breakdownConcord(ctx context.Context, snap *staticdata.Snapshot, characterID int64, since time.Time) (BreakdownConcord, error) {
+	out := BreakdownConcord{List: []BreakdownConcordLoss{}}
+	counts, err := s.st.ConcordLossCounts(ctx, []int64{characterID}, since)
+	if err != nil {
+		return out, err
+	}
+	out.Losses, out.NoKill = counts[characterID].Losses, counts[characterID].NoKill
+	if out.Losses == 0 {
+		return out, nil
+	}
+	list, err := s.st.ConcordLosses(ctx, characterID, since, MaxBreakdownLosses)
+	if err != nil {
+		return out, err
+	}
+	for _, l := range list {
+		x := BreakdownConcordLoss{BreakdownLoss: breakdownLoss(snap, store.Loss{KillmailID: l.KillmailID, Time: l.Time,
+			SystemID: l.SystemID, ShipTypeID: l.ShipTypeID, TotalValue: l.TotalValue})}
+		if l.KillID != 0 {
+			x.KillShipName, x.KillURL = snap.ShipName(l.KillShipTypeID), killURL(l.KillID)
+		}
+		out.List = append(out.List, x)
+	}
+	return out, nil
 }
 
 // topHulls counts the attacking ship types over every kill, most first and

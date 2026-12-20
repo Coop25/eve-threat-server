@@ -3,6 +3,9 @@
 // scan_failed) into the card object the page renders. No DOM, no mutation of
 // inputs.
 
+/** How many kills a card lists (live.maxKillsHere). */
+const MAX_KILLS_HERE = 5;
+
 /**
  * @param {any} v
  * @returns {string}
@@ -13,14 +16,15 @@ function streamKey(v) {
 
 /**
  * Opens (or re-opens) a card. A shown system keeps its rows, except those of
- * capsuleers who left, and its verdict until the first batch replaces it.
+ * capsuleers who left or were only seen killing here after the last scan
+ * (row.seen), and its verdict until the first batch replaces it.
  * @param {any} prev the card now shown for the system, or null/undefined
  * @param {any} ev card_start data
  * @returns {any}
  */
 function applyStart(prev, ev) {
   const left = new Set(((ev.card && ev.card.left) || []).map((/** @type {any} */ l) => streamKey(l && typeof l === "object" ? l.name : l)));
-  const kept = prev ? (prev.rows || []).filter((/** @type {any} */ r) => !left.has(streamKey(r.key || r.name))) : [];
+  const kept = prev ? (prev.rows || []).filter((/** @type {any} */ r) => !r.seen && !left.has(streamKey(r.key || r.name))) : [];
   const result = prev && prev.result ? prev.result : { verdict: { level: "unknown", headline: "", driving: [], reasons: [], coverage_warning: "" }, groups: [] };
   const next = { ...(prev || {}), ...(ev.card || {}), rows: kept, result, scan: ev.scan, scanning: true, scored: 0, total: ev.card ? ev.card.total : 0 };
   delete next.failed;
@@ -74,6 +78,20 @@ function applyDone(card, ev) {
  */
 function applyFailed(card, ev) {
   return { ...card, scanning: false, failed: ev.reason };
+}
+
+/**
+ * Puts a kill in the card's system on its list, newest first; null when the
+ * card already has it.
+ * @param {any} card
+ * @param {any} kill
+ * @returns {any}
+ */
+function applyKillHere(card, kill) {
+  const kills = card.kills_here || [];
+  if (!kill || kills.some((/** @type {any} */ k) => k.killmail_id === kill.killmail_id)) return null;
+  const next = [kill, ...kills].sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, MAX_KILLS_HERE);
+  return { ...card, kills_here: next };
 }
 
 /**

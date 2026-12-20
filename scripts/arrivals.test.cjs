@@ -289,8 +289,8 @@ test("a revoked notification permission stops corner alerts with sound off", () 
   assert.strictEqual(notifyApp().ctx.notifyActive(), true);
 });
 
-test("the sound switch says dangerous arrivals sound too", () => {
+test("the sound switch says dangerous arrivals and kills sound too", () => {
   const fs = require("node:fs");
   const html = fs.readFileSync(require("node:path").resolve(__dirname, "../static/index.html"), "utf8");
-  assert.match(html, /id="sound"[^\n]*Sound on danger and dangerous arrivals<\/label>/);
+  assert.match(html, /id="sound"[^\n]*Sound on danger, dangerous arrivals and kills<\/label>/);
 });
