@@ -319,6 +319,9 @@ type scorer struct {
 
 // KillHere implements live.Scorer.
 func (s scorer) KillHere(ctx context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
+	if ctx.Err() != nil {
+		return scan.NewKillHere(km, nil, s.snap()) // it waited too long for its turn
+	}
 	named := km // only the attackers that will be shown need a name
 	named.Attackers = scan.KillersOf(km)
 	// Its own limit, so that cached names are still read when ESI is slow.
