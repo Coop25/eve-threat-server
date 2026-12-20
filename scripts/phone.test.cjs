@@ -131,5 +131,5 @@ test("a submitted scan never wipes what was typed for the next one", async () =>
 test("a long name wraps instead of covering the badge, and the picked hot system stays in view", () => {
   const css = read("styles.css");
   assert.ok(/\.tbl-wrap td\.c-name \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere/.test(css));
-  assert.ok(/\.kf-hot-sys\[aria-pressed="true"\] \{[^}]*position: sticky; left: 0; right: 0/.test(css));
+  assert.ok(/\.kf-hot-sys\[aria-pressed="true"\] \{[^}]*position: sticky; left: 0; right: 0;[^}]*max-width: 60%/.test(css));
 });

@@ -1864,5 +1864,6 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   html:not(.kiosk) .kf-hot-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 10px; }
   html:not(.kiosk) .kf-hot-sys { flex: none; min-height: 44px; }
   /* the picked system limits the feed: it stays in view however far the row is swiped */
-  html:not(.kiosk) .kf-hot-sys[aria-pressed="true"] { position: sticky; left: 0; right: 0; z-index: 1; background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--panel); }
+  html:not(.kiosk) .kf-hot-sys[aria-pressed="true"] { position: sticky; left: 0; right: 0; z-index: 1; max-width: 60%; background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--panel); }
+  html:not(.kiosk) .kf-hot-sys[aria-pressed="true"] > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
