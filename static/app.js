@@ -1449,7 +1449,7 @@ function onCardRowsEvent(data) {
   /** @type {string} */
   let reason = "";
   if (settled()) reason = batchAlert(before, ev, mem.seen, Boolean(before.firstSight) && !mem.danger);
-  if (reason && !card.scanning && onlyKillersRose(id, card, ev.rows)) reason = "";
+  if (reason && onlyKillersRose(id, ev.rows)) reason = "";
   // Every High arrival in the batch counts as seen, whatever alerted.
   const arrived = new Set((before.arrived || []).map((/** @type {any} */ n) => String(n).toLowerCase()));
   for (const r of ev.rows || []) {
@@ -1468,18 +1468,17 @@ function onCardRowsEvent(data) {
 }
 
 /**
- * Whether a re-score's High rows are all killers of a kill here whose alert is
- * still up: that alert already told the person, so it stays and no second one
- * sounds.
+ * Whether a batch's High rows are all killers of the kill whose alert is still
+ * up: that alert already told the person, so it stays and no second one sounds.
  * @param {number} id
- * @param {any} card
  * @param {any[]} rows
  * @returns {boolean}
  */
-function onlyKillersRose(id, card, rows) {
-  if (!state.alertKills.has(id)) return false;
+function onlyKillersRose(id, rows) {
+  const kill = state.alertKills.get(id);
+  if (!kill) return false;
   const high = (rows || []).filter((r) => r.level === "high");
-  return high.length > 0 && high.every((r) => Boolean(killHereBy(card, r)));
+  return high.length > 0 && high.every((r) => tookPart(kill, r));
 }
 
 /**

@@ -476,14 +476,23 @@ function concordTag(row, settings) {
 const KILLERS_SHOWN = 3;
 
 /**
+ * Whether the row's capsuleer is one of the kill's attackers.
+ * @param {any} kill
+ * @param {any} row
+ * @returns {boolean}
+ */
+function tookPart(kill, row) {
+  const id = Number(row.character_id) || 0;
+  return id !== 0 && (kill.killers || []).some((/** @type {any} */ p) => p.character_id === id);
+}
+
+/**
  * The card's newest kill this capsuleer took part in, or null.
  * @param {any} card
  * @param {any} row
  */
 function killHereBy(card, row) {
-  const id = Number(row.character_id) || 0;
-  if (!id) return null;
-  return ((card && card.kills_here) || []).find((/** @type {any} */ k) => (k.killers || []).some((/** @type {any} */ p) => p.character_id === id)) || null;
+  return ((card && card.kills_here) || []).find((/** @type {any} */ k) => tookPart(k, row)) || null;
 }
 
 /**

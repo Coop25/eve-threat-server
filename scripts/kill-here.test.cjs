@@ -82,6 +82,12 @@ test("the killers' own rows raising the card to danger do not alert again; other
   b.send(kill(5));
   b.ctx.onCardRowsEvent(rows(row({ level: "high" })));
   assert.strictEqual(b.beeps(), 2);
+  // Amy took part in an older kill, not in the one alerting.
+  const c = liveApp(card("quiet"), true);
+  c.send(kill(5));
+  c.send(kill(6, { time: "2026-12-20T11:59:00Z", killers: [{ character_id: 1, name: "Bob" }] }));
+  c.ctx.onCardRowsEvent(rows(row({ key: "amy", character_id: 2, name: "Amy", level: "high" })));
+  assert.strictEqual(c.beeps(), 3);
 });
 
 test("a kill in a system that is not shown is ignored", () => {
