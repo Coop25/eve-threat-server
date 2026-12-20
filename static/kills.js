@@ -679,11 +679,11 @@ function kfRenderTiles() {
   if (!s.seeded) {
     // Nothing is known yet (or the load failed): a 0 would be a lie.
     for (const id of ["kf-kills", "kf-isk", "kf-big", "kf-hour"]) byId(id).textContent = "\u2013";
-    for (const id of ["kf-ganks", "kf-avg", "kf-big-sub", "kf-hour-isk"]) byId(id).textContent = "";
+    for (const id of ["kf-gank-total", "kf-avg", "kf-big-sub", "kf-hour-isk"]) byId(id).textContent = "";
     return;
   }
   byId("kf-kills").textContent = s.totals.kills.toLocaleString("en-US");
-  byId("kf-ganks").textContent = s.totals.ganks.toLocaleString("en-US") + (s.totals.ganks === 1 ? " gank" : " ganks");
+  byId("kf-gank-total").textContent = s.totals.ganks.toLocaleString("en-US") + (s.totals.ganks === 1 ? " gank" : " ganks");
   byId("kf-isk").textContent = formatIsk(s.totals.isk);
   byId("kf-avg").textContent = s.totals.kills ? "avg " + formatIsk(s.totals.isk / s.totals.kills) + " per kill" : "";
   const b = s.biggest;
