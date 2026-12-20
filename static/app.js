@@ -1510,6 +1510,25 @@ function putKillAlert(id, kill) {
   state.alertKills.set(id, kill);
 }
 
+/** How long after a danger alert the news of the kill behind it may come (ms). */
+const KILL_NEWS_MS = 10000;
+
+/**
+ * Whether the danger alert that just sounded was this kill's doing: its
+ * killers' rows can be scored before the kill's names are looked up. The kill
+ * then takes the alert over without a second sound.
+ * @param {number} id
+ * @param {any} card
+ * @param {any} kill
+ * @returns {boolean}
+ */
+function raisedByKill(id, card, kill) {
+  const at = state.alerts.get(id);
+  if (at === undefined || state.alertKills.has(id)) return false;
+  if (Date.now() - at > KILL_NEWS_MS || at < Date.parse(kill.time)) return false;
+  return (card.rows || []).some((/** @type {any} */ r) => r.level === "high" && tookPart(kill, r));
+}
+
 /**
  * Alerts for the kill told before this card came, if the card lists it.
  * @param {number} id
@@ -1542,9 +1561,9 @@ function onKillHereEvent(data) {
   }
   const card = applyKillHere(before, ev.kill);
   if (!card) return;
-  const alert = !ev.quiet;
-  if (alert) putKillAlert(id, ev.kill);
-  showCard(card, { alert, reason: "kill" });
+  const told = raisedByKill(id, card, ev.kill);
+  if (!ev.quiet) putKillAlert(id, ev.kill);
+  showCard(card, { alert: !ev.quiet && !told, reason: "kill" });
 }
 
 /**
