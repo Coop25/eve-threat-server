@@ -53,7 +53,7 @@ func TestKillDayStats(t *testing.T) {
 	ctx := context.Background()
 	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	seedFeed(t, s, day)
-	st, err := s.KillDayStats(ctx, day, 5)
+	st, err := s.KillDayStats(ctx, day, 5, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestKillDayStats(t *testing.T) {
 			t.Fatalf("groups = %+v, want %+v", st.Groups, want)
 		}
 	}
-	top, err := s.KillDayStats(ctx, day, 1)
+	top, err := s.KillDayStats(ctx, day, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestFeedKillsNewestFirstAndBiggest(t *testing.T) {
 	ctx := context.Background()
 	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	seedFeed(t, s, day)
-	got, err := s.FeedKills(ctx, day, 3)
+	got, err := s.FeedKills(ctx, day, 3, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestFeedKillsNewestFirstAndBiggest(t *testing.T) {
 	if got[2].Victim.ShipTypeID != 587 || got[2].TotalValue != 20e6 || len(got[2].Labels) != 1 {
 		t.Fatalf("kill 2 = %+v", got[2])
 	}
-	big, err := s.BiggestKill(ctx, day)
+	big, err := s.BiggestKill(ctx, day, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestFeedKillsNewestFirstAndBiggest(t *testing.T) {
 	if got[1].ID != 3 || len(got[1].Attackers) != 2 || len(got[0].Attackers) != 0 {
 		t.Fatalf("attackers: kill 3 = %+v, kill 4 = %+v", got[1].Attackers, got[0].Attackers)
 	}
-	none, err := s.BiggestKill(ctx, day.Add(48*time.Hour))
+	none, err := s.BiggestKill(ctx, day.Add(48*time.Hour), nil)
 	if err != nil || none != nil {
 		t.Fatalf("biggest of empty = %+v, %v", none, err)
 	}
@@ -117,7 +117,7 @@ func TestFeedRecent(t *testing.T) {
 	ctx := context.Background()
 	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
 	seedFeed(t, s, day)
-	got, err := s.FeedRecent(ctx, day.Add(90*time.Minute))
+	got, err := s.FeedRecent(ctx, day.Add(90*time.Minute), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,5 +127,51 @@ func TestFeedRecent(t *testing.T) {
 	}
 	if !got[0].Time.Equal(day.Add(90 * time.Minute)) {
 		t.Fatalf("time = %v", got[0].Time)
+	}
+}
+
+func TestFeedSystemsFilter(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	seedFeed(t, s, day)
+	systems := []int32{100}
+
+	st, err := s.KillDayStats(ctx, day, 5, systems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Kills != 2 || st.Ganks != 1 || st.ISK != 30e6 || st.Hours[3] != (HourStat{}) {
+		t.Fatalf("stats = %+v", st)
+	}
+	if len(st.Groups) != 1 || st.Groups[0] != (GroupCount{Name: "Frigate", Kills: 2}) {
+		t.Fatalf("groups = %+v", st.Groups)
+	}
+
+	kms, err := s.FeedKills(ctx, day, 10, systems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kms) != 2 || kms[0].ID != 2 || kms[1].ID != 1 {
+		t.Fatalf("kills = %+v", kms)
+	}
+
+	big, err := s.BiggestKill(ctx, day, systems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if big == nil || big.ID != 2 {
+		t.Fatalf("biggest = %+v", big)
+	}
+	if none, err := s.BiggestKill(ctx, day, []int32{300}); err != nil || none != nil {
+		t.Fatalf("biggest in a quiet system = %+v, %v", none, err)
+	}
+
+	recent, err := s.FeedRecent(ctx, day, systems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != 2 || recent[0].ID != 1 || recent[1].ID != 2 {
+		t.Fatalf("recent = %+v", recent)
 	}
 }

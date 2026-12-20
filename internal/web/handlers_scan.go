@@ -2,12 +2,14 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,8 @@ const (
 	publishTimeout = 2 * time.Minute
 	// maxSystemMatches caps /api/systems.
 	maxSystemMatches = 10
+	// maxNearJumps is the widest area /api/systems/near lists.
+	maxNearJumps = 5
 )
 
 var errUnknownSystem = errors.New("unknown system")
@@ -176,6 +180,52 @@ func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request) {
 		out = append(out, systemJSON{ID: m.ID, Name: m.Name, Security: m.Security})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+type nearSystemJSON struct {
+	systemJSON
+	Jumps int `json:"jumps"`
+}
+
+// handleSystemsNear lists the known-space systems within ?jumps= (0 to
+// maxNearJumps, default 1) of ?id=, nearest first and then by name, to fill
+// war mode's list. At most maxWarSystems are listed; truncated says more are
+// in range.
+func (s *Server) handleSystemsNear(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, err := strconv.ParseInt(q.Get("id"), 10, 32)
+	if err != nil || id <= 0 || id >= wormholeSystemMin {
+		writeError(w, http.StatusBadRequest, "id must be a known-space system ID")
+		return
+	}
+	jumps := 1
+	if q.Has("jumps") {
+		if jumps, err = strconv.Atoi(q.Get("jumps")); err != nil || jumps < 0 || jumps > maxNearJumps {
+			writeError(w, http.StatusBadRequest, "jumps must be 0 to "+strconv.Itoa(maxNearJumps))
+			return
+		}
+	}
+	idx := s.deps.Systems()
+	if _, ok := idx.SystemSecurity(int32(id)); !ok {
+		writeError(w, http.StatusNotFound, errUnknownSystem.Error())
+		return
+	}
+	var out []nearSystemJSON
+	for sid, d := range idx.JumpsWithin(int32(id), jumps) {
+		sec, ok := idx.SystemSecurity(sid)
+		if !ok || sid >= wormholeSystemMin {
+			continue
+		}
+		out = append(out, nearSystemJSON{systemJSON{ID: sid, Name: idx.SystemName(sid), Security: sec}, d})
+	}
+	slices.SortFunc(out, func(a, b nearSystemJSON) int {
+		return cmp.Or(cmp.Compare(a.Jumps, b.Jumps), cmp.Compare(a.Name, b.Name))
+	})
+	truncated := len(out) > maxWarSystems
+	if truncated {
+		out = out[:maxWarSystems]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"systems": out, "truncated": truncated})
 }
 
 // scanBodyLimit caps a paste-box request: twice the scan's byte limit for

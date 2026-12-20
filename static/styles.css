@@ -1261,6 +1261,15 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
 .map-who .k { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .map-who .x { padding: 0 4px; color: var(--muted); }
 .map-who:hover .x, .map-who:focus-visible .x { color: var(--text); }
+/* war mode (war.js), on the Map and Kills pages */
+.war-btn[aria-pressed="true"] { color: var(--text); background: var(--accent-tint); border-color: var(--accent); }
+.war-bar { border-left: 4px solid var(--danger-edge); }
+.kf .war-bar { border-top: 1px solid var(--line); border-right: 1px solid var(--line); margin-bottom: 10px; }
+.war-bar[hidden] { display: none; }
+.war-bar .map-num input[type="number"] { width: 52px; }
+.war-list-ctl { flex: 1 1 300px; flex-wrap: wrap; min-width: 0; }
+.war-main-chip { padding-right: 8px; border-color: var(--danger-edge); cursor: default; }
+.war-off { margin-left: auto; }
 .map-play-ctl { flex: 1; min-width: min(100%, 420px); }
 .map-play { min-width: 74px; }
 .map-slider { flex: 1; min-width: 120px; accent-color: var(--accent); }
@@ -1324,6 +1333,18 @@ body[data-page="map"] { display: flex; flex-direction: column; height: 100vh; he
   .map-ctl { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
   .map-ctl:has(.map-find) { flex-basis: 100%; }
   .map-find { flex: 1; width: auto; min-width: 0; }
+}
+
+/* War mode must not squeeze the map away: the map keeps a minimum height and
+   the page scrolls when the bars need the rest of the window. */
+body[data-page="map"]:has(.war-bar:not([hidden])) { overflow-y: auto; }
+body[data-page="map"]:has(.war-bar:not([hidden])) > * { flex-shrink: 0; }
+body[data-page="map"]:has(.war-bar:not([hidden])) > .map-main { min-height: 280px; }
+/* On small screens, either way up, a long war list is one row that scrolls sideways. */
+@media (max-width: 760px), (max-height: 600px) {
+  .war-list-ctl { flex-basis: 100%; }
+  .war-bar .map-who-list { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; overflow-x: auto; }
+  .war-bar .map-who { flex: none; white-space: nowrap; }
 }
 
 /* ---------- sign-in page (static/login.html) ---------- */
@@ -1593,6 +1614,7 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .btn, .btn-sm, .tabs a, .col-toggle, .kf-fold { min-height: 44px; }
   .seg span { display: flex; align-items: center; justify-content: center; min-height: 42px; }
   .chip span { min-height: 44px; }
+  .war-bar .map-who { min-height: 44px; }
   .map-panel-x, .kb-x, .da-x, .col-toggle { min-width: 44px; min-height: 44px; }
   .b-toggle { width: 44px; height: 44px; }
   .banner:not(.slim) .b-headline { padding-right: 44px; }

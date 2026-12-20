@@ -928,6 +928,36 @@ function shouldPop(prev, kill, settings, nearJumps, merge) {
   return merge.becameGank && !(prev && isNotable(prev, settings, nearJumps));
 }
 
+/** The closest war mode zooms in, as a multiple of the whole-map scale. */
+const WAR_ZOOM_MAX = 30;
+
+/**
+ * warView frames the war systems with room around them, no further out than
+ * the whole map (fit) and no closer than WAR_ZOOM_MAX times that.
+ * @param {{scale:number,ox:number,oy:number,flipY:boolean}} view
+ * @param {{x:number,y:number}[]} systems @param {number} width @param {number} height
+ * @param {number} fit the whole map's scale
+ */
+function warView(view, systems, width, height, fit) {
+  if (!systems.length) return view;
+  const xs = systems.map((s) => s.x);
+  const ys = systems.map((s) => s.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const room = Math.min((width * 0.7) / (x1 - x0 || 1e-9), (height * 0.7) / (y1 - y0 || 1e-9));
+  const scale = Math.max(fit, Math.min(fit * WAR_ZOOM_MAX, room));
+  return centerOn({ ...view, scale }, (x0 + x1) / 2, (y0 + y1) / 2, width, height);
+}
+
+/**
+ * warPopSettings is what picks popups: in war mode every kill in the war
+ * systems pops, unless popups are off.
+ * @template {{mode:string}} T
+ * @param {T} settings @param {boolean} active @returns {T}
+ */
+function warPopSettings(settings, active) {
+  return active && settings.mode !== "off" ? { ...settings, mode: "all" } : settings;
+}
+
 /**
  * @param {string} path
  * @param {string} text
@@ -1039,6 +1069,8 @@ const REGION_ZOOM_MAX = 12;
 const NAME_ZOOM = 8;
 const LABEL_HEIGHT = 13; // px box for a 12px system name
 const NEAR_JUMPS_MAX = 20;
+/** How strongly war mode still shows what is outside the war. */
+const WAR_DIM = 0.25;
 
 /** Everything the map page keeps between frames. */
 const mapState = {
@@ -1056,10 +1088,12 @@ const mapState = {
   /** @type {any[][]} */ gates: [],
   /** @type {Map<string, any[]>} */ byColor: new Map(),
   heat: newHeatState(),
+  /** the war the Live map narrows to; off means everything */ war: warParse(null),
+  /** the war changed while History was open: frame it when Live is back */ warFly: false,
   /** @type {Map<number, number>|null} */ nearJumps: null,
   /** @type {{scale:number,ox:number,oy:number,flipY:boolean}|null} */ view: null,
   fit: 1,
-  /** the view was panned or zoomed; until then a resize refits the whole map */
+  /** the view was panned or zoomed; until then a resize refits the whole map, or the war systems */
   moved: false,
   width: 0,
   height: 0,
@@ -1163,6 +1197,45 @@ function activeHeat() {
   return { counts: mapState.heat.counts, scale: 1 };
 }
 
+/** The war systems the map is narrowed to now; null when it isn't (History never is). */
+function mapWarIds() {
+  return mapState.mode === "history" ? null : warIds(mapState.war);
+}
+
+/**
+ * showWar applies a changed area to the Live map: pings and cards from outside
+ * it go, and the map frames it, or all of known space once the war is over.
+ */
+function showWar() {
+  const ids = mapWarIds();
+  if (ids) {
+    mapState.pings = mapState.pings.filter((p) => ids.has(p.systemId));
+    for (const card of Array.from(byId("map-cards").children)) {
+      if (!ids.has(Number(/** @type {HTMLElement} */ (card).dataset.system))) card.remove();
+    }
+  }
+  mapState.warFly = false;
+  mapState.moved = false;
+  sizeMapCanvas();
+}
+
+/**
+ * setMapWar takes a changed war. A different area is shown at once, or when
+ * Live is back if History is open.
+ * @param {War} war
+ */
+function setMapWar(war) {
+  const same = warKey(war) === warKey(mapState.war);
+  mapState.war = war;
+  scheduleMapDraw(); // even for the same area: the main system may differ
+  if (same) return;
+  if (mapState.mode === "history") {
+    mapState.warFly = true;
+    return;
+  }
+  showWar();
+}
+
 /** The systems drawn and clickable now. */
 function shownSystems() {
   return visibleSystems(mapState.systems, mapState.settings.showWormholes !== false);
@@ -1211,17 +1284,25 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   }
   /** @param {any} s @param {number} m */
   const onScreen = (s, m) => s.sx > -m && s.sx < w + m && s.sy > -m && s.sy < h + m;
+  // in war mode everything outside the war systems is dimmed
+  const war = mapWarIds();
+  const dim = war ? WAR_DIM : 1;
 
-  // gate lines
+  // gate lines: the dimmed ones, then those between two war systems
   ctx.lineWidth = 1;
   ctx.strokeStyle = "rgba(120, 150, 180, 0.17)";
-  ctx.beginPath();
-  for (const [a, b] of mapState.gates) {
-    if ((a.sx < 0 && b.sx < 0) || (a.sx > w && b.sx > w) || (a.sy < 0 && b.sy < 0) || (a.sy > h && b.sy > h)) continue;
-    ctx.moveTo(a.sx, a.sy);
-    ctx.lineTo(b.sx, b.sy);
+  for (const inWar of war ? [false, true] : [false]) {
+    ctx.globalAlpha = inWar ? 1 : dim;
+    ctx.beginPath();
+    for (const [a, b] of mapState.gates) {
+      if ((a.sx < 0 && b.sx < 0) || (a.sx > w && b.sx > w) || (a.sy < 0 && b.sy < 0) || (a.sy > h && b.sy > h)) continue;
+      if (war && (war.has(a.id) && war.has(b.id)) !== inWar) continue;
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+    }
+    ctx.stroke();
   }
-  ctx.stroke();
+  ctx.globalAlpha = 1;
 
   // wormhole region clouds: a faint haze in the class colour around every
   // system, building up where they crowd, so each cloud takes its region's
@@ -1229,10 +1310,12 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   const showWh = mapState.settings.showWormholes !== false;
   if (showWh) {
     const haze = 3 * mapState.whCell * view.scale;
+    ctx.globalAlpha = dim;
     for (const s of mapState.systems) {
       if (!s.class || !onScreen(s, haze)) continue;
       ctx.drawImage(hazeSprite(whColor(s.class)), s.sx - haze, s.sy - haze, 2 * haze, 2 * haze);
     }
+    ctx.globalAlpha = 1;
   }
 
   // heat glows, added together so overlapping hot systems brighten
@@ -1240,6 +1323,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   const glowScale = Math.min(2.5, Math.max(0.8, Math.sqrt(zoom)));
   const active = activeHeat();
   for (const [id, c] of active.counts) {
+    if (war && !war.has(id)) continue;
     const level = heatLevel(c.kills, c.ganks) * active.scale;
     const s = mapState.sysById.get(id);
     if (!glows(s, level, mapState.settings)) continue;
@@ -1259,7 +1343,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   const dot = Math.min(4, 1.2 + 0.3 * zoom);
 
   // the Near bubble: every system within N jumps of the Near system, tinted
-  if (mapState.nearJumps) {
+  if (mapState.nearJumps && !war) {
     ctx.fillStyle = "rgba(82, 196, 226, 0.35)";
     ctx.beginPath();
     const r = dot + 5;
@@ -1271,20 +1355,34 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     }
     ctx.fill();
   }
-  for (const [color, list] of mapState.byColor) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    for (const s of list) {
-      if (!onScreen(s, dot) || (s.class && !showWh)) continue;
-      ctx.moveTo(s.sx + dot, s.sy);
-      ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
+  for (const inWar of war ? [false, true] : [false]) {
+    ctx.globalAlpha = inWar ? 1 : dim;
+    for (const [color, list] of mapState.byColor) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const s of list) {
+        if (!onScreen(s, dot) || (s.class && !showWh) || (war && war.has(s.id) !== inWar)) continue;
+        ctx.moveTo(s.sx + dot, s.sy);
+        ctx.arc(s.sx, s.sy, dot, 0, 2 * Math.PI);
+      }
+      ctx.fill();
     }
-    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // the war systems, the main one in orange
+  ctx.lineWidth = 1.5;
+  for (const id of war || []) {
+    const s = mapState.sysById.get(id);
+    if (!s || !onScreen(s, dot + 5)) continue;
+    ctx.strokeStyle = id === mapState.war.mainId ? "#ff8a5c" : "#52c4e2";
+    ctx.beginPath();
+    ctx.arc(s.sx, s.sy, dot + 5, 0, 2 * Math.PI);
+    ctx.stroke();
   }
 
-  // the Near system and the selected one
-  const near = mapState.settings.nearSystem && mapState.sysById.get(mapState.settings.nearSystem);
-  ctx.lineWidth = 1.5;
+  // the Near system (not in war mode) and the selected one
+  const near = !war && mapState.settings.nearSystem && mapState.sysById.get(mapState.settings.nearSystem);
   for (const [s, color] of [[near, "#52c4e2"], [mapState.selected, "#dce4ec"]]) {
     if (!s) continue;
     ctx.strokeStyle = color;
@@ -1296,6 +1394,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
   // region names at mid zoom
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  ctx.globalAlpha = dim;
   if (zoom >= REGION_ZOOM_MIN && zoom < REGION_ZOOM_MAX) {
     ctx.font = "600 13px 'Barlow Condensed', 'Arial Narrow', sans-serif";
     ctx.lineWidth = 3;
@@ -1326,7 +1425,7 @@ function drawMapLayer(ctx, view, w, h, dpr) {
     // once system names show and gone at known space's region-name limit
     if (zoom >= REGION_ZOOM_MIN && zoom < REGION_ZOOM_MAX) {
       ctx.font = "600 12px 'Barlow Condensed', 'Arial Narrow', sans-serif";
-      ctx.globalAlpha = zoom < NAME_ZOOM ? 0.75 : 0.35;
+      ctx.globalAlpha = dim * (zoom < NAME_ZOOM ? 0.75 : 0.35);
       for (const c of mapState.whClouds) {
         const [sx, sy] = toScreen(view, c.x, c.y - c.r - 0.9 * mapState.whCell);
         if (sx < -100 || sx > w + 100 || sy < -20 || sy > h + 20) continue;
@@ -1336,21 +1435,24 @@ function drawMapLayer(ctx, view, w, h, dpr) {
         ctx.strokeText(label, sx, sy);
         ctx.fillText(label, sx, sy);
       }
-      ctx.globalAlpha = 1;
     }
   }
+  ctx.globalAlpha = 1;
 
-  // system names when zoomed in, placed so none overlap: the selected and
-  // Near systems first, then the hottest; names with no room are left out
-  if (zoom >= NAME_ZOOM) {
+  // system names when zoomed in, placed so none overlap: the selected, Near
+  // and war systems first, then the hottest; names with no room are left out.
+  // The war systems are named at every zoom.
+  if (zoom >= NAME_ZOOM || war) {
     ctx.font = "12px 'Barlow Semi Condensed', 'Segoe UI', sans-serif";
-    const visible = shownSystems().filter((s) => onScreen(s, 60));
+    const visible = shownSystems().filter((s) => onScreen(s, 60) && (zoom >= NAME_ZOOM || (war && war.has(s.id))));
     /** @param {any} s */
     const rank = (s) => {
       if (s === mapState.selected) return Infinity;
       if (s === near) return Number.MAX_VALUE;
       const c = active.counts.get(s.id);
-      return c ? c.kills + 2 * c.ganks : 0;
+      const hot = c ? c.kills + 2 * c.ganks : 0;
+      if (war && war.has(s.id)) return (s.id === mapState.war.mainId ? 2e9 : 1e9) + hot;
+      return hot;
     };
     visible.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
     const items = visible.map((s) => {
@@ -1365,9 +1467,11 @@ function drawMapLayer(ctx, view, w, h, dpr) {
       const s = mapState.sysById.get(p.id);
       if (!s) continue;
       ctx.textAlign = p.align;
+      ctx.globalAlpha = war && !war.has(p.id) ? dim : 1;
       ctx.strokeText(s.name, p.x, p.y);
       ctx.fillText(s.name, p.x, p.y);
     }
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -1438,6 +1542,8 @@ function sizeMapCanvas() {
   if (mapState.view && !mapState.moved) {
     mapState.view = makeView(knownSpace(mapState.systems), w, h);
     mapState.fit = mapState.view.scale;
+    const systems = [...(mapWarIds() || [])].map((id) => mapState.sysById.get(id)).filter(Boolean);
+    mapState.view = warView(mapState.view, systems, w, h, mapState.fit);
   } else if (mapState.view) {
     mapState.view = { ...mapState.view, ox: mapState.view.ox + (w - mapState.width) / 2, oy: mapState.view.oy + (h - mapState.height) / 2 };
   }
@@ -1618,9 +1724,12 @@ function onMapKill(kill) {
     scheduleMapDraw(); // counted, but hidden until wormholes are shown
     return;
   }
-  addMapPing(kill.system_id, !!kill.ganked);
   scheduleMapDraw(); // the merge changed the heat, so the cached layer is stale
-  if (shouldPop(prev, kill, mapState.settings, mapState.nearJumps, merge)) showKillPopup(kill);
+  const war = mapWarIds();
+  if (!war || war.has(kill.system_id)) {
+    addMapPing(kill.system_id, !!kill.ganked);
+    if (shouldPop(prev, kill, warPopSettings(mapState.settings, !!war), mapState.nearJumps, merge)) showKillPopup(kill);
+  }
   if (mapState.selected && mapState.selected.id === kill.system_id) {
     const list = mapState.panelKills.filter((k) => k.killmail_id !== kill.killmail_id);
     list.unshift(kill);
@@ -1859,16 +1968,6 @@ function wireMapSettings() {
   byId("map-settings").addEventListener("submit", (/** @type {Event} */ e) => e.preventDefault());
 }
 
-/**
- * pickedSuggestion says whether an input event came from choosing a datalist
- * option: Chromium fires only "input" (insertReplacementText) then, and
- * "change" not until the box loses focus; Firefox fires a plain Event.
- * @param {Event} e
- */
-function pickedSuggestion(e) {
-  return typeof InputEvent === "undefined" || !(e instanceof InputEvent) || e.inputType === "insertReplacementText";
-}
-
 function wireMapFind() {
   const box = /** @type {HTMLInputElement} */ (byId("map-find"));
   let located = "";
@@ -2030,6 +2129,7 @@ function setMapMode(mode) {
   scheduleMapDraw();
   // The bars changed height: the canvas box did too.
   sizeMapCanvas();
+  if (!history && mapState.warFly) showWar();
 }
 
 /** Shows the History filter's corporations and alliances and the Between switch. */
@@ -2291,6 +2391,7 @@ async function loadMapData() {
   fillMapSettings();
   recomputeNear();
   scheduleMapDraw();
+  showWar();
   await loadMapHeat();
   openMapStream();
   setInterval(loadMapHeat, HEAT_REFRESH_MS);
@@ -2310,6 +2411,7 @@ function startMap() {
   wireMapSettings();
   wireMapFind();
   wireHistory();
+  mapState.war = mountWarBar(setMapWar);
   setChoice("map-view", "live");
   wireKioskButton(byId("kiosk-btn"));
 

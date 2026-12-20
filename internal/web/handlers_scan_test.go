@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
+	"github.com/Coop25/eve-threat-server/internal/staticdata"
 	"github.com/Coop25/eve-threat-server/internal/store"
 	"github.com/Coop25/eve-threat-server/internal/threat"
 )
@@ -1085,4 +1087,99 @@ func TestOwnerRemovesSystem(t *testing.T) {
 	if ev := mine.next(); ev.typ != "card_expired" {
 		t.Fatalf("personal board event = %+v", ev)
 	}
+}
+
+// nearEnv is newEnv on a map where Tama links to 24 systems ("S01".."S24"),
+// S01 links on to Jita and Tama links to a wormhole system.
+func nearEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	ctx := context.Background()
+	systems := []store.StaticSystem{
+		{ID: sysTama, Name: "Tama", Security: 0.3}, {ID: sysJita, Name: "Jita", Security: 0.9},
+		{ID: 31000005, Name: "Thera", Security: -0.99},
+	}
+	link := func(a, b int32) []store.StaticNeighbour {
+		return []store.StaticNeighbour{{From: a, To: b}, {From: b, To: a}}
+	}
+	nbs := append(link(sysTama, 31000005), link(30009001, sysJita)...)
+	for i := int32(1); i <= 24; i++ {
+		systems = append(systems, store.StaticSystem{ID: 30009000 + i, Name: fmt.Sprintf("S%02d", i), Security: 0.2})
+		nbs = append(nbs, link(sysTama, 30009000+i)...)
+	}
+	if err := e.st.ReplaceStatic(ctx, "near", systems, nil, nbs, nil); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := staticdata.NewSnapshot(ctx, e.st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.deps.Systems = func() SystemIndex { return snap }
+	e.rebuild()
+	return e
+}
+
+func TestSystemsNear(t *testing.T) {
+	e := nearEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	type near struct {
+		Systems []struct {
+			ID       int32   `json:"id"`
+			Name     string  `json:"name"`
+			Security float64 `json:"security"`
+			Jumps    int     `json:"jumps"`
+		} `json:"systems"`
+		Truncated bool `json:"truncated"`
+	}
+	get := func(q string) near {
+		t.Helper()
+		var out near
+		if err := json.Unmarshal([]byte(admin.mustStatus(200, "GET", "/api/systems/near?"+q, "")), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// Jita sees S01 at 1 jump and Tama at 2.
+	got := get(fmt.Sprintf("id=%d&jumps=2", sysJita))
+	if got.Truncated || len(got.Systems) != 3 || got.Systems[0].Name != "Jita" || got.Systems[0].Jumps != 0 || got.Systems[0].Security != 0.9 ||
+		got.Systems[1].Name != "S01" || got.Systems[1].Jumps != 1 || got.Systems[2].Name != "Tama" || got.Systems[2].Jumps != 2 {
+		t.Fatalf("near Jita = %+v", got)
+	}
+	// jumps defaults to 1
+	if got := get(fmt.Sprintf("id=%d", sysJita)); len(got.Systems) != 2 {
+		t.Fatalf("default jumps = %+v", got)
+	}
+	if got := get(fmt.Sprintf("id=%d&jumps=0", sysTama)); len(got.Systems) != 1 || got.Systems[0].ID != sysTama {
+		t.Fatalf("0 jumps = %+v", got)
+	}
+	// 25 in range: the nearest 20, by name within a jump count
+	got = get(fmt.Sprintf("id=%d&jumps=1", sysTama))
+	if !got.Truncated || len(got.Systems) != 20 || got.Systems[0].Name != "Tama" || got.Systems[1].Name != "S01" || got.Systems[19].Name != "S19" {
+		t.Fatalf("near Tama = %+v", got)
+	}
+	// wormholes are left out
+	for _, s := range got.Systems {
+		if s.ID == 31000005 {
+			t.Fatalf("near Tama lists a wormhole: %+v", got)
+		}
+	}
+}
+
+func TestSystemsNearErrors(t *testing.T) {
+	e := nearEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	tama := fmt.Sprintf("id=%d", sysTama)
+	for _, q := range []string{"", "id=x", "id=31000005", tama + "&jumps=-1", tama + "&jumps=6", tama + "&jumps=x"} {
+		admin.mustStatus(400, "GET", "/api/systems/near?"+q, "")
+	}
+	admin.mustStatus(404, "GET", "/api/systems/near?id=30999999", "")
+
+	e.newClient().mustStatus(401, "GET", "/api/systems/near?"+tama, "")
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+otherID+`","can_lookup":false}`)
+	nolookup := e.newClient()
+	nolookup.login(otherID)
+	nolookup.mustStatus(403, "GET", "/api/systems/near?"+tama, "")
 }

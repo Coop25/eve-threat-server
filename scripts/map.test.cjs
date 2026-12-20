@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const { loadPage } = require("./app-source.cjs");
 
-const m = loadPage(["common.js", "map.js"]);
+const m = loadPage(["common.js", "war.js", "map.js"]);
 const EVIL = "<img src=x onerror=alert(1)>";
 const NOW = Date.parse("2026-12-15T12:00:00Z");
 const HOUR = 3600 * 1000;
@@ -673,4 +673,183 @@ test("kill card chips show readable labels with a tooltip", () => {
 test("clickRadius is larger for a finger than a mouse", () => {
   assert.strictEqual(m.clickRadius(false), 8);
   assert.strictEqual(m.clickRadius(true), 20);
+});
+
+// ---------- war mode ----------
+
+test("warView shows every war system, between the whole map and a close-up", () => {
+  const all = [{ x: 0, y: 0 }, { x: 1000, y: 600 }];
+  const v = m.makeView(all, 1000, 600);
+  const fit = v.scale;
+  for (const war of [
+    [{ x: 100, y: 100 }, { x: 140, y: 110 }, { x: 120, y: 90 }],
+    [{ x: 0, y: 0 }, { x: 1000, y: 600 }], // as wide as the map
+    [{ x: 500, y: 100 }, { x: 500, y: 500 }], // a line
+    [{ x: 100, y: 100 }, { x: 100.001, y: 100 }], // all but touching
+  ]) {
+    const got = m.warView(v, war, 1000, 600, fit);
+    assert.ok(got.scale >= fit && got.scale <= fit * 30, "scale " + got.scale / fit);
+    for (const s of war) {
+      const [sx, sy] = m.toScreen(got, s.x, s.y);
+      assert.ok(sx >= 0 && sx <= 1000 && sy >= 0 && sy <= 600, `${s.x},${s.y} at ${sx},${sy}`);
+    }
+  }
+});
+
+test("warView centres a single system and leaves the view alone without any", () => {
+  const v = m.makeView([{ x: 0, y: 0 }, { x: 1000, y: 600 }], 1000, 600);
+  const [sx, sy] = m.toScreen(m.warView(v, [{ x: 250, y: 400 }], 1000, 600, v.scale), 250, 400);
+  assert.ok(Math.abs(sx - 500) < 1e-6 && Math.abs(sy - 300) < 1e-6, `${sx},${sy}`);
+  assert.strictEqual(m.warView(v, [], 1000, 600, v.scale), v);
+});
+
+test("warPopSettings pops every war kill unless popups are off", () => {
+  const s = { mode: "notable", minValue: 1e8 };
+  assert.strictEqual(m.warPopSettings(s, true).mode, "all");
+  assert.strictEqual(s.mode, "notable");
+  assert.strictEqual(m.warPopSettings({ ...s, mode: "off" }, true).mode, "off");
+  assert.strictEqual(m.warPopSettings(s, false), s);
+});
+
+/** The map page with two known systems, Tama (war) and Jita, on stub elements. */
+function warMap() {
+  const els = {};
+  const box = { width: 1000, height: 600 };
+  const popped = [];
+  const el = (id) => (els[id] ||= {
+    id, value: "", hidden: false, checked: false, innerHTML: "", textContent: "", children: [], dataset: {},
+    prepend(x) { popped.push(x); }, setAttribute() {}, addEventListener() {}, getBoundingClientRect: () => ({ ...box }),
+  });
+  const ctx = loadPage(["common.js", "war.js", "map.js"], {
+    document: { body: { dataset: {} }, getElementById: el, querySelectorAll: () => [], addEventListener() {}, createElement: () => el("new" + Math.random()) },
+    setTimeout: () => 0, clearTimeout() {}, clearInterval() {}, requestAnimationFrame: () => 1, performance: { now: () => 0 },
+  });
+  const state = require("node:vm").runInContext("mapState", ctx);
+  ctx.sizeMapCanvas();
+  ctx.initMapData({
+    systems: [{ id: 30002813, name: "Tama", security: 0.3, region_id: 1, x: 10, y: 10 }, { id: 30000142, name: "Jita", security: 0.9, region_id: 1, x: 900, y: 500 }],
+    regions: [], gates: [],
+  });
+  return { ctx, state, popped, box };
+}
+const TAMA_WAR = { on: true, mainId: 30002813, jumps: 0, systems: [{ id: 30002813, name: "Tama", security: 0.3 }] };
+
+test("mapWarIds is only set for an active war on the Live map", () => {
+  const p = warMap();
+  assert.strictEqual(p.ctx.mapWarIds(), null);
+  p.state.war = TAMA_WAR;
+  assert.deepStrictEqual([...p.ctx.mapWarIds()], [30002813]);
+  p.state.mode = "history";
+  assert.strictEqual(p.ctx.mapWarIds(), null);
+  p.state.mode = "live";
+  p.state.war = { ...TAMA_WAR, on: false };
+  assert.strictEqual(p.ctx.mapWarIds(), null);
+  p.state.war = { on: true, mainId: 0, jumps: 1, systems: [] };
+  assert.strictEqual(p.ctx.mapWarIds(), null);
+});
+
+test("in war mode only war kills ping and pop up, and all still count", () => {
+  const p = warMap();
+  p.ctx.setMapWar(TAMA_WAR);
+  const at = new Date().toISOString();
+  const cheap = { ganked: false, labels: [], total_value: 1, time: at };
+  p.ctx.onMapKill(kill({ ...cheap, killmail_id: 1, system_id: 30000142, total_value: 9e12 }));
+  assert.strictEqual(p.state.pings.length, 0);
+  assert.strictEqual(p.popped.length, 0);
+  p.ctx.onMapKill(kill({ ...cheap, killmail_id: 2, system_id: 30002813 }));
+  assert.strictEqual(p.state.pings.length, 1);
+  assert.strictEqual(p.popped.length, 1);
+  assert.strictEqual(p.state.heat.counts.get(30000142).kills, 1);
+  assert.strictEqual(p.state.settings.mode, "notable");
+});
+
+test("an open panel outside the war still gets its kills", () => {
+  const p = warMap();
+  p.ctx.setMapWar(TAMA_WAR);
+  p.state.selected = p.state.sysById.get(30000142);
+  p.ctx.onMapKill(kill({ killmail_id: 1, system_id: 30000142, time: new Date().toISOString() }));
+  assert.strictEqual(p.state.panelKills.length, 1);
+});
+
+test("setMapWar flies to the war, drops outside pings, and refits when it ends", () => {
+  const p = warMap();
+  const whole = p.state.view.scale;
+  p.ctx.addMapPing(30000142, false);
+  p.ctx.addMapPing(30002813, false);
+  p.ctx.setMapWar(TAMA_WAR);
+  assert.ok(p.state.view.scale > whole);
+  assert.deepStrictEqual(plain(p.state.pings.map((x) => x.systemId)), [30002813]);
+  const view = p.state.view;
+  p.ctx.setMapWar({ ...TAMA_WAR, jumps: 2 }); // the same area
+  assert.strictEqual(p.state.view, view);
+  p.ctx.setMapWar({ ...TAMA_WAR, on: false });
+  assert.strictEqual(p.state.view.scale, whole);
+});
+
+test("a war set up in History leaves that view alone and shows once Live is back", () => {
+  const p = warMap();
+  p.state.hist.resp = { buckets: [] };
+  p.state.mode = "history";
+  const view = p.state.view;
+  p.ctx.setMapWar(TAMA_WAR);
+  assert.strictEqual(p.state.view, view);
+  // opening the war bar takes height from the canvas
+  p.box.height = 550;
+  p.ctx.sizeMapCanvas();
+  assert.ok(p.state.view.scale <= view.scale, "still the whole map");
+  p.ctx.setMapMode("live");
+  assert.ok(p.state.view.scale > view.scale);
+});
+
+test("a resized map keeps the war framed until the capsuleer moves it", () => {
+  const p = warMap();
+  const jita = { id: 30000142, name: "Jita", security: 0.9 };
+  p.ctx.setMapWar({ ...TAMA_WAR, systems: [...TAMA_WAR.systems, jita] });
+  const inside = () => p.state.systems.every((s) => {
+    const [sx, sy] = p.ctx.toScreen(p.state.view, s.x, s.y);
+    return sx >= 0 && sx <= p.box.width && sy >= 0 && sy <= p.box.height;
+  });
+  Object.assign(p.box, { width: 390, height: 300 });
+  p.ctx.sizeMapCanvas();
+  assert.ok(inside(), "framed after a resize");
+  p.ctx.zoomMap(195, 150, 4);
+  const scale = p.state.view.scale;
+  Object.assign(p.box, { width: 400, height: 320 });
+  p.ctx.sizeMapCanvas();
+  assert.strictEqual(p.state.view.scale, scale);
+});
+
+const JITA_WAR = { on: true, mainId: 30000142, jumps: 0, systems: [{ id: 30000142, name: "Jita", security: 0.9 }] };
+
+test("History shows the whole map, and Live frames the war again", () => {
+  const p = warMap();
+  const whole = p.state.view.scale;
+  p.state.hist.resp = { buckets: [] };
+  p.ctx.setMapWar(TAMA_WAR);
+  const framed = p.state.view.scale;
+  assert.ok(framed > whole);
+  p.ctx.setMapMode("history");
+  assert.strictEqual(p.state.view.scale, whole);
+  p.ctx.setMapMode("live");
+  assert.strictEqual(p.state.view.scale, framed);
+});
+
+test("a war changed in History drops the old area's pings once Live is back", () => {
+  const p = warMap();
+  p.state.hist.resp = { buckets: [] };
+  p.ctx.setMapWar(TAMA_WAR);
+  p.ctx.addMapPing(30002813, false);
+  p.ctx.setMapMode("history");
+  p.ctx.setMapWar(JITA_WAR);
+  p.ctx.setMapMode("live");
+  assert.strictEqual(p.state.pings.length, 0);
+});
+
+test("a new main system in the same area redraws the map", () => {
+  const p = warMap();
+  const both = [...TAMA_WAR.systems, ...JITA_WAR.systems];
+  p.ctx.setMapWar({ ...TAMA_WAR, systems: both });
+  p.state.layerDirty = false;
+  p.ctx.setMapWar({ ...JITA_WAR, systems: both });
+  assert.strictEqual(p.state.layerDirty, true);
 });

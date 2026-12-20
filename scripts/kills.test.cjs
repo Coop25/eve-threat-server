@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const { loadPage } = require("./app-source.cjs");
 
-const k = loadPage(["common.js", "kills.js"]);
+const k = loadPage(["common.js", "war.js", "kills.js"]);
 const EVIL = "<img src=x onerror=alert(1)>";
 const DAY = Date.parse("2026-12-15T00:00:00Z");
 const NOW = DAY + 12 * 3600 * 1000 + 30 * 60 * 1000; // 12:30
@@ -335,7 +335,7 @@ test("a tapped hour tip hides on a tap or scroll outside the chart", () => {
   const on = {};
   const tip = { hidden: true, style: {} };
   const box = { addEventListener() {}, contains: (t) => t === "inside", getBoundingClientRect: () => ({ left: 0, top: 0, width: 300 }) };
-  const ctx = loadPage(["common.js", "kills.js"], {
+  const ctx = loadPage(["common.js", "war.js", "kills.js"], {
     document: { body: { dataset: {} }, getElementById: (id) => (id === "kf-hours" ? box : id === "kf-hours-tip" ? tip : null), querySelectorAll: () => [], addEventListener: (t, fn) => (on[t] = on[t] || []).push(fn) },
   });
   ctx.kfWireHoursTip();
@@ -347,4 +347,163 @@ test("a tapped hour tip hides on a tap or scroll outside the chart", () => {
   tip.hidden = false;
   (on.scroll || []).forEach((fn) => fn({ target: "page" }));
   assert.strictEqual(tip.hidden, true);
+});
+
+// ---------- war mode ----------
+
+const TAMA = { id: 30002813, name: "Tama", security: 0.3 };
+const KEDAMA = { id: 30002812, name: "Kedama", security: 0.3 };
+const warOf = (systems, on = true) => ({ on, mainId: TAMA.id, jumps: 1, systems });
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("kfInFeed keeps only the war systems, and never wormholes", () => {
+  const ids = new Set([TAMA.id, 31000005]);
+  assert.strictEqual(k.kfInFeed(kill()), true);
+  assert.strictEqual(k.kfInFeed(kill(), null), true);
+  assert.strictEqual(k.kfInFeed(kill(), ids), false);
+  assert.strictEqual(k.kfInFeed(kill({ system_id: TAMA.id }), ids), true);
+  assert.strictEqual(k.kfInFeed(kill({ system_id: 31000005 }), ids), false);
+});
+
+/** The page's state machine on stub elements, with fetches answered by hand. */
+function warPage() {
+  const els = {};
+  const calls = [];
+  let timers = 0;
+  const el = (id) => (els[id] ||= {
+    id, value: "", hidden: false, disabled: false, checked: false, innerHTML: "", textContent: "", className: "", clientWidth: 600,
+    setAttribute() {}, addEventListener() {}, closest: () => null, getBoundingClientRect: () => ({ top: 0 }),
+  });
+  const ctx = loadPage(["common.js", "war.js", "kills.js"], {
+    document: { body: { dataset: {} }, getElementById: el, querySelectorAll: () => [], addEventListener() {} },
+    setTimeout: () => ++timers, clearTimeout() {}, requestAnimationFrame: (fn) => fn(),
+    fetch: (url) => new Promise((resolve) => calls.push({
+      url, answer: (body, status = 200) => resolve({ status, ok: status < 400, text: async () => JSON.stringify(body) }),
+    })),
+  });
+  const kf = require("node:vm").runInContext("kf", ctx);
+  const totals = () => calls.filter((c) => c.url.startsWith("/api/kills/today"));
+  return { ctx, kf, el, totals, timers: () => timers };
+}
+
+/** Today's totals as the server sends them for n kills in Tama worth 5M each. */
+function warToday(n) {
+  const day = Math.floor(Date.now() / 86400000) * 86400000;
+  return {
+    day_start: new Date(day).toISOString(), totals: { kills: n, ganks: 0, isk: n * 5e6 },
+    hours: [], groups: [], biggest: null, kills: [], recent_since: new Date(day).toISOString(), recent: [],
+  };
+}
+
+test("a changed war area starts over with the server's totals for it", async () => {
+  const p = warPage();
+  p.ctx.kfSeed(p.kf.state, warToday(900), Date.now());
+  p.kf.system = 30000142;
+  const old = p.kf.state;
+  p.ctx.kfSetWar(warOf([TAMA, KEDAMA]));
+  assert.notStrictEqual(p.kf.state, old);
+  assert.strictEqual(p.kf.state.seeded, false);
+  assert.strictEqual(p.kf.system, 0);
+  assert.strictEqual(p.totals().length, 1);
+  assert.strictEqual(p.totals()[0].url, `/api/kills/today?systems=${KEDAMA.id},${TAMA.id}`);
+  assert.strictEqual(p.el("kf-title").textContent, "War: Tama + 1 system, today");
+  p.totals()[0].answer(warToday(3));
+  await tick();
+  assert.strictEqual(p.el("kf-kills").textContent, "3");
+  // off again: all of New Eden
+  p.ctx.kfSetWar(warOf([TAMA, KEDAMA], false));
+  assert.strictEqual(p.totals()[1].url, "/api/kills/today");
+  assert.strictEqual(p.el("kf-title").textContent, "Kill Feed");
+});
+
+test("the same area keeps the feed as it is", () => {
+  const p = warPage();
+  p.ctx.kfSetWar(warOf([TAMA, KEDAMA]));
+  const state = p.kf.state;
+  p.ctx.kfSetWar(warOf([KEDAMA, TAMA]));
+  assert.strictEqual(p.kf.state, state);
+  assert.strictEqual(p.totals().length, 1);
+});
+
+test("setting up a war before it has a main system changes nothing", () => {
+  const p = warPage();
+  const state = p.kf.state;
+  p.ctx.kfSetWar({ on: true, mainId: 0, jumps: 1, systems: [] });
+  assert.strictEqual(p.kf.state, state);
+  assert.strictEqual(p.totals().length, 0);
+  assert.strictEqual(p.el("kf-title").textContent, "Kill Feed");
+});
+
+test("an old area's late totals are ignored", async () => {
+  const p = warPage();
+  void p.ctx.kfLoadToday();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  p.totals()[1].answer(warToday(3));
+  await tick();
+  p.totals()[0].answer(warToday(900));
+  await tick();
+  assert.strictEqual(p.kf.state.totals.kills, 3);
+});
+
+test("an old area's late failure neither complains nor retries", async () => {
+  const p = warPage();
+  void p.ctx.kfLoadToday();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  const before = p.timers();
+  p.totals()[0].answer({ error: "boom" }, 500);
+  await tick();
+  assert.strictEqual(p.timers(), before);
+  assert.strictEqual(p.el("notice").textContent, "");
+});
+
+test("a war kill that lands before the totals counts once, others not at all", async () => {
+  const p = warPage();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  const at = new Date().toISOString();
+  p.ctx.kfOnKill(kill({ killmail_id: 50, time: at, system_id: TAMA.id, total_value: 5e6 }));
+  p.ctx.kfOnKill(kill({ killmail_id: 51, time: at, total_value: 5e6 })); // Jita
+  p.totals()[0].answer(warToday(3));
+  await tick();
+  assert.strictEqual(p.kf.state.totals.kills, 4);
+  assert.deepStrictEqual(plain(p.kf.state.kills.map((x) => x.killmail_id)), [50]);
+});
+
+test("until totals load, or when they can't, the tiles say nothing rather than 0", async () => {
+  const p = warPage();
+  p.ctx.kfSeed(p.kf.state, warToday(900), Date.now());
+  p.ctx.kfRenderTiles();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  p.totals()[0].answer({ error: "boom" }, 500);
+  await tick();
+  for (const id of ["kf-kills", "kf-isk", "kf-big", "kf-hour"]) assert.strictEqual(p.el(id).textContent, "\u2013", id);
+  for (const id of ["kf-ganks", "kf-avg", "kf-big-sub", "kf-hour-isk"]) assert.strictEqual(p.el(id).textContent, "", id);
+});
+
+test("charts and hot systems don't claim there are no kills while totals are missing", async () => {
+  const p = warPage();
+  p.ctx.kfSetWar(warOf([TAMA]));
+  p.totals()[0].answer({ error: "boom" }, 500);
+  await tick();
+  assert.ok(p.el("kf-groups").innerHTML.includes("Loading"), p.el("kf-groups").innerHTML);
+  assert.ok(p.el("kf-hot-list").innerHTML.includes("Loading"), p.el("kf-hot-list").innerHTML);
+  void p.ctx.kfLoadToday();
+  p.totals()[1].answer(warToday(0));
+  await tick();
+  assert.ok(p.el("kf-groups").innerHTML.includes("No losses yet today."));
+  assert.ok(p.el("kf-hot-list").innerHTML.includes("Quiet"));
+});
+
+test("the hour tooltip says nothing until totals load", () => {
+  const p = warPage();
+  const on = {};
+  p.el("kf-hours").addEventListener = (t, fn) => (on[t] = fn);
+  p.ctx.kfWireHoursTip();
+  const bar = { getAttribute: () => "3" };
+  const over = () => on.pointermove({ target: { closest: () => bar }, clientX: 0, clientY: 0 });
+  p.el("kf-hours-tip").style = {};
+  over();
+  assert.strictEqual(p.el("kf-hours-tip").hidden, true);
+  p.ctx.kfSeed(p.kf.state, warToday(3), Date.now());
+  over();
+  assert.strictEqual(p.el("kf-hours-tip").hidden, false);
 });

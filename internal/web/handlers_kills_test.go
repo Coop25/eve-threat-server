@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +132,73 @@ func TestKillsTodayEmpty(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("body lacks %s: %s", want, got)
 		}
+	}
+}
+
+func TestKillsTodaySystems(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn(e.newClient(), adminID)
+	at := time.Now().UTC()
+	if _, err := e.st.UpsertKillmails(context.Background(), []killmail.Killmail{
+		{ID: 1, Hash: "h", Time: at, SystemID: 30000001, Labels: []string{"ganked"}, TotalValue: 900, LabelSource: killmail.SourceLive},
+		{ID: 2, Hash: "h", Time: at, SystemID: 30000002, Labels: []string{}, TotalValue: 30, LabelSource: killmail.SourceLive},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	type idJSON struct {
+		ID int64 `json:"killmail_id"`
+	}
+	var out struct {
+		Totals struct {
+			Kills int     `json:"kills"`
+			Ganks int     `json:"ganks"`
+			ISK   float64 `json:"isk"`
+		} `json:"totals"`
+		Hours []struct {
+			Kills int `json:"kills"`
+		} `json:"hours"`
+		Groups []struct {
+			Kills int `json:"kills"`
+		} `json:"groups"`
+		Biggest *idJSON  `json:"biggest"`
+		Kills   []idJSON `json:"kills"`
+		Recent  []idJSON `json:"recent"`
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/kills/today?systems=30000002", "")), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Totals.Kills != 1 || out.Totals.Ganks != 0 || out.Totals.ISK != 30 {
+		t.Fatalf("totals = %+v", out.Totals)
+	}
+	sum := 0
+	for _, h := range out.Hours {
+		sum += h.Kills
+	}
+	if sum != 1 || len(out.Groups) != 1 || out.Groups[0].Kills != 1 {
+		t.Fatalf("hour kills = %d, groups = %+v", sum, out.Groups)
+	}
+	if out.Biggest == nil || out.Biggest.ID != 2 {
+		t.Fatalf("biggest = %+v", out.Biggest)
+	}
+	if len(out.Kills) != 1 || out.Kills[0].ID != 2 || len(out.Recent) != 1 || out.Recent[0].ID != 2 {
+		t.Fatalf("kills = %+v, recent = %+v", out.Kills, out.Recent)
+	}
+}
+
+func TestKillsTodayBadSystems(t *testing.T) {
+	e := newEnv(t)
+	c := e.signedIn(e.newClient(), adminID)
+	ids := func(n int) string {
+		var out []string
+		for i := range n {
+			out = append(out, strconv.Itoa(30000001+i))
+		}
+		return strings.Join(out, ",")
+	}
+	for _, bad := range []string{"", "abc", "0", "-1", "31000005", "30000001,", ids(21)} {
+		c.mustStatus(400, "GET", "/api/kills/today?systems="+bad, "")
+	}
+	for _, good := range []string{ids(20), ids(20) + ",30000001"} {
+		c.mustStatus(200, "GET", "/api/kills/today?systems="+good, "")
 	}
 }
