@@ -71,6 +71,19 @@ test("a kill alert outlives the re-score of a quiet system, until it is opened",
   assert.ok(!state.alerts.has(SYS) && !state.alertKills.has(SYS));
 });
 
+test("the killers' own rows raising the card to danger do not alert again; others do", () => {
+  const rows = (r) => JSON.stringify({ system_id: SYS, rows: [r], verdict: { level: "danger", headline: "h", driving: [], reasons: [] }, groups: [], scored: 2, total: 2, raised: true });
+  const a = liveApp(card("quiet"), true);
+  a.send(kill(5));
+  a.ctx.onCardRowsEvent(rows(row({ key: "amy", character_id: 2, name: "Amy", level: "high" })));
+  assert.strictEqual(a.beeps(), 1);
+  assert.ok(a.state.alertKills.has(SYS), "the corner still names the kill");
+  const b = liveApp(card("quiet"), true);
+  b.send(kill(5));
+  b.ctx.onCardRowsEvent(rows(row({ level: "high" })));
+  assert.strictEqual(b.beeps(), 2);
+});
+
 test("a kill in a system that is not shown is ignored", () => {
   const { ctx, state } = liveApp(card("quiet"), true);
   ctx.onKillHereEvent(JSON.stringify({ system_id: 9, kill: kill(5), quiet: false }));
