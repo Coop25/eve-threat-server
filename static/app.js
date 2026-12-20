@@ -360,6 +360,8 @@ const state = {
   alerts: new Map(),
   /** The kill each alerting system alerts for, when it is a kill and not the verdict. @type {Map<number, any>} */
   alertKills: new Map(),
+  /** Kills told before their system's first card came; they alert with it. @type {Map<number, any>} */
+  earlyKills: new Map(),
   /** @type {any} */
   alertTimer: null,
   /** Per system, the alert memory of its current scan (scanAlertMemory), so batches, re-scores and a reconnect's snapshot never alert twice. Never cleared on a reopen; dropped when the card expires. @type {Map<number, {scanId: any, seen: Set<string>, danger: boolean}>} */
@@ -1426,7 +1428,7 @@ function onCardStartEvent(data) {
   const total = Number(ev.card.total) || 0;
   if (total > 0) state.progress.set(id, { stage: "scoring", done: 0, total, names: total, rows: false, at: Date.now() });
   else state.progress.delete(id);
-  showCard(card, { follow: followOwnScan(id, ev.scan) });
+  showCard(card, { follow: followOwnScan(id, ev.scan), alert: takeEarlyKill(id, card), reason: "kill" });
 }
 
 /**
@@ -1502,6 +1504,27 @@ function onCardDoneEvent(data) {
   showCard(card, { alert: markAlert(id, reason), reason });
 }
 
+/** Puts a kill's alert up as the system's newest. @param {number} id @param {any} kill */
+function putKillAlert(id, kill) {
+  dropAlert(id); // back in as the newest
+  state.alerts.set(id, Date.now());
+  state.alertKills.set(id, kill);
+}
+
+/**
+ * Alerts for the kill told before this card came, if the card lists it.
+ * @param {number} id
+ * @param {any} card
+ * @returns {boolean} whether it alerts
+ */
+function takeEarlyKill(id, card) {
+  const kill = state.earlyKills.get(id);
+  state.earlyKills.delete(id);
+  if (!kill || !(card.kills_here || []).some((/** @type {any} */ k) => k.killmail_id === kill.killmail_id)) return false;
+  putKillAlert(id, kill);
+  return true;
+}
+
 /**
  * Somebody was killed in a live system (kill_here). Unless only blues took
  * part, the system's tile flashes and the corner names the kill whatever the
@@ -1513,14 +1536,15 @@ function onKillHereEvent(data) {
   if (!ev || !ev.kill) return;
   const id = ev.system_id;
   const before = state.cards.get(id);
-  const card = before && applyKillHere(before, ev.kill);
+  if (!before) {
+    // The system's first card is about to open and lists the kill.
+    if (!ev.quiet) state.earlyKills.set(id, ev.kill);
+    return;
+  }
+  const card = applyKillHere(before, ev.kill);
   if (!card) return;
   const alert = !ev.quiet;
-  if (alert) {
-    dropAlert(id); // back in as the newest
-    state.alerts.set(id, Date.now());
-    state.alertKills.set(id, ev.kill);
-  }
+  if (alert) putKillAlert(id, ev.kill);
   showCard(card, { alert, reason: "kill" });
 }
 
@@ -1567,8 +1591,9 @@ function onCardEvent(data) {
   const isNew = firstSight && settled() && !mem.danger;
   if (verdictOf(card).level === "danger") mem.danger = true;
   const event = { card, raised: Boolean(ev.raised) && settled(), isNew, arrival: settled() && fresh.length > 0 };
-  const reason = alertReason(event);
-  showCard(card, { follow: followOwnScan(id, ev.scan), alert: markAlert(id, reason), reason });
+  const early = takeEarlyKill(id, card);
+  const reason = early ? "kill" : alertReason(event);
+  showCard(card, { follow: followOwnScan(id, ev.scan), alert: early || markAlert(id, reason), reason });
 }
 
 /** @param {string} data */
@@ -1581,6 +1606,7 @@ function onExpiredEvent(data) {
   }
   state.cards.delete(id);
   dropAlert(id);
+  state.earlyKills.delete(id);
   state.scanAlerts.delete(id);
   // Removed mid-scan: no scanning tile in its place.
   state.progress.delete(id);
@@ -1598,6 +1624,7 @@ function onExpiredEvent(data) {
  */
 function onStreamOpen() {
   state.cards.clear();
+  state.earlyKills.clear();
   state.progress.clear();
   state.scanDone = null;
   state.settleUntil = Date.now() + SETTLE_MS;

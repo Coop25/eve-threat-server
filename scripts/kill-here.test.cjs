@@ -90,6 +90,21 @@ test("a kill in a system that is not shown is ignored", () => {
   assert.strictEqual(state.alerts.size, 0);
 });
 
+test("a kill told before the system's first card alerts when that card opens", () => {
+  for (const [on, ev] of [["onCardStartEvent", {}], ["onCardEvent", { raised: false }]]) {
+    const { ctx, state, send, beeps } = liveApp(card("quiet"), true);
+    state.cards.clear();
+    send(kill(5));
+    assert.strictEqual(beeps(), 0);
+    const open = () => ctx[on](JSON.stringify({ system_id: SYS, card: card("quiet", { kills_here: [kill(5)], total: 1 }), scan: { id: 1 }, ...ev }));
+    open();
+    assert.strictEqual(beeps(), 1, on);
+    assert.ok(state.alertKills.has(SYS));
+    open();
+    assert.strictEqual(beeps(), 1, on + ": once");
+  }
+});
+
 test("the next scan's card starts without killers who were not in a scan", () => {
   const prev = card("quiet", { rows: [row(), row({ key: "amy", character_id: 2, name: "Amy", seen: true })] });
   const next = app.applyStart(prev, { card: { system_id: SYS, total: 1, left: [] }, scan: { id: 2 } });
