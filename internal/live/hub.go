@@ -278,7 +278,7 @@ func (r *rescore) add(o rescore) {
 
 // run carries the re-score out on st: the new capsuleers first, then the
 // reload. When the reload fails after capsuleers were added, their rows are
-// still reported.
+// still reported. r.seen is left set only when adding them failed.
 func (r *rescore) run(ctx context.Context, st CardStream) (scan.Update, bool, error) {
 	var added scan.Update
 	grew := false
@@ -292,6 +292,8 @@ func (r *rescore) run(ctx context.Context, st CardStream) (scan.Update, bool, er
 		if added, grew, err = st.AddSeen(ctx, chars); err != nil {
 			log.Printf("live: add killers to a card: %v", err)
 			grew = false
+		} else {
+			r.seen = nil
 		}
 		if !r.all && len(r.chars)+len(r.corps)+len(r.allies) == 0 {
 			return added, grew, err
@@ -1249,7 +1251,11 @@ func (h *Hub) refreshView(ctx context.Context, k cardKey, gen uint64, set threat
 		if err == nil && changed {
 			h.sendRescoreLocked(k, e, set, v, u, card)
 		}
+		// Killers that could not be added are tried again with the next
+		// re-score, or when a page opens the view.
+		v.queued.add(rescore{seen: req.seen})
 		if !v.stale {
+			v.stale = len(req.seen) > 0
 			v.running = false
 			h.mu.Unlock()
 			return

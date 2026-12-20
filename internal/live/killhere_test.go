@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -155,5 +156,27 @@ func TestKillNameLookupsAreBounded(t *testing.T) {
 	defer src.mu.Unlock()
 	if src.namingMost != maxKillLookups {
 		t.Fatalf("%d lookups at once, want %d", src.namingMost, maxKillLookups)
+	}
+}
+
+func TestKillerThatCouldNotBeAddedIsTriedAgain(t *testing.T) {
+	h, src, fc := newTestHub(t)
+	s := openTama(t, h, viewer("u"))
+	src.mu.Lock()
+	src.seenErr = errors.New("database timeout")
+	src.mu.Unlock()
+	h.KillCommitted(killIn(5, tama, t0.Add(time.Second), 2))
+	if ev := next(t, s); ev.Type != EventKillHere {
+		t.Fatalf("got %+v", ev)
+	}
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	none(t, s)
+	// Any later re-score brings her.
+	h.RescoreAll()
+	fc.blockUntil(t, 2)
+	fc.Advance(2 * time.Second)
+	if ev := nextAny(t, s); ev.Type != EventCardRows || len(ev.Rows) != 1 || ev.Rows[0].Name != "Alice" {
+		t.Fatalf("want Alice's row, got %+v", ev)
 	}
 }
