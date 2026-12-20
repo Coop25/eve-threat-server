@@ -1743,9 +1743,11 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
    ========================================================================= */
 .phone-bar, .phone-more { display: none; }
 @media (max-width: 760px) {
+  /* low threats shown at the end of the list must not push the reader past them */
+  html:not(.kiosk) .app { overflow-anchor: none; }
   /* Scan: channel in one line; a tap unfolds the session block, "+ Scan" the paste box. */
   .side > .brand { display: none; }
-  .side > .phone-bar { order: 0; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .side > .phone-bar { order: 0; display: flex; align-items: center; gap: 10px; margin-top: calc(8px + env(safe-area-inset-top, 0px)); }
   .phone-bar .live { flex: none; font-size: 12px; text-transform: uppercase; }
   .phone-bar .btn { flex: none; min-height: 44px; }
   .pb-chan {
@@ -1796,33 +1798,33 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .more-btn { min-height: 44px; }
 
   /* Kill breakdown: over the tab bar, clear of the notch, its tables as cards. */
-  .kb-back { z-index: 96; }
-  .kb { max-height: none; padding-top: env(safe-area-inset-top, 0px); }
-  .kb-x { top: calc(10px + env(safe-area-inset-top, 0px)); }
-  .kb-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-  .kb-tbl { position: relative; overflow: visible; }
-  .kb-tbl table { display: block; min-width: 0; }
-  .kb-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .kb-tbl tbody { display: block; }
-  .kb-tbl tr.kb-k {
+  html:not(.kiosk) .kb-back { z-index: 96; }
+  html:not(.kiosk) .kb { max-height: none; padding-top: env(safe-area-inset-top, 0px); }
+  html:not(.kiosk) .kb-x { top: calc(10px + env(safe-area-inset-top, 0px)); }
+  html:not(.kiosk) .kb-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  html:not(.kiosk) .kb-tbl { position: relative; overflow: visible; }
+  html:not(.kiosk) .kb-tbl table { display: block; min-width: 0; }
+  html:not(.kiosk) .kb-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  html:not(.kiosk) .kb-tbl tbody { display: block; }
+  html:not(.kiosk) .kb-tbl tr.kb-k {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line);
     grid-template-areas: "ship val" "sys when" "with att" "before before" "why why";
   }
-  .kb-tbl tbody tr.kb-k:last-child { border-bottom: 0; }
-  .kb-tbl tr.kb-k td { display: block; min-width: 0; padding: 1px 0; border: 0; white-space: normal; }
-  .kb-tbl .kb-ship { grid-area: ship; }
-  .kb-tbl :is(.kb-val, .kb-yn) { grid-area: val; text-align: right; }
-  .kb-tbl .kb-sys { grid-area: sys; }
-  .kb-tbl .kb-when { grid-area: when; text-align: right; }
-  .kb-tbl .kb-with { grid-area: with; color: var(--muted); }
-  .kb-tbl .kb-with::before { content: "flying "; }
-  .kb-tbl .kb-att { grid-area: att; color: var(--muted); }
-  .kb-tbl .kb-att::after { content: " " attr(data-unit); }
-  .kb-tbl .kb-before { grid-area: before; }
-  .kb-tbl .kb-before::before { content: "Killed just before: "; color: var(--muted); }
-  .kb-tbl td.kb-why { grid-area: why; margin-top: 4px; }
-  .kb-k-yes td:first-child { box-shadow: none; }
-  .kb-tbl tr.kb-k-yes { box-shadow: inset 3px 0 0 var(--danger-edge); }
+  html:not(.kiosk) .kb-tbl tbody tr.kb-k:last-child { border-bottom: 0; }
+  html:not(.kiosk) .kb-tbl tr.kb-k td { display: block; min-width: 0; padding: 1px 0; border: 0; white-space: normal; }
+  html:not(.kiosk) .kb-tbl .kb-ship { grid-area: ship; }
+  html:not(.kiosk) .kb-tbl :is(.kb-val, .kb-yn) { grid-area: val; text-align: right; }
+  html:not(.kiosk) .kb-tbl .kb-sys { grid-area: sys; }
+  html:not(.kiosk) .kb-tbl .kb-when { grid-area: when; text-align: right; }
+  html:not(.kiosk) .kb-tbl .kb-with { grid-area: with; color: var(--muted); }
+  html:not(.kiosk) .kb-tbl .kb-with::before { content: "flying "; }
+  html:not(.kiosk) .kb-tbl .kb-att { grid-area: att; color: var(--muted); }
+  html:not(.kiosk) .kb-tbl .kb-att::after { content: " " attr(data-unit); }
+  html:not(.kiosk) .kb-tbl .kb-before { grid-area: before; }
+  html:not(.kiosk) .kb-tbl .kb-before::before { content: "Killed just before: "; color: var(--muted); }
+  html:not(.kiosk) .kb-tbl td.kb-why { grid-area: why; margin-top: 4px; }
+  html:not(.kiosk) .kb-k-yes td:first-child { box-shadow: none; }
+  html:not(.kiosk) .kb-tbl tr.kb-k-yes { box-shadow: inset 3px 0 0 var(--danger-edge); }
 
   /* Map and Kills: what is used all the time stays in the row, the rest is behind "Filters". */
   html:not(.kiosk) .phone-more { display: inline-flex; align-items: center; justify-content: center; flex: none; }

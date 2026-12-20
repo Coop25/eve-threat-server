@@ -33,12 +33,52 @@ test("the paste box follows the tap, else opens with no systems, and never close
   assert.strictEqual(app.scanFoldOpen(null, false, true), true, "a system arriving keeps a half-typed paste open");
 });
 
-test("live systems start collapsed on a phone until the capsuleer chooses", () => {
-  const load = (phone, stored) => loadApp({ window: media(phone), localStorage: { getItem: (k) => (k === "tilesCollapsed" ? stored : null) } }).readCollapsed();
-  assert.strictEqual(load(true, null), true);
-  assert.strictEqual(load(true, ""), false);
-  assert.strictEqual(load(false, null), false);
-  assert.strictEqual(load(false, "1"), true);
+test("what was never chosen follows the width, so a rotated tablet drops the phone defaults", () => {
+  const load = (stored) => loadApp({ localStorage: { getItem: (k) => (k === "tilesCollapsed" ? stored : null) } });
+  const ctx = load(null);
+  for (const phone of [true, false]) {
+    ctx.window = media(phone);
+    assert.strictEqual(ctx.tilesCollapsed(), phone);
+    assert.strictEqual(ctx.showsLow(), !phone);
+  }
+  for (const phone of [true, false]) {
+    for (const stored of ["", "1"]) {
+      const c = load(stored);
+      c.window = media(phone);
+      assert.strictEqual(c.tilesCollapsed(), stored === "1", "a saved choice wins");
+    }
+  }
+});
+
+test("no systems is only known once the stream has settled", () => {
+  assert.strictEqual(app.knownEmpty(0, 0, 0, 1000), false, "never opened: still loading");
+  assert.strictEqual(app.knownEmpty(0, 0, 2000, 1000), false, "still settling");
+  assert.strictEqual(app.knownEmpty(0, 0, 900, 1000), true);
+  assert.strictEqual(app.knownEmpty(1, 0, 900, 1000), false);
+  assert.strictEqual(app.knownEmpty(0, 1, 900, 1000), false, "a scan is running");
+});
+
+test("the paste box counts as in use with text in either field or focus inside", () => {
+  assert.strictEqual(app.scanInUse("", " ", false), false);
+  assert.strictEqual(app.scanInUse("Bob", "", false), true);
+  assert.strictEqual(app.scanInUse("", "Jita", false), true);
+  assert.strictEqual(app.scanInUse("", "", true), true);
+});
+
+test("showing the low threats does not move the page", () => {
+  const ctx = loadApp();
+  let opts;
+  ctx.renderDetailArea = () => {};
+  ctx.document.getElementById = (id) => (id === "low-tg" ? { focus: (o) => { opts = o; } } : null);
+  ctx.setShowLow(true);
+  assert.strictEqual(opts && opts.preventScroll, true);
+});
+
+test("the phone bar clears the notch and the breakdown cards leave kiosk mode alone", () => {
+  const css = read("styles.css");
+  const phone = css.slice(css.indexOf("PHONE, INTEL FIRST"));
+  assert.ok(/\.phone-bar \{[^}]*safe-area-inset-top/.test(phone));
+  for (const line of phone.split("\n")) if (/^\s*\.kb/.test(line)) assert.fail("not scoped: " + line);
 });
 
 test("capsuleer cells say what their number is, for the phone's cards", () => {

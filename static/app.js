@@ -327,6 +327,20 @@ function scanFoldOpen(choice, empty, typed) {
   return choice === null ? empty || typed : choice;
 }
 
+/**
+ * Whether there really are no live systems. Not known while the stream is
+ * still opening (settleUntil 0) or settling.
+ * @param {number} cards @param {number} scans scans being scored @param {number} settleUntil @param {number} now
+ */
+function knownEmpty(cards, scans, settleUntil, now) {
+  return !cards && !scans && settleUntil > 0 && now >= settleUntil;
+}
+
+/** Whether someone is filling in the paste box. @param {string} paste @param {string} system @param {boolean} focused */
+function scanInUse(paste, system, focused) {
+  return focused || paste.trim() !== "" || system.trim() !== "";
+}
+
 // ---------------------------------------------------------------------------
 // Page wiring. Runs only on the main page (body[data-page="main"]).
 
@@ -336,13 +350,13 @@ const COLLAPSED_KEY = "tilesCollapsed";
 const EDGE_FADE_PX = 32;
 const CHEVRON_DOWN = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 
-/** Whether the live-systems column was left collapsed. Until chosen, only a phone starts collapsed. */
+/** Whether the live-systems column was left collapsed; null when never chosen or storage is unavailable. @returns {boolean | null} */
 function readCollapsed() {
   try {
     const stored = typeof localStorage !== "undefined" ? localStorage.getItem(COLLAPSED_KEY) : null;
-    return stored === null ? isPhone() : Boolean(stored);
+    return stored === null ? null : Boolean(stored);
   } catch {
-    return isPhone();
+    return null;
   }
 }
 
@@ -370,8 +384,8 @@ const state = {
   selected: null,
   /** The system the user clicked; wins back the selection when its card returns after a reopen. @type {number | null} */
   wanted: null,
-  /** A phone starts with the low threats hidden. */
-  showLow: !isPhone(),
+  /** Whether the low threats were switched on or off; null until then (showsLow). @type {boolean | null} */
+  showLow: null,
   /** Phone: whether the paste box was tapped open or closed; null until then (scanFoldOpen). @type {boolean | null} */
   scanOpen: null,
   /** The stream has settled without any live system. */
@@ -402,6 +416,7 @@ const state = {
   scanDoneTimer: null,
   /** System names seen on cards, for a scanning system that has no card yet. @type {Map<number, string>} */
   systemNames: new Map(),
+  /** The remembered choice, or null (tilesCollapsed). @type {boolean | null} */
   collapsed: readCollapsed(),
   /** The remembered banner choice (slimDefault). @type {string | null} */
   slim: readSlim(),
@@ -630,15 +645,26 @@ function showSelected(id) {
   if (top < 0 || top > window.innerHeight / 2) byId("detail").scrollIntoView({ block: "start" });
 }
 
+/** Whether the live systems are collapsed: as chosen, else on phones only. */
+function tilesCollapsed() {
+  return state.collapsed === null ? isPhone() : state.collapsed;
+}
+
+/** Whether the low threats show: as chosen, else everywhere but on phones. */
+function showsLow() {
+  return state.showLow === null ? !isPhone() : state.showLow;
+}
+
 function applyCollapsed() {
-  byId("app").classList.toggle("tiles-collapsed", state.collapsed);
+  const collapsed = tilesCollapsed();
+  byId("app").classList.toggle("tiles-collapsed", collapsed);
   const btn = byId("tiles-toggle");
-  btn.setAttribute("aria-expanded", String(!state.collapsed));
-  btn.setAttribute("aria-label", state.collapsed ? "Expand live systems" : "Collapse live systems");
+  btn.setAttribute("aria-expanded", String(!collapsed));
+  btn.setAttribute("aria-label", collapsed ? "Expand live systems" : "Collapse live systems");
 }
 
 function toggleCollapsed() {
-  state.collapsed = !state.collapsed;
+  state.collapsed = !tilesCollapsed();
   try {
     localStorage.setItem(COLLAPSED_KEY, state.collapsed ? "1" : "");
   } catch {
@@ -675,7 +701,7 @@ function renderDetailArea(force) {
     return;
   }
   const progress = state.progress.get(card.system_id) || null;
-  if (!force && prev && prev.card === card && prev.showLow === state.showLow && prev.settings === state.settings && prev.progress === progress) return;
+  if (!force && prev && prev.card === card && prev.showLow === showsLow() && prev.settings === state.settings && prev.progress === progress) return;
   const oldWrap = byId("tbl-wrap");
   const same = Boolean(prev && prev.card && prev.card.system_id === card.system_id);
   const keepScroll = same && oldWrap ? oldWrap.scrollTop : 0;
@@ -684,13 +710,13 @@ function renderDetailArea(force) {
   box.innerHTML = renderDetail(card, {
     meId: state.me ? state.me.user.id : "",
     now: Date.now(),
-    showLow: state.showLow,
+    showLow: showsLow(),
     slim: slimDefault(state.slim, isKiosk() || isPhone()),
     raised: card.raisedFrom,
     settings: state.settings,
     progress: progress || undefined,
   });
-  state.detailFor = { card, showLow: state.showLow, settings: state.settings, progress };
+  state.detailFor = { card, showLow: showsLow(), settings: state.settings, progress };
   const wrap = byId("tbl-wrap");
   if (wrap) {
     wrap.scrollTop = keepScroll;
@@ -823,7 +849,8 @@ function setShowLow(on) {
   state.showLow = on;
   renderDetailArea();
   const sw = byId("low-tg");
-  if (sw) sw.focus();
+  // The switch sits above the list: focusing it must not scroll the page there.
+  if (sw) sw.focus({ preventScroll: true });
 }
 
 /** @param {MouseEvent} e */
@@ -1052,7 +1079,7 @@ function renderAll() {
   const list = sortSystems([...state.cards.values()]);
   renderTiles(list);
   if (state.cards.size || state.progress.size) state.noSystems = false;
-  else if (state.es && Date.now() >= state.settleUntil) state.noSystems = true;
+  else if (knownEmpty(0, 0, state.settleUntil, Date.now())) state.noSystems = true;
   applyScanFold();
   renderDetailArea();
   renderCorner();
@@ -1201,7 +1228,9 @@ function applyConnection() {
 function applyScanFold() {
   const btn = byId("scan-fold");
   if (!btn) return;
-  const open = scanFoldOpen(state.scanOpen, state.noSystems, byId("paste").value.trim() !== "");
+  const paste = byId("paste");
+  const system = byId("system");
+  const open = scanFoldOpen(state.scanOpen, state.noSystems, scanInUse(paste.value, system.value, document.activeElement === paste || document.activeElement === system));
   byId("app").classList.toggle("scan-open", open);
   btn.setAttribute("aria-expanded", String(open));
   btn.textContent = open ? "Close" : "+ Scan";
@@ -1844,6 +1873,12 @@ async function submitScan() {
   try {
     await api("/api/scans", { method: "POST", body: JSON.stringify({ text, system: byId("system").value.trim() }) });
     byId("paste").value = "";
+    if (isPhone()) {
+      // Done here: put the keyboard and the paste box away for the result.
+      byId("system").value = "";
+      byId("paste").blur();
+      byId("system").blur();
+    }
     state.scanOpen = null;
     applyScanFold();
     notify("Scan submitted.");
@@ -2033,6 +2068,11 @@ async function start() {
   byId("tiles-below").addEventListener("click", () => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     col.scrollBy({ top: col.clientHeight * 0.8, behavior: reduce ? "auto" : "smooth" });
+  });
+  // Turned from or to the phone width: what was never chosen follows.
+  window.matchMedia("(max-width: 760px)").addEventListener("change", () => {
+    applyCollapsed();
+    renderDetailArea(true);
   });
   window.addEventListener("resize", relayoutMembers);
   if (document.fonts) void document.fonts.ready.then(() => {
