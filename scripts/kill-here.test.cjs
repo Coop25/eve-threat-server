@@ -107,6 +107,14 @@ test("a kill told just after its killers raised the card takes that alert over s
   assert.strictEqual(alertedAgo(2000, null, row({ level: "high" })), 1, "Bob set the alert off; Amy, High all along, killed");
 });
 
+test("a danger alert that goes leaves nothing behind", () => {
+  const { ctx, state } = liveApp(card("quiet"), true);
+  ctx.onCardRowsEvent(JSON.stringify({ system_id: SYS, rows: [row({ level: "high" })], verdict: { level: "danger", headline: "h", driving: [], reasons: [] }, groups: [], scored: 1, total: 1, raised: true }));
+  assert.strictEqual(state.alertRows.size, 1);
+  ctx.dropDangerAlert(SYS);
+  assert.strictEqual(state.alerts.size + state.alertRows.size, 0);
+});
+
 test("killers in a running scan's batch do not repeat the kill's alert", () => {
   const a = liveApp(card("quiet", { scanning: true, firstSight: true }), true);
   a.send(kill(5));

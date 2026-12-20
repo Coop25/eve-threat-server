@@ -429,7 +429,7 @@ function dropAlert(id) {
 
 /** The verdict is below danger: its alert goes, one for a kill stays. @param {number} id */
 function dropDangerAlert(id) {
-  if (!state.alertKills.has(id)) state.alerts.delete(id);
+  if (!state.alertKills.has(id)) dropAlert(id);
 }
 
 /**
