@@ -21,8 +21,8 @@ type KillHere struct {
 	VictimName string    `json:"victim_name,omitempty"`
 	ShipName   string    `json:"ship_name,omitempty"`
 	Value      float64   `json:"value"`
-	// Killers are the player attackers, the final blow first, at most
-	// MaxKillersHere of the KillerCount there were.
+	// Killers are the player attackers, the final blow first; only the first
+	// MaxKillersHere have names. The rest let the page tag their rows.
 	Killers     []Killer `json:"killers"`
 	KillerCount int      `json:"killer_count"`
 	ZkillURL    string   `json:"zkill_url"`
@@ -46,8 +46,11 @@ func NewKillHere(km killmail.Killmail, names map[int64]string, snap *staticdata.
 		k.ShipName = snap.ShipName(km.Victim.ShipTypeID)
 	}
 	var chars []store.Character
-	for _, a := range KillersOf(km) {
-		n := names[a.CharacterID]
+	for i, a := range finalBlowFirst(km) {
+		n := ""
+		if i < MaxKillersHere {
+			n = names[a.CharacterID]
+		}
 		k.Killers = append(k.Killers, Killer{CharacterID: a.CharacterID, Name: n})
 		if n != "" {
 			chars = append(chars, store.Character{ID: a.CharacterID, Name: n, CorporationID: a.CorporationID, AllianceID: a.AllianceID, AffiliationCheckedAt: km.Time})
@@ -59,6 +62,11 @@ func NewKillHere(km killmail.Killmail, names map[int64]string, snap *staticdata.
 // KillersOf returns the player attackers a KillHere names: the final blow
 // first, at most MaxKillersHere.
 func KillersOf(km killmail.Killmail) []killmail.Attacker {
+	as := finalBlowFirst(km)
+	return as[:min(len(as), MaxKillersHere)]
+}
+
+func finalBlowFirst(km killmail.Killmail) []killmail.Attacker {
 	as := slices.Clone(km.Attackers)
 	slices.SortStableFunc(as, func(a, b killmail.Attacker) int {
 		switch {
@@ -69,5 +77,5 @@ func KillersOf(km killmail.Killmail) []killmail.Attacker {
 		}
 		return 1
 	})
-	return as[:min(len(as), MaxKillersHere)]
+	return as
 }

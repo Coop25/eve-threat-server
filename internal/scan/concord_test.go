@@ -120,7 +120,7 @@ func TestNewKillHereNamesFinalBlowFirst(t *testing.T) {
 	}
 	delete(names, 1)
 	k, chars := NewKillHere(km, names, nil)
-	if k.KillerCount != 30 || len(k.Killers) != MaxKillersHere || k.Killers[0].Name != "P30" || k.Killers[1].Name != "" {
+	if k.KillerCount != 30 || len(k.Killers) != 30 || k.Killers[MaxKillersHere].Name != "" || k.Killers[MaxKillersHere].CharacterID == 0 || k.Killers[0].Name != "P30" || k.Killers[1].Name != "" {
 		t.Fatalf("kill %+v", k)
 	}
 	if len(chars) != MaxKillersHere-1 || chars[0].ID != 30 || chars[0].CorporationID != 5 {
