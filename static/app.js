@@ -360,7 +360,7 @@ const state = {
   alerts: new Map(),
   /** The kill each alerting system alerts for, when it is a kill and not the verdict. @type {Map<number, any>} */
   alertKills: new Map(),
-  /** Kills told before their system's first card came; they alert with it. @type {Map<number, any>} */
+  /** Kills told before their system's first card came; they alert with it. @type {Map<number, any[]>} */
   earlyKills: new Map(),
   /** @type {any} */
   alertTimer: null,
@@ -1530,15 +1530,17 @@ function raisedByKill(id, card, kill) {
 }
 
 /**
- * Alerts for the kill told before this card came, if the card lists it.
+ * Alerts, once, for the kills told before this card came: the newest one the
+ * card lists.
  * @param {number} id
  * @param {any} card
  * @returns {boolean} whether it alerts
  */
 function takeEarlyKill(id, card) {
-  const kill = state.earlyKills.get(id);
+  const early = new Set((state.earlyKills.get(id) || []).map((k) => k.killmail_id));
   state.earlyKills.delete(id);
-  if (!kill || !(card.kills_here || []).some((/** @type {any} */ k) => k.killmail_id === kill.killmail_id)) return false;
+  const kill = (card.kills_here || []).find((/** @type {any} */ k) => early.has(k.killmail_id)); // newest first
+  if (!kill) return false;
   putKillAlert(id, kill);
   return true;
 }
@@ -1556,7 +1558,7 @@ function onKillHereEvent(data) {
   const before = state.cards.get(id);
   if (!before) {
     // The system's first card is about to open and lists the kill.
-    if (!ev.quiet) state.earlyKills.set(id, ev.kill);
+    if (!ev.quiet) state.earlyKills.set(id, [...(state.earlyKills.get(id) || []), ev.kill]);
     return;
   }
   const card = applyKillHere(before, ev.kill);

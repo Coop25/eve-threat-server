@@ -132,6 +132,16 @@ test("a kill told before the system's first card alerts when that card opens", (
   }
 });
 
+test("several early kills: the newest listed one alerts, whatever the order", () => {
+  const { ctx, state, send, beeps } = liveApp(card("quiet"), true);
+  state.cards.clear();
+  send(kill(6));
+  send(kill(4)); // too old for the card's list
+  ctx.onCardStartEvent(JSON.stringify({ system_id: SYS, card: card("quiet", { kills_here: [kill(6)], total: 1 }), scan: { id: 1 } }));
+  assert.strictEqual(beeps(), 1);
+  assert.strictEqual(state.alertKills.get(SYS).killmail_id, 6);
+});
+
 test("the next scan's card starts without killers who were not in a scan", () => {
   const prev = card("quiet", { rows: [row(), row({ key: "amy", character_id: 2, name: "Amy", seen: true })] });
   const next = app.applyStart(prev, { card: { system_id: SYS, total: 1, left: [] }, scan: { id: 2 } });
