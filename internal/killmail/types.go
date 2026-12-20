@@ -46,5 +46,8 @@ type Killmail struct {
 	NPC, Solo, Awox bool
 	TotalValue      float64
 	LabelSource     LabelSource
-	Attackers       []Attacker // player attackers only
+	// Concord is set when CONCORD was among the attackers of a capsuleer: a
+	// ship lost for an illegal attack.
+	Concord   bool
+	Attackers []Attacker // player attackers only
 }

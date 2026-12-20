@@ -9,6 +9,7 @@ import (
 	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/threat"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // MaxUpsertBatch is the most killmails one UpsertKillmails call accepts.
@@ -121,6 +122,15 @@ func UpsertKillmailsTx(ctx context.Context, tx pgx.Tx, kms []killmail.Killmail) 
 	}
 	if err := br.Close(); err != nil {
 		return nil, fmt.Errorf("upsert killmails: %w", err)
+	}
+	var concord []killmail.ConcordKill
+	for _, k := range kms {
+		if k.Concord {
+			concord = append(concord, killmail.ConcordKill{KillmailID: k.ID, CharacterID: k.Victim.CharacterID, Time: k.Time})
+		}
+	}
+	if err := saveConcordKills(ctx, tx, concord); err != nil {
+		return nil, err
 	}
 	if len(changed) == 0 {
 		return nil, nil
@@ -396,6 +406,15 @@ func (s *Store) DeleteKillsBefore(ctx context.Context, t time.Time) (int64, erro
 // SaveConcordKills records CONCORD kills from a daily archive. A kill
 // already recorded is left alone.
 func (s *Store) SaveConcordKills(ctx context.Context, kills []killmail.ConcordKill) error {
+	return saveConcordKills(ctx, s.pool, kills)
+}
+
+// execer runs a statement: the pool or a transaction.
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func saveConcordKills(ctx context.Context, db execer, kills []killmail.ConcordKill) error {
 	if len(kills) == 0 {
 		return nil
 	}
@@ -405,7 +424,7 @@ func (s *Store) SaveConcordKills(ctx context.Context, kills []killmail.ConcordKi
 	for i, k := range kills {
 		ids[i], chars[i], times[i] = k.KillmailID, k.CharacterID, k.Time
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := db.Exec(ctx, `
         INSERT INTO concord_kills (killmail_id, character_id, killmail_time)
         SELECT * FROM unnest($1::bigint[], $2::bigint[], $3::timestamptz[])
         ON CONFLICT (killmail_id) DO NOTHING`, ids, chars, times)

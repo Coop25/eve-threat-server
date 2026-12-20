@@ -3,6 +3,9 @@
 // scan_failed) into the card object the page renders. No DOM, no mutation of
 // inputs.
 
+/** How many kills a card lists (live.maxKillsHere). */
+const MAX_KILLS_HERE = 5;
+
 /**
  * @param {any} v
  * @returns {string}
@@ -74,6 +77,20 @@ function applyDone(card, ev) {
  */
 function applyFailed(card, ev) {
   return { ...card, scanning: false, failed: ev.reason };
+}
+
+/**
+ * Puts a kill in the card's system on its list, newest first; null when the
+ * card already has it.
+ * @param {any} card
+ * @param {any} kill
+ * @returns {any}
+ */
+function applyKillHere(card, kill) {
+  const kills = card.kills_here || [];
+  if (!kill || kills.some((/** @type {any} */ k) => k.killmail_id === kill.killmail_id)) return null;
+  const next = [kill, ...kills].sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, MAX_KILLS_HERE);
+  return { ...card, kills_here: next };
 }
 
 /**

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/Coop25/eve-threat-server/internal/live"
 	"github.com/Coop25/eve-threat-server/internal/scan"
 	"github.com/Coop25/eve-threat-server/internal/staticdata"
@@ -47,12 +48,20 @@ func (f *fakeCards) CachedIDs(context.Context, []string) (map[string]int64, erro
 	return map[string]int64{}, nil
 }
 
+func (f *fakeCards) KillHere(_ context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
+	return scan.NewKillHere(km, nil, nil)
+}
+
 type fakeCardStream struct {
 	f      *fakeCards
 	names  []string
 	sys    int32
 	mu     sync.Mutex
 	scored bool
+}
+
+func (s *fakeCardStream) AddSeen(context.Context, []store.Character) (scan.Update, bool, error) {
+	return scan.Update{}, false, nil
 }
 
 func (s *fakeCardStream) Header() scan.Card { return scan.Card{SystemID: s.sys} }

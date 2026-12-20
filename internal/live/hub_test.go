@@ -192,6 +192,11 @@ func (f *fakeScorer) CachedIDs(_ context.Context, names []string) (map[string]in
 	return ids, nil
 }
 
+func (f *fakeScorer) KillHere(_ context.Context, km killmail.Killmail) (scan.KillHere, []store.Character) {
+	f.checkUnlocked("KillHere")
+	return scan.NewKillHere(km, map[int64]string{1: "Bob", 2: "Alice", 3: "Carol"}, nil)
+}
+
 func (f *fakeScorer) setLevel(sys int32, l threat.VerdictLevel) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -356,6 +361,24 @@ func (fs *fakeStream) Refresh(_ context.Context, chars, corps, allies []int64, a
 	fs.mu.Unlock()
 	c := fs.Snapshot()
 	return scan.Update{Rows: rows, Result: c.Result, Scored: c.Scored, Total: c.Total}, changed, nil
+}
+
+func (fs *fakeStream) AddSeen(_ context.Context, chars []store.Character) (scan.Update, bool, error) {
+	fs.f.checkUnlocked("AddSeen")
+	fs.mu.Lock()
+	var u scan.Update
+	for _, c := range chars {
+		if slices.Contains(fs.names, c.Name) {
+			continue
+		}
+		fs.names = append(slices.Clone(fs.names), c.Name)
+		fs.scored++
+		u.Rows = append(u.Rows, scan.Row{Key: strings.ToLower(c.Name), PilotScore: threat.PilotScore{CharacterID: c.ID, Name: c.Name, Resolved: true}})
+	}
+	fs.mu.Unlock()
+	c := fs.Snapshot()
+	u.Result, u.Scored, u.Total = c.Result, c.Scored, c.Total
+	return u, len(u.Rows) > 0, nil
 }
 
 func (fs *fakeStream) Snapshot() scan.Card {

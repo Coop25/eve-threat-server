@@ -2,6 +2,7 @@ package killmail
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -217,5 +218,23 @@ func TestFromLiveRejectsDegenerateZKB(t *testing.T) {
 	km, err := FromLive(esi, json.RawMessage(`{"hash":"h","labels":[]}`))
 	if err != nil || km.LabelSource != SourceLive {
 		t.Fatalf("empty labels array should be accepted: %+v %v", km, err)
+	}
+}
+
+func TestFromLiveMarksConcordLosses(t *testing.T) {
+	zkb := json.RawMessage(`{"hash":"h","labels":["npc"]}`)
+	for name, tc := range map[string]struct {
+		victim, corp int64
+		want         bool
+	}{
+		"a capsuleer killed by CONCORD": {7, ConcordCorpID, true},
+		"killed by somebody else":       {7, 5, false},
+		"no capsuleer":                  {0, ConcordCorpID, false},
+	} {
+		esi := fmt.Sprintf(`{"killmail_id":1,"killmail_time":"2026-12-11T10:00:00Z","solar_system_id":30000142,"victim":{"character_id":%d,"ship_type_id":4310},"attackers":[{"corporation_id":%d}]}`, tc.victim, tc.corp)
+		km, err := FromLive(json.RawMessage(esi), zkb)
+		if err != nil || km.Concord != tc.want {
+			t.Errorf("%s: concord %v err %v", name, km.Concord, err)
+		}
 	}
 }

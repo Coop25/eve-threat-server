@@ -320,6 +320,43 @@ function kbLosses(losses, now) {
 }
 
 /**
+ * The ships they lost to CONCORD: how many, how many without a kill just
+ * before, and the newest ones with what they paid for. "" when there are none.
+ * @param {any} c {losses, no_kill, list}
+ * @param {number} days the window in days, 0 for no limit
+ * @param {number} now
+ * @returns {string}
+ */
+function kbConcord(c, days, now) {
+  const n = Number(c && c.losses) || 0;
+  if (!n) return "";
+  const list = c.list || [];
+  const noKill = Number(c.no_kill) || 0;
+  const w = windowText(days);
+  const parts = [];
+  if (n - noKill) parts.push(thousands(n - noKill) + " right after a kill of theirs");
+  if (noKill) parts.push(thousands(noKill) + " with no kill found");
+  /** @param {any} url @param {string} html @param {string} title */
+  const link = (url, html, title) => (typeof url === "string" && url.startsWith(ZKILL_PREFIX)
+    ? '<a class="kb-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener" title="' + title + ' on zKillboard (new tab)">' + html + EXT_ICON + "</a>"
+    : html);
+  let h = '<section class="kb-sec" aria-labelledby="kb-conc-h"><h3 id="kb-conc-h">Lost to CONCORD<span>' + plural(n, "ship") + (w ? " in " + w : "") + "</span></h3>" +
+    '<p class="kb-conc-sum">' + escapeHtml(parts.join(", ")) + ". CONCORD destroys whoever attacks illegally in highsec, so each loss is an attack." +
+    (noKill ? " With no kill in the 10 minutes before, the target usually got away; it can also be a ship lost on purpose to pull CONCORD elsewhere, or a mistake." : "") +
+    " These losses do not change the threat level.</p>";
+  h += '<div class="kb-tbl"><table><thead><tr><th>When</th><th>System</th><th>Ship lost</th><th class="num">Value</th><th>Killed just before</th></tr></thead><tbody>';
+  h += list.map((/** @type {any} */ l) => {
+    const sec = securityOf(l);
+    return '<tr class="kb-k"><td class="kb-when">' + link(l.zkill_url, ageTime(l.time, now), "Open this loss") + "</td>" +
+      "<td>" + escapeHtml(l.system_name || "Unknown system") + (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</td>" +
+      '<td class="kb-ship"><b>' + escapeHtml(l.ship_name || "Unknown ship") + "</b></td>" +
+      '<td class="num">' + (Number(l.value) ? iskText(l.value) : "—") + "</td>" +
+      "<td>" + (l.kill_url ? link(l.kill_url, escapeHtml(l.kill_ship_name || "Unknown ship"), "Open the kill") : '<span class="kb-none">no kill found</span>') + "</td></tr>";
+  }).join("");
+  return h + "</tbody></table></div>" + (n > list.length ? '<p class="kb-capnote">Showing newest ' + thousands(list.length) + " of " + thousands(n) + ".</p>" : "") + "</section>";
+}
+
+/**
  * The whole dialog for a loaded breakdown: header with the summary sentence,
  * the categories (counting ones first, as sent) and the newest kills.
  * @param {any} data a scan.Breakdown
@@ -337,6 +374,7 @@ function renderBreakdown(data, row, now) {
   let h = kbHead(cap, level, '<p class="kb-sum">' + escapeHtml(breakdownSentence(s)) + "</p>");
   h += kbHulls(data.hulls || []);
   if (data.hours) h += kbHours(data.hours, new Date(t).getUTCHours());
+  h += kbConcord(data.concord, s.window_days, t);
   if (data.losses) h += kbLosses(data.losses, t);
   const kills = data.kills || [];
   const cats = s.by_category || [];

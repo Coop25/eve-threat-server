@@ -4,6 +4,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -61,6 +62,9 @@ const (
 	// EventListsChanged: the viewer's blue or watch lists changed; the page
 	// is closed and reconnects to be scored with the new lists.
 	EventListsChanged = "lists_changed"
+	// EventKillHere: somebody was killed in the system of a live card (Kill);
+	// Quiet when only capsuleers blue to the viewer took part.
+	EventKillHere = "kill_here"
 )
 
 // Scorer makes the streams that score cards; *scan.Service does, through
@@ -70,6 +74,9 @@ type Scorer interface {
 	// CachedIDs returns the character IDs the name cache knows, by
 	// lower-cased name.
 	CachedIDs(ctx context.Context, names []string) (map[string]int64, error)
+	// KillHere describes a kill in a live card's system and returns its named
+	// killers. It may look names up; names it cannot get stay empty.
+	KillHere(ctx context.Context, km killmail.Killmail) (scan.KillHere, []store.Character)
 }
 
 // CardStream scores one scan for one settings; *scan.Stream satisfies it.
@@ -77,6 +84,9 @@ type CardStream interface {
 	Header() scan.Card
 	Run(ctx context.Context, emit func(scan.Update), onLookup func(done, total int)) error
 	Refresh(ctx context.Context, chars, corps, allies []int64, all bool) (scan.Update, bool, error)
+	// AddSeen puts capsuleers seen after the scan on the card; called like
+	// Refresh, never at the same time.
+	AddSeen(ctx context.Context, chars []store.Character) (scan.Update, bool, error)
 	Snapshot() scan.Card
 	Watch() scan.Watch
 }
@@ -112,6 +122,8 @@ type Event struct {
 	Result   *threat.Result `json:"result,omitempty"`
 	Scored   int            `json:"scored,omitempty"`
 	Reason   string         `json:"reason,omitempty"`
+	Kill     *scan.KillHere `json:"kill,omitempty"`
+	Quiet    bool           `json:"quiet,omitempty"`
 }
 
 // Subscription is one open page. Read Events until it is closed.
@@ -194,6 +206,23 @@ type entry struct {
 	baseAt    time.Time
 	hasBase   bool
 	delivered bool // a final card of this scan was sent to a page
+
+	// killsHere are the newest kills in the system, newest first (a new slice
+	// per change: cards sent share it); seen are the killers they added to
+	// the card, for views made later.
+	killsHere []scan.KillHere
+	seen      map[int64]store.Character
+}
+
+// newView makes a view of the entry whose run is about to start; the killers
+// seen since the scan are added once it ends.
+func (e *entry) newView() *view {
+	v := &view{running: true}
+	if len(e.seen) > 0 {
+		v.stale = true
+		v.queued.add(rescore{seen: e.seen})
+	}
+	return v
 }
 
 // view is a card scored for one settings: its stream and how far it got.
@@ -227,10 +256,11 @@ type view struct {
 }
 
 // rescore is what a re-score reloads: the matched characters, corporations
-// and alliances, or everything (all).
+// and alliances, or everything (all); and the capsuleers it adds (seen).
 type rescore struct {
 	chars, corps, allies map[int64]struct{}
 	all                  bool
+	seen                 map[int64]store.Character
 }
 
 func (r *rescore) add(o rescore) {
@@ -238,6 +268,49 @@ func (r *rescore) add(o rescore) {
 	addIDSet(&r.chars, o.chars)
 	addIDSet(&r.corps, o.corps)
 	addIDSet(&r.allies, o.allies)
+	if len(o.seen) > 0 && r.seen == nil {
+		r.seen = make(map[int64]store.Character, len(o.seen))
+	}
+	for id, c := range o.seen {
+		r.seen[id] = c
+	}
+}
+
+// run carries the re-score out on st: the new capsuleers first, then the
+// reload. When the reload fails after capsuleers were added, their rows are
+// still reported.
+func (r *rescore) run(ctx context.Context, st CardStream) (scan.Update, bool, error) {
+	var added scan.Update
+	grew := false
+	if len(r.seen) > 0 {
+		chars := make([]store.Character, 0, len(r.seen))
+		for _, c := range r.seen {
+			chars = append(chars, c)
+		}
+		slices.SortFunc(chars, func(a, b store.Character) int { return cmp.Compare(a.ID, b.ID) })
+		var err error
+		if added, grew, err = st.AddSeen(ctx, chars); err != nil {
+			log.Printf("live: add killers to a card: %v", err)
+			grew = false
+		}
+		if !r.all && len(r.chars)+len(r.corps)+len(r.allies) == 0 {
+			return added, grew, err
+		}
+	}
+	u, changed, err := st.Refresh(ctx, sortedIDs(r.chars), sortedIDs(r.corps), sortedIDs(r.allies), r.all)
+	if !grew {
+		return u, changed, err
+	}
+	if err != nil {
+		log.Printf("live: re-score after adding killers: %v", err)
+		return added, true, nil
+	}
+	if !changed {
+		return added, true, nil
+	}
+	// The page merges rows by key, so the later ones win.
+	u.Rows = slices.Concat(added.Rows, u.Rows)
+	return u, true, nil
 }
 
 func addIDSet(dst *map[int64]struct{}, src map[int64]struct{}) {
@@ -267,7 +340,7 @@ func sameScan(a, b store.Scan) bool { return a.ID == b.ID && a.CreatedAt.Equal(b
 
 // stamp copies the entry's scan difference onto a card about to be sent.
 func (e *entry) stamp(c *scan.Card) {
-	c.Compared, c.Arrived, c.Left = e.compared, e.arrived, e.left
+	c.Compared, c.Arrived, c.Left, c.KillsHere = e.compared, e.arrived, e.left, e.killsHere
 }
 
 // diffScans returns the names in next but not prev (as spelled in next) and
@@ -391,6 +464,10 @@ type Hub struct {
 	removed map[cardKey]removal
 
 	onCardBuilt func(scan.Card) // see SetOnCardBuilt
+
+	// announced are the kills announced as "kill_here", with their time: the
+	// feed sends a kill again when its labels change.
+	announced map[int64]time.Time
 }
 
 // NewHub starts a hub. Re-scores of one card run at most once per debounce
@@ -407,7 +484,7 @@ func NewHub(src Scorer, debounce, cardTTL time.Duration, clock Clock) *Hub {
 	h := &Hub{
 		src: src, debounce: debounce, ttl: cardTTL, clock: clock, ctx: ctx, cancel: cancel,
 		subs: map[string]map[*Subscription]struct{}{}, cards: map[cardKey]*entry{},
-		changed: map[string]uint64{}, removed: map[cardKey]removal{},
+		changed: map[string]uint64{}, removed: map[cardKey]removal{}, announced: map[int64]time.Time{},
 	}
 	h.wg.Add(1)
 	go h.expireLoop()
@@ -615,7 +692,8 @@ func (h *Hub) joinMidScanLocked(s *Subscription, k cardKey, e *entry, v *view) b
 // startViewLocked starts a view of the card for set, which no view has, with
 // s waiting for its card_start; it is streamed like a new scan's view.
 func (h *Hub) startViewLocked(s *Subscription, k cardKey, e *entry, set threat.Settings) {
-	v := &view{running: true, waiters: []*Subscription{s}}
+	v := e.newView()
+	v.waiters = []*Subscription{s}
 	e.views[set] = v
 	gen, names, ectx := e.gen, e.scan.PilotNames, e.ctx
 	h.wg.Add(1)
@@ -795,11 +873,13 @@ func (h *Hub) putLocked(k cardKey, sc store.Scan) *entry {
 		old.cancel()
 		// Keep the old IDs until the new card is scored.
 		e.chars, e.corps, e.allies = old.chars, old.corps, old.allies
+		e.killsHere = recentKills(old.killsHere, h.clock.Now())
 		switch {
 		case sameScan(old.scan, sc):
 			// Put again (a page read it from the store before the submit
 			// reached the hub): keep what was worked out for it.
 			e.compared, e.arrived, e.left, e.ids = old.compared, old.arrived, old.left, old.ids
+			e.killsHere, e.seen = old.killsHere, old.seen
 			e.base, e.baseIDs, e.baseAt, e.hasBase, e.delivered = old.base, old.baseIDs, old.baseAt, old.hasBase, old.delivered
 		case newer(sc, old.scan):
 			// Compare with what pages last saw: the old scan if its card
@@ -925,7 +1005,8 @@ func (h *Hub) BeginScan(sc store.Scan) (publish func(ctx context.Context)) {
 				}
 			}
 		}
-		views[i] = &view{running: true, base: bases[i]}
+		views[i] = e.newView()
+		views[i].base = bases[i]
 		for _, s := range targets {
 			if s.viewer.Settings == set {
 				views[i].waiters = append(views[i].waiters, s)
@@ -1131,7 +1212,7 @@ func (h *Hub) sendFailedLocked(s *Subscription, k cardKey, gen uint64, reason st
 // meanwhile.
 func (h *Hub) refreshView(ctx context.Context, k cardKey, gen uint64, set threat.Settings, v *view, req rescore) {
 	for {
-		u, changed, err := v.stream.Refresh(ctx, sortedIDs(req.chars), sortedIDs(req.corps), sortedIDs(req.allies), req.all)
+		u, changed, err := req.run(ctx, v.stream)
 		var card scan.Card
 		var watch scan.Watch
 		if err == nil {
@@ -1201,9 +1282,14 @@ func (h *Hub) sendRescoreLocked(k cardKey, e *entry, set threat.Settings, v *vie
 }
 
 // KillCommitted schedules a re-score of every live card that shows one of
-// the killmail's attackers (by character, corporation or alliance).
+// the killmail's attackers (by character, corporation or alliance) or the
+// capsuleer CONCORD killed, and announces it on the live cards of its system.
 func (h *Hub) KillCommitted(km killmail.Killmail) {
+	h.announceKill(km)
 	var chars, corps, allies []int64
+	if km.Concord {
+		chars = append(chars, km.Victim.CharacterID)
+	}
 	for _, a := range km.Attackers {
 		chars = append(chars, a.CharacterID)
 		if a.CorporationID != 0 {
@@ -1214,6 +1300,110 @@ func (h *Hub) KillCommitted(km killmail.Killmail) {
 		}
 	}
 	h.match(chars, corps, allies)
+}
+
+const (
+	// killHereWindow is how old a kill may be to be announced on the cards of
+	// its system, and to stay on them when the system is scanned again.
+	killHereWindow = 15 * time.Minute
+	// maxKillsHere is how many kills a card lists.
+	maxKillsHere = 5
+	// killHereTimeout bounds looking up a kill's names; without them it is
+	// announced all the same.
+	killHereTimeout = 10 * time.Second
+)
+
+// recentKills keeps the kills at most killHereWindow old.
+func recentKills(kills []scan.KillHere, now time.Time) []scan.KillHere {
+	var out []scan.KillHere
+	for _, k := range kills {
+		if now.Sub(k.Time) <= killHereWindow {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// announceKill starts putting a fresh kill by capsuleers on the live cards
+// of its system, once per killmail. Names are looked up in the background.
+func (h *Hub) announceKill(km killmail.Killmail) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock.Now()
+	if h.stopped || len(km.Attackers) == 0 || now.Sub(km.Time) > killHereWindow {
+		return
+	}
+	if _, done := h.announced[km.ID]; done {
+		return
+	}
+	open := false
+	for k, e := range h.cards {
+		open = open || (k.system != 0 && k.system == km.SystemID && !h.expired(e.scan, now))
+	}
+	if !open {
+		return
+	}
+	for id, at := range h.announced {
+		if now.Sub(at) > killHereWindow {
+			delete(h.announced, id)
+		}
+	}
+	h.announced[km.ID] = km.Time
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		ctx, cancel := context.WithTimeout(h.ctx, killHereTimeout)
+		defer cancel()
+		kill, killers := h.src.KillHere(ctx, km)
+		h.putKill(km, kill, killers)
+	}()
+}
+
+// putKill lists the kill on every live card of its system and tells their
+// pages. Killers join the cards scanned before the kill: they came after. On
+// a card scanned since, the scan knows better who is still there.
+func (h *Hub) putKill(km killmail.Killmail, kill scan.KillHere, killers []store.Character) {
+	seen := make(map[int64]store.Character, len(killers))
+	for _, c := range killers {
+		seen[c.ID] = c
+	}
+	grow := map[*entry]bool{}
+	h.mu.Lock()
+	now := h.clock.Now()
+	for k, e := range h.cards {
+		if h.stopped || k.system != km.SystemID || h.expired(e.scan, now) {
+			continue
+		}
+		kills := append([]scan.KillHere{kill}, e.killsHere...)
+		slices.SortStableFunc(kills, func(a, b scan.KillHere) int { return b.Time.Compare(a.Time) })
+		e.killsHere = kills[:min(len(kills), maxKillsHere)]
+		for _, s := range h.subsLocked(k.session) {
+			h.sendLocked(s, Event{Type: EventKillHere, SystemID: k.system, Kill: &kill, Quiet: onlyBlues(km, s.viewer.Settings.Lists)})
+		}
+		if len(seen) == 0 || km.Time.Before(e.scan.CreatedAt) {
+			continue
+		}
+		next := rescore{}
+		next.add(rescore{seen: e.seen})
+		next.add(rescore{seen: seen})
+		e.seen = next.seen // a new map: views may share the old one
+		grow[e] = true
+	}
+	h.mu.Unlock()
+	if len(grow) > 0 {
+		h.rescoreWhere(func(e *entry) (rescore, bool) { return rescore{seen: seen}, grow[e] })
+	}
+}
+
+// onlyBlues reports whether every player attacker is blue on the lists.
+func onlyBlues(km killmail.Killmail, l *threat.Lists) bool {
+	for _, a := range km.Attackers {
+		m, ok := l.MarkFor(threat.PilotInput{CharacterID: a.CharacterID, CorporationID: a.CorporationID, AllianceID: a.AllianceID})
+		if !ok || m.Standing != threat.StandingBlue {
+			return false
+		}
+	}
+	return len(km.Attackers) > 0
 }
 
 // CharactersEnriched schedules a re-score of every live card showing one of

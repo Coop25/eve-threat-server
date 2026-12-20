@@ -312,7 +312,7 @@ function removeConfirmText(name, shared) {
 
 /**
  * Corner alerts naming the systems that set off the danger sound, newest
- * first. Clicking one opens its system; the cross dismisses it.
+ * first; a card with alert_kill alerts for that kill instead of its verdict. Clicking one opens its system; the cross dismisses it.
  * @param {any[]} cards
  * @returns {string}
  */
@@ -322,11 +322,12 @@ function renderDangerAlerts(cards) {
     const sec = securityOf(card);
     const id = escapeHtml(card.system_id);
     const name = escapeHtml(systemName(card));
-    const names = drivingRows(card).map((r) => escapeHtml(r.name)).join(", ");
+    const kill = card.alert_kill;
+    const names = kill ? "by " + escapeHtml(killersText(kill)) : drivingRows(card).map((r) => escapeHtml(r.name)).join(", ");
     return '<div class="danger-alert"><button type="button" class="da-go" data-alert="' + id + '">' +
-      '<span class="da-top"><span class="da-word">Danger in</span> <b>' + name + "</b>" +
+      '<span class="da-top"><span class="da-word">' + (kill ? "Kill in" : "Danger in") + "</span> <b>" + name + "</b>" +
       (sec ? ' <span class="sec ' + sec.cls + '">' + sec.text + "</span>" : "") + "</span>" +
-      '<span class="da-head">' + escapeHtml(verdictOf(card).headline) + "</span>" +
+      '<span class="da-head">' + escapeHtml(kill ? (kill.ship_name || "A ship") + " destroyed" : verdictOf(card).headline) + "</span>" +
       (names ? '<span class="da-names">' + names + "</span>" : "") +
       '</button><button type="button" class="da-x" data-dismiss="' + id + '" aria-label="Dismiss the alert for ' + name + '">×</button></div>';
   }).join("") + (extra > 0 ? '<p class="da-more">+' + extra + " more in danger</p>" : "");
@@ -449,6 +450,83 @@ function gankOrgTag(row, settings) {
   return '<span class="tag tag-gank-org"' + tipAttr(tip) + ">" + label + "</span>";
 }
 
+/**
+ * The "CONCORD ×N" tag: ships this capsuleer lost to CONCORD in the window,
+ * the price of a gank whether or not it worked. Empty without any, and for
+ * blue capsuleers.
+ * @param {any} row
+ * @param {any} settings
+ * @returns {string}
+ */
+function concordTag(row, settings) {
+  const n = Number(row.concord_losses) || 0;
+  if (!n || isBlueRow(row)) return "";
+  const noKill = Number(row.concord_no_kill) || 0;
+  const s = settings || {};
+  const within = s.window ? " in your " + escapeHtml(s.window) + " window" : " in your window";
+  const label = "CONCORD &times;" + thousands(n);
+  const tip = '<div class="ft-h"><span class="tag tag-concord">' + label + "</span></div>" +
+    "<p><b>" + escapeHtml(row.name) + "</b> lost <b>" + plural(n, "ship") + "</b> to CONCORD" + within + ".</p>" +
+    (noKill ? "<p><b>" + thousands(noKill) + "</b> had no kill of theirs in the 10 minutes before: usually a gank that failed.</p>" : "") +
+    '<p class="ft-dim">CONCORD destroys whoever attacks illegally in highsec. Click the threat badge to see each loss. This is a hint only: it does not change the threat level.</p>';
+  return '<span class="tag tag-concord"' + tipAttr(tip) + ">" + label + "</span>";
+}
+
+/** Killers the kill line names before "+N". */
+const KILLERS_SHOWN = 3;
+
+/**
+ * The card's newest kill this capsuleer took part in, or null.
+ * @param {any} card
+ * @param {any} row
+ */
+function killHereBy(card, row) {
+  const id = Number(row.character_id) || 0;
+  if (!id) return null;
+  return ((card && card.kills_here) || []).find((/** @type {any} */ k) => (k.killers || []).some((/** @type {any} */ p) => p.character_id === id)) || null;
+}
+
+/**
+ * The "killed here" tag of a capsuleer who killed someone in this system.
+ * @param {any} kill from killHereBy
+ * @param {any} row
+ * @param {string} sysName
+ * @param {number} [now]
+ */
+function killedHereTag(kill, row, sysName, now) {
+  if (!kill) return "";
+  const tip = '<div class="ft-h"><span class="tag tag-killed">killed here</span></div>' +
+    "<p><b>" + escapeHtml(row.name) + "</b> took part in killing a " + escapeHtml(kill.ship_name || "ship") +
+    (kill.victim_name ? " flown by " + escapeHtml(kill.victim_name) : "") + " in " + escapeHtml(sysName) + " " + escapeHtml(formatAge(kill.time, now)) + ".</p>";
+  return '<span class="tag tag-killed"' + tipAttr(tip) + ">killed here</span>";
+}
+
+/**
+ * Who killed, as plain text: the first KILLERS_SHOWN names, then "+N".
+ * @param {any} kill
+ */
+function killersText(kill) {
+  const named = (kill.killers || []).map((/** @type {any} */ p) => p.name).filter(Boolean).slice(0, KILLERS_SHOWN);
+  const total = Number(kill.killer_count) || (kill.killers || []).length;
+  if (!named.length) return plural(total, "capsuleer");
+  return named.join(", ") + (total > named.length ? " +" + thousands(total - named.length) : "");
+}
+
+/**
+ * The kills in this system since shortly before the scan, newest first, each
+ * linked to zKillboard; "" when there are none.
+ * @param {any} card
+ * @param {number} now
+ */
+function renderKillsHere(card, now) {
+  const kills = card.kills_here || [];
+  if (!kills.length) return "";
+  return '<div class="note note-kill">' + WARN_ICON + "<ul>" + kills.map((/** @type {any} */ k) => {
+    const victim = (k.ship_name || "Ship") + (k.victim_name ? " (" + k.victim_name + ")" : "");
+    return "<li><b>Killed here " + ageTime(k.time, now) + ":</b> " + extLink(victim, k.zkill_url) + " by " + escapeHtml(killersText(k)) + "</li>";
+  }).join("") + "</ul></div>";
+}
+
 /** Days of kills the area tags look at (threat.areaWindow), unless the window is shorter. */
 const AREA_DAYS = 30;
 /** How much more a kill in the scanned kind of space weighs (threat.multHomeSpace). */
@@ -518,7 +596,7 @@ function raisedTip(row, from, sysName, now) {
  * @param {any} row
  * @param {string | undefined} raisedFrom the level they rose from on this scan
  * @param {any} settings
- * @param {{systemName?: string, space?: string, now?: number, arrived?: Set<string>}} [extra]
+ * @param {{systemName?: string, space?: string, now?: number, arrived?: Set<string>, card?: any}} [extra]
  * @returns {string}
  */
 function renderRow(row, raisedFrom, settings, extra) {
@@ -531,6 +609,8 @@ function renderRow(row, raisedFrom, settings, extra) {
   let tags = "";
   if (row.hunter) tags += '<span class="tag tag-hunter"' + tipAttr(tagTip("hunter", row, settings)) + ">hunter</span>";
   if (row.ganker) tags += '<span class="tag tag-ganker"' + tipAttr(tagTip("ganker", row, settings)) + ">ganker</span>";
+  tags += killedHereTag(extra && extra.card ? killHereBy(extra.card, row) : null, row, (extra && extra.systemName) || "this system", now);
+  tags += concordTag(row, settings);
   tags += gankOrgTag(row, settings);
   tags += areaTags(row, settings, extra);
   if (isWatchedRow(row)) tags += '<span class="tag tag-watch"' + tipAttr(escapeHtml(markText(row.standing))) + ">watch</span>";
@@ -660,10 +740,15 @@ function renderDetail(card, opts) {
   const v = verdictOf(card);
   const level = verdictKey(v.level);
   const arrived = arrivedSet(card);
-  const rows = (card.rows || []).slice().sort((a, b) => compareRows(a, b, arrived));
+  // Within a level, whoever just killed here comes first.
+  const killed = new Set((card.rows || []).filter((/** @type {any} */ r) => killHereBy(card, r)));
+  const rows = (card.rows || []).slice().sort((a, b) =>
+    (a.level === b.level && isBlueRow(a) === isBlueRow(b) ? Number(killed.has(b)) - Number(killed.has(a)) : 0) || compareRows(a, b, arrived));
   const counts = levelCounts(rows);
   const total = rows.length;
-  const visible = opts.showLow ? rows : rows.filter((r) => levelKey(r.level) !== "low");
+  // Whoever just killed here shows whatever their level.
+  const visible = opts.showLow ? rows : rows.filter((r) => levelKey(r.level) !== "low" || killed.has(r));
+  const hidden = total - visible.length;
   const sysName = systemName(card);
   const sec = securityOf(card);
   const scan = card.scan || {};
@@ -723,6 +808,7 @@ function renderDetail(card, opts) {
     mixBar(counts, "mixbar") + "</div>";
 
   // notes
+  h += renderKillsHere(card, now);
   if (v.coverage_warning) h += '<p class="note note-cov" role="alert">' + WARN_ICON + "<span>" + escapeHtml(v.coverage_warning) + "</span></p>";
   if (v.label_warning) h += '<p class="note note-labels">' + Q_ICON + "<span>" + escapeHtml(v.label_warning) + "</span></p>";
   const unresolved = card.unresolved || [];
@@ -741,11 +827,11 @@ function renderDetail(card, opts) {
   const partial = card.scanning || card.failed;
   if (!partial && !total) h += '<tr><td colspan="6" class="empty-low">Nobody in local.</td></tr>';
   else if (!partial && !visible.length) h += '<tr><td colspan="6" class="empty-low">All ' + plural(total, "capsuleer") + (total === 1 ? " is" : " are") + " low threat.</td></tr>";
-  const extra = { systemName: sysName, space: card.space, now, arrived };
+  const extra = { systemName: sysName, space: card.space, now, arrived, card };
   h += visible.map((r) => renderRow(r, raised.get(r.character_id), settings, extra)).join("");
-  if (!opts.showLow && counts.low) {
-    h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + counts.low + " more low-threat " +
-      (counts.low === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
+  if (hidden) {
+    h += '<tr class="more-row"><td colspan="6"><button type="button" class="more-btn" id="more-low"><b>+' + hidden + " more low-threat " +
+      (hidden === 1 ? "capsuleer" : "capsuleers") + "</b> — show all</button></td></tr>";
   }
   if (partial) {
     const scored = Number(card.scored) || 0;
