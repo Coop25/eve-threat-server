@@ -267,7 +267,9 @@ function mountWarBar(onChange) {
   });
   byId("war-off").addEventListener("click", () => {
     change({ ...war, on: false });
-    byId("war-btn").focus();
+    // On a phone's map the button may be folded away behind Filters.
+    const btn = byId("war-btn");
+    (btn.offsetParent === null ? byId("map-more") || btn : btn).focus();
   });
   byId("war-list").addEventListener("click", (/** @type {MouseEvent} */ e) => {
     const btn = /** @type {Element} */ (e.target).closest("button[data-id]");
