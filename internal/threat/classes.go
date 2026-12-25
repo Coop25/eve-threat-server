@@ -21,6 +21,8 @@ const (
 	ThrasherType = 16242
 	// GankHullGroup is Attack Battlecruiser.
 	GankHullGroup = 1201
+	// ShipCategory is the Ship category, pods included.
+	ShipCategory = 6
 	// StructureCategory is the Structure category.
 	StructureCategory = 65
 	// DeployableCategory is the Deployable category.

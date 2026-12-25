@@ -17,6 +17,7 @@ var activityTypes = []StaticType{
 	{ID: 12032, Name: "Manticore", GroupID: 834, CategoryID: 6, GroupName: "Stealth Bomber"},
 	{ID: 12034, Name: "Hound", GroupID: 834, CategoryID: 6, GroupName: "Stealth Bomber"},
 	{ID: 670, Name: "Capsule", GroupID: 29, CategoryID: 6, GroupName: "Capsule"},
+	{ID: 35833, Name: "Fortizar", GroupID: 1657, CategoryID: 65, GroupName: "Citadel"},
 }
 
 var activitySystems = []StaticSystem{
@@ -54,11 +55,13 @@ func TestSystemActivity(t *testing.T) {
 		kill(2, 30000142, at, 670, nil,
 			killmail.Attacker{CharacterID: 11, CorporationID: 110, ShipTypeID: 12032, FinalBlow: true},
 			killmail.Attacker{CharacterID: 12, CorporationID: 120, ShipTypeID: 12034}),
-		// An NPC had the final blow; the capsuleers were in a pod and in an
-		// unknown ship. The victim's ship is unknown too.
+		// An NPC had the final blow; the capsuleers were in a pod, in an
+		// unknown ship and at a structure's guns. The victim's ship is unknown
+		// too.
 		kill(3, 31000005, now.Add(-2*time.Hour), 99999, nil,
 			killmail.Attacker{CharacterID: 11, CorporationID: 110, AllianceID: 1100, ShipTypeID: 670},
-			killmail.Attacker{CharacterID: 12, CorporationID: 120, AllianceID: 1200, ShipTypeID: 88888}),
+			killmail.Attacker{CharacterID: 12, CorporationID: 120, AllianceID: 1200, ShipTypeID: 88888},
+			killmail.Attacker{CharacterID: 13, CorporationID: 130, ShipTypeID: 35833}),
 		kill(4, 30000142, since, 587, nil),                   // the window's first instant
 		kill(5, 30000142, now.Add(30*time.Second), 587, nil), // a clock slightly ahead
 		// None of these count.
@@ -90,7 +93,7 @@ func TestSystemActivity(t *testing.T) {
 		{ID: 1, Time: at, SystemID: 31000005, VictimShipType: 11192, VictimShipGroup: 830, VictimCategory: 6, VictimShipName: "Buzzard",
 			AttackerCount: 5, Capsuleers: 2, Ganked: true, AttackerGroups: []int32{25, 834}, FinalCorpID: 120, FinalAllianceID: 1200},
 		{ID: 3, Time: now.Add(-2 * time.Hour), SystemID: 31000005, VictimShipType: 99999,
-			AttackerCount: 5, Capsuleers: 2, AttackerGroups: []int32{}},
+			AttackerCount: 6, Capsuleers: 3, AttackerGroups: []int32{}},
 		rifter(4, since),
 	}
 	if len(got.Kills) != len(want) {

@@ -21,7 +21,7 @@ type ActivityKill struct {
 	AttackerCount                                   int // the killmail's, NPCs included
 	Capsuleers                                      int // player attackers
 	Ganked                                          bool
-	AttackerGroups                                  []int32 // distinct ship groups capsuleers flew; no pods or unknown types
+	AttackerGroups                                  []int32 // distinct ship groups capsuleers flew; no pods, structures or unknown types
 	FinalCorpID, FinalAllianceID                    int64   // 0 when an NPC had the final blow
 }
 
@@ -120,13 +120,13 @@ func activityKills(ctx context.Context, q querier, systems []int32, since, until
 		    SELECT count(*) AS capsuleers,
 		           array_remove(array_agg(DISTINCT (
 		             SELECT t.group_id FROM ship_types t
-		              WHERE t.type_id = ka.ship_type_id AND t.group_id <> $4)), NULL) AS groups,
+		              WHERE t.type_id = ka.ship_type_id AND t.category_id = $4 AND t.group_id <> $5)), NULL) AS groups,
 		           max(ka.corporation_id) FILTER (WHERE ka.final_blow) AS corp_id,
 		           max(ka.alliance_id) FILTER (WHERE ka.final_blow) AS alliance_id
 		      FROM killmail_attackers ka
 		     WHERE ka.killmail_id = k.killmail_id) a ON true
 		 WHERE k.solar_system_id = ANY($1) AND k.killmail_time >= $2 AND k.killmail_time < $3 AND `+mapKillFilter+`
-		 ORDER BY k.killmail_time DESC, k.killmail_id DESC`, systems, since, until, threat.CapsuleGroup)
+		 ORDER BY k.killmail_time DESC, k.killmail_id DESC`, systems, since, until, threat.ShipCategory, threat.CapsuleGroup)
 	if err != nil {
 		return nil, fmt.Errorf("activity kills: %w", err)
 	}
