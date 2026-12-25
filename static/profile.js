@@ -1,5 +1,5 @@
 // @ts-check
-// Profile page: account, desktop endpoint and desktop tokens. Scoring
+// Profile page: account, endpoints and tokens. Scoring
 // settings live in the scan screen sidebar.
 //
 // A newly created token's secret is shown once, held only in the page's
@@ -11,6 +11,9 @@ const TOKEN_NAME_MAX = 64;
 /** The secret of the token just created, or "". Memory only. */
 let profileIssuedToken = "";
 
+/** The addresses tokens are used with, as GET /api/me/endpoint gives them. */
+let profileEndpoints = {};
+
 /**
  * Client-side check of a token name; "" when it is acceptable.
  * @param {string} name
@@ -20,6 +23,58 @@ function tokenNameError(name) {
   const n = [...String(name).trim()].length;
   if (n < 1 || n > TOKEN_NAME_MAX) return "Name must be 1 to " + TOKEN_NAME_MAX + " characters.";
   return "";
+}
+
+/**
+ * What is wrong with the token's choices; "" when they are acceptable or were
+ * never offered.
+ * @param {boolean} allowed whether the user may choose
+ * @param {boolean} scan
+ * @param {boolean} read
+ * @returns {string}
+ */
+function tokenPermsError(allowed, scan, read) {
+  return allowed && !scan && !read ? "Pick at least one thing this token can do." : "";
+}
+
+/**
+ * The POST /api/tokens body. A user who may not choose sends only the name,
+ * which makes a token that sends scans and nothing else.
+ * @param {string} name
+ * @param {boolean} allowed
+ * @param {boolean} scan
+ * @param {boolean} read
+ * @returns {{name: string, can_scan?: boolean, can_read_kills?: boolean}}
+ */
+function tokenRequest(name, allowed, scan, read) {
+  return allowed ? { name, can_scan: scan, can_read_kills: read } : { name };
+}
+
+/**
+ * The address for each thing a new token can do.
+ * @param {boolean} scan
+ * @param {boolean} read
+ * @param {{url?: string, activity_url?: string}} endpoints
+ * @returns {{label: string, url: string}[]}
+ */
+function tokenAddresses(scan, read, endpoints) {
+  const out = [];
+  if (scan && endpoints.url) out.push({ label: "Scans", url: endpoints.url });
+  if (read && endpoints.activity_url) out.push({ label: "Kill activity", url: endpoints.activity_url });
+  return out;
+}
+
+/**
+ * Copy rows for the new-token panel.
+ * @param {{label: string, url: string}[]} addresses
+ * @returns {string}
+ */
+function renderTokenAddresses(addresses) {
+  return addresses
+    .map((a) =>
+      '<div><span class="lbl">' + escapeHtml(a.label) + ' address</span><div class="copy-row"><code>' + escapeHtml(a.url) + "</code>" +
+      '<button class="btn" type="button" data-copy-address="' + escapeHtml(a.url) + '" aria-label="Copy ' + escapeHtml(a.label) + ' address">Copy</button></div></div>')
+    .join("");
 }
 
 const PC_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 14h6M8 11v3" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -44,8 +99,10 @@ function renderTokenRows(tokens, now, freshId) {
           : escapeHtml(formatAge(t.last_used_at, at))
         : '<span class="never">never</span>';
       const fresh = freshId && t.id === freshId;
+      const tags = (t.can_read_kills ? '<span class="tag">Kill activity</span>' : "") + (t.can_scan ? "" : '<span class="tag">No scans</span>');
       return (
         '<tr class="' + (fresh ? "fresh" : "") + '"><td data-label="Name"><span class="t-name">' + PC_ICON + escapeHtml(t.name) + "</span>" +
+        (tags ? '<span class="t-tags">' + tags + "</span>" : "") +
         '<span class="t-id">…' + escapeHtml(String(t.id).slice(-4)) + "</span>" +
         (fresh ? '<span class="new-tag">New</span>' : "") + "</td>" +
         '<td data-label="Created">' + escapeHtml(formatAge(t.created_at, at)) + "</td>" +
@@ -67,6 +124,7 @@ function renderPermissions(perms) {
   if (p.is_super_admin) chips.push("Super admin");
   if (p.can_lookup) chips.push("Can look up");
   if (p.can_manage_users) chips.push("Can manage users");
+  if (p.can_read_api) chips.push("Can share kill activity");
   if (!chips.length) return '<li class="perm perm-none">No permissions yet</li>';
   return chips.map((c) => '<li class="perm">' + escapeHtml(c) + "</li>").join("");
 }
@@ -142,17 +200,26 @@ async function unlinkLogin(id) {
 /**
  * @param {string} token
  * @param {string} name the name the token was created with
+ * @param {{label: string, url: string}[]} addresses where the token is used
  */
-function showPlainToken(token, name) {
+function showPlainToken(token, name, addresses) {
   profileIssuedToken = token;
   byId("new-token").textContent = token;
   byId("secret-for").textContent = name;
+  const list = byId("new-token-addresses");
+  list.innerHTML = renderTokenAddresses(addresses);
+  for (const btn of Array.from(list.querySelectorAll("[data-copy-address]"))) {
+    btn.addEventListener("click", async () => {
+      notify((await copyText(btn.getAttribute("data-copy-address") || "")) ? "Address copied." : "Select the address and press Ctrl+C to copy it.");
+    });
+  }
   byId("new-token-panel").hidden = false;
 }
 
 function hidePlainToken() {
   profileIssuedToken = "";
   byId("new-token").textContent = "";
+  byId("new-token-addresses").innerHTML = "";
   byId("new-token-panel").hidden = true;
 }
 
@@ -180,14 +247,20 @@ async function loadTokens(freshId) {
 
 async function createToken() {
   const name = byId("token-name").value.trim();
-  const err = tokenNameError(name);
+  const allowed = !byId("token-perms").hidden;
+  // A user without the choices always gets a token that only sends scans.
+  const scan = !allowed || byId("token-scan").checked;
+  const read = allowed && byId("token-read").checked;
+  const err = tokenNameError(name) || tokenPermsError(allowed, scan, read);
   byId("token-error").textContent = err;
   if (err) return;
   byId("token-create").disabled = true;
   try {
-    const out = await api("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
+    const out = await api("/api/tokens", { method: "POST", body: JSON.stringify(tokenRequest(name, allowed, scan, read)) });
     byId("token-name").value = "";
-    showPlainToken(out.token, name);
+    byId("token-scan").checked = true;
+    byId("token-read").checked = false;
+    showPlainToken(out.token, name, tokenAddresses(scan, read, profileEndpoints));
     await loadTokens(out.id);
   } catch (e) {
     byId("token-error").textContent = "Could not create the token: " + /** @type {Error} */ (e).message;
@@ -227,6 +300,9 @@ async function startProfile() {
   byId("copy-endpoint").addEventListener("click", async () => {
     notify((await copyText(byId("endpoint").value)) ? "Endpoint copied." : "Press Ctrl+C to copy the selected address.");
   });
+  byId("copy-activity").addEventListener("click", async () => {
+    notify((await copyText(byId("activity-url").value)) ? "Endpoint copied." : "Select the address and press Ctrl+C to copy it.");
+  });
 
   try {
     const me = await api("/api/me");
@@ -247,6 +323,7 @@ async function startProfile() {
     byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);
     byId("top-av").innerHTML = initial + avatarImg(me.user.avatar_url, 64);
     byId("perms").innerHTML = renderPermissions(me.permissions);
+    byId("token-perms").hidden = !(me.permissions && me.permissions.can_read_api);
     showLogins(me);
     const ln = linkNotice(window.location.search);
     if (ln) {
@@ -255,7 +332,10 @@ async function startProfile() {
     }
     byId("admin-link").hidden = !(me.permissions && me.permissions.can_manage_users);
     mountTabBar(!!(me.permissions && me.permissions.can_manage_users));
-    byId("endpoint").value = (await api("/api/me/endpoint")).url;
+    profileEndpoints = await api("/api/me/endpoint");
+    byId("endpoint").value = profileEndpoints.url;
+    byId("activity-url").value = profileEndpoints.activity_url || "";
+    byId("activity-endpoint").hidden = !profileEndpoints.activity_url;
     await loadTokens();
   } catch (e) {
     notify("Could not load your profile: " + /** @type {Error} */ (e).message, true);

@@ -59,7 +59,8 @@ test("admin add-user form rejects non-numeric id", async () => {
 test("profile shows plain token once then hides it", async () => {
   const elements = {
     "token-name": el({ value: "Main PC" }), "token-error": el(), "token-create": el(),
-    "new-token": el(), "new-token-panel": el({ hidden: true }), "secret-for": el(),
+    "token-perms": el({ hidden: true }), "token-scan": el({ checked: true }), "token-read": el(),
+    "new-token": el(), "new-token-panel": el({ hidden: true }), "new-token-addresses": el({ querySelectorAll: () => [] }), "secret-for": el(),
     "token-rows": el({ querySelectorAll: () => [] }), "token-empty": el({ hidden: true }), "token-table": el(), "token-count": el(), notice: el(),
   };
   const listed = [{ id: "t1", name: "Main PC", created_at: "2026-12-11T11:00:00Z", last_used_at: null }];
@@ -205,6 +206,26 @@ test("admin users table: super-admins are not editable, names escaped, switches 
   assert.ok(html.includes('class="adm-badge-you">you<'), "you badge");
   assert.ok(html.includes("not signed in yet") && html.includes("no lookup"), html);
   assert.ok(html.includes("never used"), html);
+});
+
+test("admin users table: kill activity has its own switch, and tokens that read it are tagged", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const tokens = {
+    2: [{ id: "tok1", name: "pc", can_scan: true, can_read_kills: false }],
+    3: [{ id: "tok2", name: "tool", can_scan: false, can_read_kills: true }],
+  };
+  const row = (u) => ctx.renderUsers([u], tokens, "9", NOW);
+  const off = row({ user_id: "2", username: "a", can_lookup: true, can_read_api: false });
+  assert.match(off, /data-perm="can_read_api" data-user="2" aria-label/);
+  assert.ok(!off.includes("Kill activity"), off);
+  const on = row({ user_id: "3", username: "b", can_lookup: true, can_read_api: true });
+  assert.match(on, /data-perm="can_read_api" data-user="3" checked/);
+  assert.ok(on.includes('<span class="tag">Kill activity</span>'), on);
+  const boss = row({ user_id: "4", username: "c", is_super_admin: true, can_read_api: true });
+  assert.ok(boss.includes('colspan="3"') && !boss.includes("data-perm"), boss);
+
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "static", "admin.html"), "utf8");
+  assert.match(html, /Manage users<\/th><th class="c" title="Off pauses their tokens' access to kills. Revoke a token to end it for good.">Kill activity<\/th>/);
 });
 
 test("admin channels table escapes names and offers end", () => {
