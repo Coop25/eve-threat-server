@@ -68,8 +68,8 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
 `{"systems": [31000123, 30002813], "window_hours": 168}`.
 
 - 1 to 200 systems, counted before duplicates are merged, each from 1 to 2147483647.
-  `window_hours` may be left out; any value other than 168 is refused. Body at most
-  8 KiB, one JSON object and nothing after it.
+  `window_hours` may be left out or `null`; any value other than 168 is refused.
+  Body at most 8 KiB, one JSON object and nothing after it.
 
 ```json
 {"generated_at": "2026-12-23T20:00:00Z", "window_hours": 168,

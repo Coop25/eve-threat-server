@@ -118,7 +118,7 @@ Content-Type: application/json
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `systems` | array of integers | yes | 1 to 200 EVE solar system IDs, each from 1 to 2147483647. Repeats count toward the 200. Names are not accepted. |
-| `window_hours` | integer | no | Only `168` (7 days) is accepted. Leave it out or send `168`. |
+| `window_hours` | integer | no | Only `168` (7 days) is accepted. Leave it out or send `168`. `null` counts as left out. |
 
 - The body is one JSON object of at most 8 KiB (8,192 bytes). Nothing but white
   space may follow it, and any other field is refused.
@@ -417,11 +417,11 @@ const (
 	windowHours = 168
 	maxSystems  = 200 // in one request
 
-	timeout    = 5 * time.Second // for one request; the server stops at 4
-	pace       = time.Second     // from one request to the next
-	refreshAge = time.Minute     // a younger answer is not asked for again
-	freshFor   = 2 * time.Minute // an older answer says nothing
-	maxWait    = 24 * time.Hour  // however long the server asks to wait
+	timeout    = 5 * time.Second  // for one request; the server stops at 4
+	pace       = time.Second      // from one request to the next
+	refreshAge = time.Minute      // a younger answer is not asked for again
+	freshFor   = 2 * time.Minute  // an older answer says nothing
+	maxWait    = 24 * time.Hour   // however long the server asks to wait
 	personWait = 10 * time.Minute // the token, address or request is wrong: a person has to act
 
 	maxAnswer = 4 << 20 // bytes read of an answer

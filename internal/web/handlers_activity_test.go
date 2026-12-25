@@ -362,6 +362,7 @@ func TestActivityInput(t *testing.T) {
 		{"ID with a fraction", `{"systems":[30000142.5]}`, 400},
 		{"another window", `{"systems":[30000142],"window_hours":24}`, 422},
 		{"window 0", `{"systems":[30000142],"window_hours":0}`, 422},
+		{"window null", `{"systems":[30000142],"window_hours":null}`, 200},
 		{"200 systems", systems(200, distinct), 200},
 		{"no window", askJita, 200},
 		{"white space after", askJita + "\n ", 200},
