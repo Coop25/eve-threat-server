@@ -175,6 +175,7 @@ func Run(ctx context.Context, cfg config.Config, version string, opts Options) e
 	deps.KillFeed = feed
 	deps.Map = st
 	deps.Kills = st
+	deps.Activity = st
 	deps.KillNamer = newKillNamer(st, static.Load)
 	deps.FeedNames = feedNames
 	deps.ESI = ec

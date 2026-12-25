@@ -119,7 +119,11 @@ func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, use tokenUse
 		if status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 		}
-		writeError(w, status, msg)
+		if status == http.StatusServiceUnavailable {
+			writeUnavailable(w, msg)
+		} else {
+			writeError(w, status, msg)
+		}
 		return store.TokenAuth{}, false
 	}
 	plain := bearerToken(r)

@@ -86,9 +86,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // decodeJSONBodyLimit is decodeJSONBody with a body size limit; a larger body
 // is 413.
 func decodeJSONBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
-	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mt != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
+	if !requireJSON(w, r) {
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -100,6 +98,17 @@ func decodeJSONBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit 
 			return false
 		}
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+	return true
+}
+
+// requireJSON answers 415 and returns false unless the request says its body
+// is JSON.
+func requireJSON(w http.ResponseWriter, r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "content type must be application/json")
 		return false
 	}
 	return true

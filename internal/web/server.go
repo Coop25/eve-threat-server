@@ -41,6 +41,8 @@ type Deps struct {
 	Hub      *live.Hub
 	// Tokens enables desktop tokens and POST /api/v1/scans (with Sessions and Hub).
 	Tokens TokenStore
+	// Activity enables POST /api/v1/systems/activity (with Tokens).
+	Activity ActivityStore
 	// Systems returns the current static data snapshot.
 	Systems func() SystemIndex
 	// Breakdowns enables GET /api/capsuleers/{id}/breakdown (with the scan routes).
@@ -159,6 +161,12 @@ type Server struct {
 	handler    http.Handler
 	labels     labelCache
 	history    *historyCache
+
+	// activityLimit holds the kill activity rate buckets, per token. Scans
+	// share nothing with it.
+	activityLimit   *tokenLimiter
+	activityGate    *activityGate
+	activityTimeout time.Duration // shorter in tests
 }
 
 // NewServer builds the router.
@@ -177,7 +185,8 @@ func NewServer(deps Deps) *Server {
 	}
 	// tokenLimit holds the scan rate buckets: per desktop token and per
 	// user for the paste box (keys "user:<id>").
-	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter(), history: newHistoryCache()}
+	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter(), history: newHistoryCache(),
+		activityLimit: newTokenLimiter(), activityGate: newActivityGate(), activityTimeout: activityTimeLimit}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)
@@ -279,6 +288,9 @@ func (s *Server) routeTokens(lookup func(http.HandlerFunc) http.Handler) {
 	s.mux.Handle("GET /api/admin/users/{id}/tokens", admin(s.handleAdminListTokens))
 	s.mux.Handle("DELETE /api/admin/tokens/{id}", admin(s.handleAdminRevokeToken))
 	s.mux.HandleFunc("POST /api/v1/scans", s.handleDesktopScan)
+	if s.deps.Activity != nil {
+		s.mux.HandleFunc("POST /api/v1/systems/activity", s.handleSystemActivity)
+	}
 }
 
 // ServeHTTP implements http.Handler.

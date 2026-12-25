@@ -175,6 +175,7 @@ func newEnv(t *testing.T) *env {
 		OnUserAccessChanged: func(id string) { e.hub.CloseUser(id) },
 		Sessions:            hookedSessions{SessionStore: e.st, e: e},
 		Tokens:              e.st,
+		Activity:            e.st,
 		Hub:                 e.hub,
 		Breakdowns:          e.breakdowns,
 		Standings:           e.st,
