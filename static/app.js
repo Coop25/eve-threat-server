@@ -216,7 +216,7 @@ function maybeNotify(card, reason) {
 // ---------------------------------------------------------------------------
 // Sidebar: session block and desktop indicator (pure, tested).
 
-/** A desktop token used this recently means the desktop app is running. */
+/** A token that can send scans used this recently means the desktop app is running. */
 const DESKTOP_RECENT_MS = 10 * 60 * 1000;
 /** How often the desktop indicator re-reads the tokens. */
 const DESKTOP_POLL_MS = 60 * 1000;
@@ -229,13 +229,16 @@ const LINK_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="
 const PEOPLE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="11" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M1.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3M7.5 13c.6-2 2-3 3.5-3s2.9 1 3.5 3" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
 
 /**
- * "on" when any of the user's desktop tokens was used in the last 10 minutes.
+ * "on" when any of the user's tokens that can send scans was used in the last
+ * 10 minutes. A token with can_scan false belongs to another tool, not the
+ * desktop app; one without the field counts as able to scan.
  * @param {any[] | null | undefined} tokens GET /api/tokens `tokens`
  * @param {number} now epoch ms
  * @returns {"on" | "off"}
  */
 function desktopState(tokens, now) {
   for (const t of tokens || []) {
+    if (t && t.can_scan === false) continue;
     const at = t && t.last_used_at ? Date.parse(t.last_used_at) : NaN;
     if (!Number.isNaN(at) && now - at <= DESKTOP_RECENT_MS) return "on";
   }
