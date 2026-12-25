@@ -780,7 +780,7 @@ func (c *Client) send(req *http.Request, systems []int32) (Answer, time.Duration
 // would decode as false, zero or nothing, and could pass for "quiet", so an
 // answer that lacks one, or is not about exactly these systems, is refused whole.
 func readAnswer(raw []byte, systems []int32) (Answer, error) {
-	type counts map[string]*int
+	type counts map[string]json.RawMessage // Answer checks the types; new fields can be anything
 	var has struct {
 		Coverage struct {
 			Complete   *bool           `json:"complete"`
@@ -808,7 +808,7 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 		return Answer{}, errors.New("not the JSON expected") // the cause can quote the answer
 	}
 	lacks := func(c counts, keys ...string) bool {
-		return slices.ContainsFunc(keys, func(key string) bool { return c[key] == nil })
+		return slices.ContainsFunc(keys, func(key string) bool { return c[key] == nil || string(c[key]) == "null" })
 	}
 	if answer.GeneratedAt.IsZero() || answer.WindowHours != windowHours ||
 		has.Coverage.Complete == nil || has.Coverage.Live == nil || has.Coverage.CaughtUpAt == nil {
@@ -977,6 +977,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Far `Retry-After` | `503` with `99999999999999999999`, or a date years away | unknown, nothing sent for a day |
 | Timeout | no answer for 6 seconds | unknown after 5 seconds |
 | Broken answer | `200` with HTML or cut-off JSON | unknown |
+| New fields | the example with an extra text field in every object | the same as without them |
 | Missing field | a quiet answer without one field, each in turn: `generated_at`, `complete`, `live`, `caught_up_at`, and every field of a system, a window's `ships`, one category, one gang size and one hour included | unknown |
 | System missing | two asked for, one in the answer | both unknown |
 | System twice | the first system, then the same ID again without kills | unknown, not quiet |
