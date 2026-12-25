@@ -109,7 +109,8 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
   that moment, or null: kills after it may not be here yet. A 404 on the next feed
   file means the head only within 15 minutes of the last kill. After that the
   feed's sequence pointer has to agree, on every stamp. Once the pointer has
-  shown that a file is missing, only reading on or gap recovery makes it live.
+  shown that a file is missing, only reading on or gap recovery makes it live. A
+  restart forgets this and asks the pointer again.
 - Kills, system data and coverage are read in one database snapshot, so a backfill
   finishing halfway cannot make an empty answer look complete.
 - Coverage is about the kills zKillboard published. It never means a system is safe.
