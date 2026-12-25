@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Coop25/eve-threat-server/internal/store"
 )
 
 // mintToken has the signed-in client create a token and returns the secret
@@ -29,6 +33,56 @@ func mintToken(t *testing.T, c *client, name string) (plain, id string) {
 		t.Fatalf("token response = %+v", v)
 	}
 	return v.Token, v.ID
+}
+
+// mintTokenWith is mintToken for a token with the given permissions.
+func mintTokenWith(t *testing.T, c *client, name string, scan, read bool) (plain, id string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"name": name, "can_scan": scan, "can_read_kills": read})
+	var v struct {
+		Token string `json:"token"`
+		ID    string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(c.mustStatus(201, "POST", "/api/tokens", string(body))), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Token == "" || v.ID == "" {
+		t.Fatalf("token response = %+v", v)
+	}
+	return v.Token, v.ID
+}
+
+// readerSignedIn is signedIn for a user with can_read_api.
+func (e *env) readerSignedIn(admin *client, id string) *client {
+	e.t.Helper()
+	c := e.signedIn(admin, id)
+	admin.mustStatus(200, "PATCH", "/api/admin/users/"+id, `{"can_read_api":true}`)
+	c.login(id) // the patch revoked the first session
+	return c
+}
+
+// setPerms writes a user's stored permissions directly.
+func (e *env) setPerms(id string, lookup, readAPI bool) {
+	e.t.Helper()
+	tag, err := e.st.Pool().Exec(context.Background(),
+		`UPDATE app_users SET can_lookup = $2, can_read_api = $3 WHERE user_id = $1`, id, lookup, readAPI)
+	if err != nil || tag.RowsAffected() != 1 {
+		e.t.Fatalf("set permissions of %s: %v, %v", id, tag, err)
+	}
+}
+
+// failingLogins is a UserStore that cannot list linked logins.
+type failingLogins struct{ UserStore }
+
+func (failingLogins) ListLogins(context.Context, string) ([]store.Login, error) {
+	return nil, errors.New("down")
+}
+
+// failingTokens is a TokenStore that cannot look a token up.
+type failingTokens struct{ TokenStore }
+
+func (failingTokens) UserForToken(context.Context, string) (store.TokenAuth, error) {
+	return store.TokenAuth{}, errors.New("down")
 }
 
 // desktopPost sends a bearer-authenticated scan with no cookies.
@@ -396,4 +450,185 @@ func TestHeavilyEscapedScanAccepted(t *testing.T) {
 		t.Fatalf("test body too small: %d", len(b))
 	}
 	e.desktopOK(plain, string(b))
+}
+
+func TestTokenDefaultsToScanOnly(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	for name, c := range map[string]*client{
+		"without can_read_api": e.signedIn(admin, otherID),
+		"with can_read_api":    e.readerSignedIn(admin, userID),
+	} {
+		plain, _ := mintToken(t, c, "pc")
+		if got := c.mustStatus(200, "GET", "/api/tokens", ""); !strings.Contains(got, `"can_scan":true`) || !strings.Contains(got, `"can_read_kills":false`) {
+			t.Fatalf("%s: list = %s", name, got)
+		}
+		e.desktopOK(plain, `{"text":"Bob"}`)
+	}
+}
+
+func TestTokenReadNeedsPermission(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plainUser := e.signedIn(admin, otherID)
+	for _, body := range []string{
+		`{"name":"x","can_read_kills":true}`,
+		`{"name":"x","can_scan":false,"can_read_kills":true}`,
+	} {
+		if got := plainUser.mustStatus(403, "POST", "/api/tokens", body); !strings.Contains(got, "you do not have permission to create this kind of token") {
+			t.Fatalf("%s = %s", body, got)
+		}
+	}
+	if got := plainUser.mustStatus(422, "POST", "/api/tokens", `{"name":"x","can_scan":false}`); !strings.Contains(got, "a token must be able to do something") {
+		t.Fatalf("no permissions = %s", got)
+	}
+	if got := strings.TrimSpace(plainUser.mustStatus(200, "GET", "/api/tokens", "")); got != `{"tokens":[]}` {
+		t.Fatalf("refused tokens were created: %s", got)
+	}
+
+	reader := e.readerSignedIn(admin, userID)
+	reader.mustStatus(422, "POST", "/api/tokens", `{"name":"x","can_scan":false,"can_read_kills":false}`)
+	mintTokenWith(t, reader, "both", true, true)
+	if got := reader.mustStatus(200, "GET", "/api/tokens", ""); !strings.Contains(got, `"can_scan":true`) || !strings.Contains(got, `"can_read_kills":true`) {
+		t.Fatalf("list = %s", got)
+	}
+}
+
+func TestEndpointShowsActivity(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	const scans = "https://ets.example/api/v1/scans"
+	endpoint := func(c *client) map[string]string {
+		t.Helper()
+		var v map[string]string
+		if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/me/endpoint", "")), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	got := endpoint(e.readerSignedIn(admin, userID))
+	if len(got) != 2 || got["url"] != scans || got["activity_url"] != "https://ets.example/api/v1/systems/activity" {
+		t.Fatalf("with can_read_api = %v", got)
+	}
+	if got := endpoint(e.signedIn(admin, otherID)); len(got) != 1 || got["url"] != scans {
+		t.Fatalf("without can_read_api = %v", got)
+	}
+}
+
+func TestReadOnlyTokenCannotScan(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	// Not even a super-admin's.
+	for _, c := range []*client{admin, e.readerSignedIn(admin, userID)} {
+		plain, _ := mintTokenWith(t, c, "map", false, true)
+		if got := e.mustDesktop(403, plain, `{"text":"Bob"}`); !strings.Contains(got, `"this token cannot send scans"`) {
+			t.Fatalf("scan = %s", got)
+		}
+	}
+	var n int
+	if err := e.st.Pool().QueryRow(context.Background(), `SELECT count(*) FROM intel_scans`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("scans stored = %d, %v", n, err)
+	}
+}
+
+func TestTokenOwnerCheckFails(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	plain, _ := mintToken(t, e.signedIn(admin, otherID), "pc")
+	e.deps.Users = failingLogins{e.st}
+	e.rebuild()
+	// An owner with lookup needs no login query.
+	e.desktopOK(plain, `{"text":"Bob"}`)
+	e.setPerms(otherID, false, false)
+	if got := e.mustDesktop(503, plain, `{"text":"Bob"}`); !strings.Contains(got, "token check unavailable") {
+		t.Fatalf("scan = %s", got)
+	}
+}
+
+func TestBearerAuthReadKillsToken(t *testing.T) {
+	e := newEnv(t)
+	admin := e.newClient()
+	admin.login(adminID)
+	reader := e.readerSignedIn(admin, userID)
+	read, readID := mintTokenWith(t, reader, "map", false, true)
+	scan, _ := mintTokenWith(t, reader, "pc", true, false)
+	adminRead, _ := mintTokenWith(t, admin, "map", false, true)
+	adminScan, _ := mintTokenWith(t, admin, "pc", true, false)
+
+	check := func(what, plain string, use tokenUse, want int, msg string) store.TokenAuth {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		if plain != "" {
+			r.Header.Set("Authorization", "Bearer "+plain)
+		}
+		w := httptest.NewRecorder()
+		auth, ok := e.srv.bearerAuth(w, r, use)
+		if ok != (want == 200) || w.Code != want || !strings.Contains(w.Body.String(), msg) {
+			t.Fatalf("%s: ok = %v, %d %s, want %d %q", what, ok, w.Code, w.Body, want, msg)
+		}
+		if ok && w.Body.Len() != 0 {
+			t.Fatalf("%s: allowed but wrote %s", what, w.Body)
+		}
+		if !ok && auth != (store.TokenAuth{}) {
+			t.Fatalf("%s: refused but returned %+v", what, auth)
+		}
+		if got := w.Header().Get("WWW-Authenticate"); (got == "Bearer") != (want == 401) {
+			t.Fatalf("%s: WWW-Authenticate = %q", what, got)
+		}
+		return auth
+	}
+	const (
+		invalid  = "missing or invalid token"
+		tokenNo  = "this token cannot read kill activity"
+		ownerNo  = "this account may not read kill activity"
+		noAccess = "this account no longer has access"
+		failed   = "token check unavailable"
+	)
+
+	if auth := check("reader", read, useReadKills, 200, ""); auth.UserID != userID || auth.TokenID != readID {
+		t.Fatalf("auth = %+v", auth)
+	}
+	check("no token", "", useReadKills, 401, invalid)
+	check("unknown token", "etsr_"+strings.Repeat("a", 43), useReadKills, 401, invalid)
+	check("scan token", scan, useReadKills, 403, tokenNo)
+	check("super-admin's scan token", adminScan, useReadKills, 403, tokenNo)
+	check("unknown use", scan, tokenUse(99), 403, "")
+
+	// Super-admins may read with nothing stored.
+	e.setPerms(adminID, false, false)
+	check("super-admin", adminRead, useReadKills, 200, "")
+
+	e.setPerms(userID, true, false)
+	check("owner without can_read_api", read, useReadKills, 403, ownerNo)
+	check("scan by the same owner", scan, useScan, 200, "")
+	e.setPerms(userID, false, true)
+	check("owner without lookup", read, useReadKills, 403, noAccess)
+	e.setPerms(userID, false, false)
+	check("owner without either", read, useReadKills, 403, noAccess)
+
+	// Super-admin through a linked login only.
+	e.deps.Auth.SuperAdminUserIDs = []string{otherID}
+	if _, err := e.st.LinkLogin(context.Background(), userID, store.DiscordUser{ID: otherID}); err != nil {
+		t.Fatal(err)
+	}
+	e.rebuild()
+	check("linked super-admin", read, useReadKills, 200, "")
+
+	// A check that fails lets nothing through.
+	e.deps.Users = failingLogins{e.st}
+	e.rebuild()
+	check("logins down", read, useReadKills, 503, failed)
+	e.setPerms(userID, true, false)
+	check("logins down, owner without can_read_api", read, useReadKills, 503, failed)
+	e.setPerms(userID, true, true)
+	check("logins down but not needed", read, useReadKills, 200, "")
+	e.deps.Tokens = failingTokens{e.st}
+	e.rebuild()
+	check("tokens down", read, useReadKills, 503, failed)
+	check("tokens down, scan", scan, useScan, 503, failed)
 }

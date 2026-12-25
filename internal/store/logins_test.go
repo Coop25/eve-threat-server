@@ -100,7 +100,7 @@ func TestLinkMergesAccount(t *testing.T) {
 	put(acctA, 1, "mine")
 	put(acctB, 1, "theirs")
 	put(acctB, 2, "theirs")
-	plain, _, err := s.CreateToken(ctx, acctB, "desk")
+	plain, _, err := s.CreateToken(ctx, acctB, "desk", TokenPerms{Scan: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +148,8 @@ func TestLinkMergesAccount(t *testing.T) {
 			t.Fatalf("A's entry must win: %+v", e)
 		}
 	}
-	if uid, _, err := s.UserForToken(ctx, plain); err != nil || uid != acctA {
-		t.Fatalf("token user = %q, %v", uid, err)
+	if auth, err := s.UserForToken(ctx, plain); err != nil || auth.UserID != acctA {
+		t.Fatalf("token auth = %+v, %v", auth, err)
 	}
 	ap, _ := s.PersonalSession(ctx, acctA)
 	scans, _ := s.LatestScansBySystem(ctx, ap.ID, time.Now().Add(-time.Hour))
@@ -160,6 +160,46 @@ func TestLinkMergesAccount(t *testing.T) {
 	// Signing in as B now opens A.
 	if u, linked, _ := s.TouchLinkedLogin(ctx, DiscordUser{ID: acctB}); !linked || u.UserID != acctA {
 		t.Fatalf("B sign-in = %+v, %v", u, linked)
+	}
+}
+
+// A read token suspended because its owner lacks can_read_api works again once
+// the owner is merged into an account that has it; a revoked one does not.
+func TestLinkMergeResumesReadToken(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{acctA, acctB} {
+		if _, err := s.AddUser(ctx, id, true, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yes := true
+	if _, err := s.PatchUserPermissions(ctx, acctA, PermissionPatch{ReadAPI: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	perms := TokenPerms{ReadKills: true}
+	plain, _, err := s.CreateToken(ctx, acctB, "map", perms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked, tok, err := s.CreateToken(ctx, acctB, "old map", perms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeToken(ctx, tok.ID, acctB, false); err != nil {
+		t.Fatal(err)
+	}
+	if auth, err := s.UserForToken(ctx, plain); err != nil || auth.OwnerReadAPI {
+		t.Fatalf("before the merge = %+v, %v", auth, err)
+	}
+	if res, err := s.LinkLogin(ctx, acctA, DiscordUser{ID: acctB}); err != nil || res.Absorbed != acctB {
+		t.Fatalf("link = %+v, %v", res, err)
+	}
+	if auth, err := s.UserForToken(ctx, plain); err != nil || auth.UserID != acctA || auth.Perms != perms || !auth.OwnerReadAPI {
+		t.Fatalf("after the merge = %+v, %v", auth, err)
+	}
+	if _, err := s.UserForToken(ctx, revoked); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("revoked token after the merge = %v, want ErrTokenInvalid", err)
 	}
 }
 
