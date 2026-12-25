@@ -26,6 +26,10 @@ const (
 	// caughtUpEvery throttles caught-up stamps. With 404s at most 60s apart
 	// the stored time stays well inside the store's 10 minute staleness limit.
 	caughtUpEvery = 3 * time.Minute
+	// quietAfter is how long after the last kill a 404 alone still means the
+	// head of the feed. Later than that a file may be missing for another
+	// reason, so the sequence pointer has to agree.
+	quietAfter = 15 * time.Minute
 )
 
 // Source is the part of zkill.Client the live ingester uses.
@@ -64,6 +68,7 @@ type Live struct {
 	n404        int       // consecutive 404s on the forward sequence
 	caughtUp    time.Time // last caught-up time stored (zero if none yet)
 	failures    int       // consecutive bad items or transient errors
+	ahead       bool      // warned that the pointer is past next
 
 	sinceRefresh int
 	refreshQ     []int64
@@ -146,6 +151,7 @@ func (l *Live) forward(ctx context.Context) error {
 		return l.backoff(ctx, fmt.Sprintf("commit sequence %d: %v", seq, err))
 	}
 	l.next = seq + 1
+	l.ahead = false
 	l.failures = 0
 	l.lastSuccess = l.clock.Now()
 	l.sinceRefresh++
@@ -257,12 +263,24 @@ func (l *Live) handle404(ctx context.Context) error {
 	l.n404++
 	// A 404 on the next sequence means the ingester is at the head of the
 	// feed, unless the checkpoint is older than the feed keeps files (then the
-	// sequence may simply be gone and a gap is about to be recorded).
-	if now := l.clock.Now(); now.Sub(l.lastSuccess) <= gapAfter && now.Sub(l.caughtUp) >= caughtUpEvery {
-		if err := l.st.MarkCaughtUp(ctx, now); err == nil {
-			l.caughtUp = now
-		} else if ctx.Err() == nil {
-			slog.Error("live: could not record caught-up time", "err", err)
+	// sequence may simply be gone and a gap is about to be recorded) or the
+	// feed has gone on without that sequence.
+	now := l.clock.Now()
+	quiet := now.Sub(l.lastSuccess)
+	if quiet <= gapAfter && now.Sub(l.caughtUp) >= caughtUpEvery {
+		atHead := quiet <= quietAfter
+		if !atHead {
+			var err error
+			if atHead, err = l.pointerAgrees(ctx); err != nil {
+				return err
+			}
+		}
+		if atHead {
+			if err := l.st.MarkCaughtUp(ctx, now); err == nil {
+				l.caughtUp = now
+			} else if ctx.Err() == nil {
+				slog.Error("live: could not record caught-up time", "err", err)
+			}
 		}
 	}
 	if err := l.clock.Sleep(ctx, wait404(l.n404)); err != nil {
@@ -273,6 +291,32 @@ func (l *Live) handle404(ctx context.Context) error {
 		return l.recoverGap(ctx)
 	}
 	return nil
+}
+
+// pointerAgrees reads the sequence pointer and reports whether it leaves room
+// for next being the head of the feed. The pointer names a file that exists,
+// often not the newest: zKillboard moves it about every 51 kills. So at the
+// head it is below next, and at next or above it a file is missing. When the
+// client says it is too soon to read it, that is no agreement and no wait.
+// The error is not nil only when the ingester has to stop.
+func (l *Live) pointerAgrees(ctx context.Context) (bool, error) {
+	p, err := l.src.SequencePointer(ctx)
+	if errors.Is(err, zkill.ErrPointerTooSoon) {
+		return false, nil
+	}
+	if err != nil {
+		return false, l.handleErr(ctx, err, 0)
+	}
+	l.failures = 0
+	if p < l.next {
+		l.ahead = false
+		return true, nil
+	}
+	if !l.ahead {
+		l.ahead = true
+		slog.Warn("live: the feed has gone on without the next sequence; not counting as caught up", "next", l.next, "pointer", p)
+	}
+	return false, nil
 }
 
 // wait404 is 6s for the first two 404s, then doubles (12s, 24s, 48s) up to 60s.
@@ -306,7 +350,7 @@ func (l *Live) recoverGap(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	l.next, l.n404, l.lastSuccess = p, 0, to
+	l.next, l.n404, l.lastSuccess, l.ahead = p, 0, to, false
 	return nil
 }
 
