@@ -24,7 +24,8 @@
 
   const params = new URLSearchParams(location.search);
   const EMPTY = params.get("empty") === "1";
-  const NOREAD = params.get("noread") === "1";
+  const PAUSED = params.get("paused") === "1"; // tokens that read kills, whose owner no longer may
+  const NOREAD = PAUSED || params.get("noread") === "1";
   const MEMBERS = params.get("members") === "14" ? 14 : 4;
   if (params.has("collapsed")) {
     try {
@@ -375,9 +376,10 @@
     return { id: "tok-" + ++tokenSeq, user_id: userId, name, created_at: ago(created), last_used_at: used ? ago(used) : null, can_scan: scan, can_read_kills: read };
   }
   if (!EMPTY) {
-    tokensByUser.set(ME.user_id, [token(ME.user_id, "Desktop - main rig", "21d", "3m"), token(ME.user_id, "Laptop", "60d", "9d"), token(ME.user_id, "Old install", "120d", null)]);
+    tokensByUser.set(ME.user_id, [token(ME.user_id, "Desktop - main rig", "21d", "3m"), token(ME.user_id, "Laptop", "60d", "9d"), token(ME.user_id, "Old install", "120d", null)]
+      .concat(PAUSED ? [token(ME.user_id, "Chain mapper", "30d", "2d", false, true), token(ME.user_id, "Both", "31d", "2m", true, true)] : []));
     tokensByUser.set(USERS[1].user_id, [token(USERS[1].user_id, "Halvard desktop", "14d", "40s"), token(USERS[1].user_id, "Chain mapper", "6d", "1m", false, true)]);
-    tokensByUser.set(USERS[3].user_id, [token(USERS[3].user_id, "teshi-pc", "33d", "2d"), token(USERS[3].user_id, "teshi-laptop", "5d", null)]);
+    tokensByUser.set(USERS[3].user_id, [token(USERS[3].user_id, "teshi-pc", "33d", "2d"), token(USERS[3].user_id, "teshi-laptop", "5d", null), token(USERS[3].user_id, "wh-tool", "8d", "3d", true, true)]);
   }
   const tokensOf = (id) => tokensByUser.get(id) || [];
 

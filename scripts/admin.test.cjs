@@ -61,7 +61,7 @@ test("profile shows plain token once then hides it", async () => {
     "token-name": el({ value: "Main PC" }), "token-error": el(), "token-create": el(),
     "token-perms": el({ hidden: true }), "token-scan": el({ checked: true }), "token-read": el(),
     "new-token": el(), "new-token-panel": el({ hidden: true }), "new-token-addresses": el({ querySelectorAll: () => [] }), "secret-for": el(),
-    "token-rows": el({ querySelectorAll: () => [] }), "token-empty": el({ hidden: true }), "token-table": el(), "token-count": el(), notice: el(),
+    "token-rows": el({ querySelectorAll: () => [] }), "token-empty": el({ hidden: true }), "token-table": el(), "token-count": el(), "token-paused": el(), notice: el(),
   };
   const listed = [{ id: "t1", name: "Main PC", created_at: "2026-12-11T11:00:00Z", last_used_at: null }];
   const { ctx, writes } = page(["common.js", "profile.js"], elements, (url, init) => {
@@ -225,7 +225,22 @@ test("admin users table: kill activity has its own switch, and tokens that read 
   assert.ok(boss.includes('colspan="3"') && !boss.includes("data-perm"), boss);
 
   const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "static", "admin.html"), "utf8");
-  assert.match(html, /Manage users<\/th><th class="c" title="Off pauses their tokens' access to kills. Revoke a token to end it for good.">Kill activity<\/th>/);
+  const foot = (/<div class="adm-tbl-foot">[\s\S]*?<\/div>/.exec(html) || [""])[0];
+  assert.ok(foot.includes("Off pauses their tokens' access to kills. Revoke a token to end it for good."), "visible by the table, not a tooltip");
+  assert.ok(foot.includes("<b>Paused</b>"), foot);
+});
+
+test("admin users table: a token that reads kills is marked paused while its owner cannot", () => {
+  const ctx = loadPage(["common.js", "admin.js"]);
+  const tokens = { 2: [
+    { id: "tok1", name: "pc", can_scan: true, can_read_kills: false },
+    { id: "tok2", name: "both", can_scan: true, can_read_kills: true },
+  ] };
+  const pausedTags = (u) => ctx.renderUsers([{ user_id: "2", username: "a", ...u }], tokens, "9", NOW).split('<span class="tag tag-paused">Paused</span>').length - 1;
+  assert.strictEqual(pausedTags({ can_lookup: true, can_read_api: true }), 0);
+  assert.strictEqual(pausedTags({ is_super_admin: true }), 0);
+  assert.strictEqual(pausedTags({ can_lookup: true, can_read_api: false }), 1);
+  assert.strictEqual(pausedTags({ can_lookup: false, can_read_api: true }), 1);
 });
 
 test("admin channels table escapes names and offers end", () => {

@@ -6,7 +6,7 @@
 // /, /kills, /profile and /admin are the static pages with
 // <script src="/preview-fixtures.js"></script> inserted before their first
 // script tag; scripts/preview-fixtures.js fakes fetch and EventSource. Query
-// switches (?members=14, ?personal=1, ?member=1, ?empty=1, ?noread=1, ?collapsed=1) are read by the fixtures.
+// switches (?members=14, ?personal=1, ?member=1, ?empty=1, ?noread=1, ?paused=1, ?collapsed=1) are read by the fixtures.
 // Plain Node http, no dependencies; never part of the Go binary.
 const http = require("node:http");
 const fs = require("node:fs");
@@ -75,5 +75,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log("Preview: http://localhost:" + port + "/  (also /map (a small fake map), /kills, /profile, /admin, /login, /access-needed; ?eve=1, ?members=14, ?personal=1, ?member=1, ?empty=1, ?noread=1, ?collapsed=1, ?breakdown=anti|hunter)");
+  console.log("Preview: http://localhost:" + port + "/  (also /map (a small fake map), /kills, /profile, /admin, /login, /access-needed; ?eve=1, ?members=14, ?personal=1, ?member=1, ?empty=1, ?noread=1, ?paused=1, ?collapsed=1, ?breakdown=anti|hunter)");
 });

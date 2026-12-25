@@ -14,6 +14,9 @@ let profileIssuedToken = "";
 /** The addresses tokens are used with, as GET /api/me/endpoint gives them. */
 let profileEndpoints = {};
 
+/** This account cannot read kill activity, which pauses its tokens that would. */
+let profileKillsPaused = false;
+
 /**
  * Client-side check of a token name; "" when it is acceptable.
  * @param {string} name
@@ -87,9 +90,10 @@ const TOKEN_LIVE_MS = 5 * 60 * 1000;
  * @param {any[]} tokens
  * @param {number} [now]
  * @param {string} [freshId] id of the token just created, tagged "New"
+ * @param {boolean} [paused] the account cannot read kill activity
  * @returns {string}
  */
-function renderTokenRows(tokens, now, freshId) {
+function renderTokenRows(tokens, now, freshId, paused) {
   const at = now == null ? Date.now() : now;
   return (tokens || [])
     .map((t) => {
@@ -99,7 +103,7 @@ function renderTokenRows(tokens, now, freshId) {
           : escapeHtml(formatAge(t.last_used_at, at))
         : '<span class="never">never</span>';
       const fresh = freshId && t.id === freshId;
-      const tags = (t.can_read_kills ? '<span class="tag">Kill activity</span>' : "") + (t.can_scan ? "" : '<span class="tag">No scans</span>');
+      const tags = killTokenTags(t, !!paused) + (t.can_scan === false ? '<span class="tag">No scans</span>' : "");
       return (
         '<tr class="' + (fresh ? "fresh" : "") + '"><td data-label="Name"><span class="t-name">' + PC_ICON + escapeHtml(t.name) + "</span>" +
         (tags ? '<span class="t-tags">' + tags + "</span>" : "") +
@@ -111,6 +115,21 @@ function renderTokenRows(tokens, now, freshId) {
       );
     })
     .join("");
+}
+
+/**
+ * What the Paused tags in the token table mean, or "" when there are none.
+ * @param {any[]} tokens
+ * @param {boolean} paused the account cannot read kill activity
+ * @returns {string}
+ */
+function pausedNote(tokens, paused) {
+  const reading = paused ? tokens.filter((t) => t.can_read_kills) : [];
+  if (!reading.length) return "";
+  return (
+    "Paused: this account can't read kill activity right now, so its tokens can't either. They work again if an admin switches it back on." +
+    (reading.some((t) => t.can_scan !== false) ? " A paused token that can also send scans still sends them." : "")
+  );
 }
 
 /**
@@ -238,8 +257,11 @@ function bindRevokeButtons(root) {
 async function loadTokens(freshId) {
   const data = await api("/api/tokens");
   const tokens = (data && data.tokens) || [];
-  byId("token-rows").innerHTML = renderTokenRows(tokens, undefined, freshId);
+  byId("token-rows").innerHTML = renderTokenRows(tokens, undefined, freshId, profileKillsPaused);
   bindRevokeButtons(byId("token-rows"));
+  const note = pausedNote(tokens, profileKillsPaused);
+  byId("token-paused").textContent = note;
+  byId("token-paused").hidden = !note;
   byId("token-table").hidden = tokens.length === 0;
   byId("token-empty").hidden = tokens.length > 0;
   byId("token-count").textContent = String(tokens.length);
@@ -323,6 +345,7 @@ async function startProfile() {
     byId("acct-av").innerHTML = initial + avatarImg(me.user.avatar_url, 128);
     byId("top-av").innerHTML = initial + avatarImg(me.user.avatar_url, 64);
     byId("perms").innerHTML = renderPermissions(me.permissions);
+    profileKillsPaused = killReadsPaused(me.permissions);
     byId("token-perms").hidden = !(me.permissions && me.permissions.can_read_api);
     showLogins(me);
     const ln = linkNotice(window.location.search);

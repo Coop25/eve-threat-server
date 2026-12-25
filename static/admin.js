@@ -143,7 +143,7 @@ function renderUsers(users, tokensByUser, meId, now) {
       const tokenCell = toks.length
         ? '<div class="adm-tokens">' + toks.map((t) => {
           const used = ageSeconds(t.last_used_at, now);
-          return '<span class="adm-tok"><b>' + escapeHtml(t.name) + "</b>" + (t.can_read_kills ? '<span class="tag">Kill activity</span>' : "") + "<span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
+          return '<span class="adm-tok"><b>' + escapeHtml(t.name) + "</b>" + killTokenTags(t, killReadsPaused(u)) + "<span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
             escapeHtml(t.last_used_at ? "used " + formatAge(t.last_used_at, now) : "never used") + "</span>" +
             '<button type="button" data-revoke-token="' + escapeHtml(t.id) + '" aria-label="Revoke token ' + escapeHtml(t.name) + " of " + escapeHtml(label) +
             '" title="Revoke">×</button></span>';
