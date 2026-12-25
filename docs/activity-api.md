@@ -422,6 +422,7 @@ const (
 	refreshAge = time.Minute     // a younger answer is not asked for again
 	freshFor   = 2 * time.Minute // an older answer says nothing
 	maxWait    = 24 * time.Hour  // however long the server asks to wait
+	personWait = 10 * time.Minute // the token, address or request is wrong: a person has to act
 
 	maxAnswer = 4 << 20 // bytes read of an answer
 	maxError  = 4 << 10 // bytes read of an error
@@ -834,9 +835,24 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 }
 
 // retryAfter is how long to wait after an error status: what the server asks,
-// up to maxWait.
+// up to maxWait. After 401 and 403 it is never less than personWait.
 func retryAfter(resp *http.Response) time.Duration {
-	header := resp.Header.Get("Retry-After")
+	wait := askedWait(resp.Header.Get("Retry-After"))
+	switch status := resp.StatusCode; {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return max(wait, personWait)
+	case wait > 0:
+		return wait
+	case status == http.StatusTooManyRequests || status >= 500:
+		return 30 * time.Second
+	default:
+		return personWait
+	}
+}
+
+// askedWait reads a Retry-After header: seconds or a date, at most maxWait. It
+// is 0 when there is none to follow.
+func askedWait(header string) time.Duration {
 	// A number too big to parse comes back as the biggest there is.
 	if secs, err := strconv.ParseInt(header, 10, 64); (err == nil || errors.Is(err, strconv.ErrRange)) && secs > 0 {
 		return time.Duration(min(secs, int64(maxWait/time.Second))) * time.Second
@@ -844,10 +860,7 @@ func retryAfter(resp *http.Response) time.Duration {
 	if at, err := http.ParseTime(header); err == nil && time.Until(at) > 0 {
 		return min(time.Until(at), maxWait)
 	}
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return 30 * time.Second
-	}
-	return 10 * time.Minute // the token, address or request is wrong: a person has to act
+	return 0
 }
 ```
 
@@ -952,6 +965,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Echo | `502` whose `error` repeats the `Authorization` header | unknown, and the token is not in the log |
 | `401` | `{"error": "missing or invalid token"}` | unknown, operator told once, nothing sent for 10 minutes |
 | `403` | `{"error": "this account may not read kill activity"}` | unknown, operator told once, nothing sent for 10 minutes |
+| `403` with a short wait | `403` with `Retry-After: 1` | unknown, nothing sent for 10 minutes |
 | `429` | `Retry-After: 1` | unknown, nothing sent for 1 second, then it recovers |
 | `503` | `Retry-After: 5` | unknown, nothing sent for 5 seconds, then it recovers |
 | Far `Retry-After` | `503` with `99999999999999999999`, or a date years away | unknown, nothing sent for a day |
