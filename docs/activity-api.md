@@ -727,7 +727,9 @@ func (c *Client) fetch(ctx context.Context, systems []int32) error {
 	c.nextSend = asked.Add(pace)
 	answer, wait, err := c.send(req, systems)
 	if err != nil {
-		if ctx.Err() == nil { // not just the caller giving up
+		// A caller giving up is no reason to wait, unless the server had answered.
+		var status *Error
+		if errors.As(err, &status) || ctx.Err() == nil {
 			c.pausedUntil, c.pausedBy = time.Now().Add(wait), err
 		}
 		return err
