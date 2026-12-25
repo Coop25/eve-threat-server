@@ -56,8 +56,9 @@ Many JSON libraries turn a missing field into `false`, `0` or an empty list, and
 a cut or wrong answer then looks like "quiet". Treat the **whole answer** as no
 answer, so every system in it as unknown, unless:
 
-- `generated_at`, `coverage.complete` and `coverage.live` are there, and
-  `window_hours` is `168`;
+- `generated_at`, `coverage.complete`, `coverage.live` and `coverage.caught_up_at`
+  are there, and `window_hours` is `168`. `caught_up_at` may be `null`, but not
+  while `live` is `true`;
 - each system has every field in the table under
   [Each entry of `systems`](#each-entry-of-systems): all three windows with `ships`
   and `pods`, all seven categories, all four gang sizes, 24 hours, both lists, and
@@ -782,8 +783,9 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 	type counts map[string]*int
 	var has struct {
 		Coverage struct {
-			Complete *bool `json:"complete"`
-			Live     *bool `json:"live"`
+			Complete   *bool           `json:"complete"`
+			Live       *bool           `json:"live"`
+			CaughtUpAt json.RawMessage `json:"caught_up_at"` // may be null, not missing
 		} `json:"coverage"`
 		Systems []struct {
 			SystemID *int32 `json:"system_id"`
@@ -808,8 +810,12 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 	lacks := func(c counts, keys ...string) bool {
 		return slices.ContainsFunc(keys, func(key string) bool { return c[key] == nil })
 	}
-	if answer.GeneratedAt.IsZero() || has.Coverage.Complete == nil || has.Coverage.Live == nil || answer.WindowHours != windowHours {
+	if answer.GeneratedAt.IsZero() || answer.WindowHours != windowHours ||
+		has.Coverage.Complete == nil || has.Coverage.Live == nil || has.Coverage.CaughtUpAt == nil {
 		return Answer{}, errors.New("a field is missing")
+	}
+	if answer.Coverage.Live && answer.Coverage.CaughtUpAt == nil {
+		return Answer{}, errors.New("live, but never caught up")
 	}
 	asked := map[int32]bool{}
 	for _, id := range systems {
@@ -971,7 +977,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Far `Retry-After` | `503` with `99999999999999999999`, or a date years away | unknown, nothing sent for a day |
 | Timeout | no answer for 6 seconds | unknown after 5 seconds |
 | Broken answer | `200` with HTML or cut-off JSON | unknown |
-| Missing field | a quiet answer without one field, each in turn: `generated_at`, `complete`, `live`, and every field of a system, a window's `ships`, one category, one gang size and one hour included | unknown |
+| Missing field | a quiet answer without one field, each in turn: `generated_at`, `complete`, `live`, `caught_up_at`, and every field of a system, a window's `ships`, one category, one gang size and one hour included | unknown |
 | System missing | two asked for, one in the answer | both unknown |
 | System twice | the first system, then the same ID again without kills | unknown, not quiet |
 | System not asked for | the systems asked for and one more | all unknown |
