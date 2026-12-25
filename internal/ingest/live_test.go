@@ -666,11 +666,11 @@ func TestLiveCaughtUpNeedsPointerWhenQuiet(t *testing.T) {
 		{"15 minutes", 15 * time.Minute, nil, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 0, 0, false},
 		{"pointer on the last file read", time.Hour, []result{ptr(9)}, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 1, 0, false},
 		{"pointer behind, as it often is", time.Hour, []result{ptr(2)}, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 1, 0, false},
-		{"pointer on the missing file", time.Hour, []result{ptr(10)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 3, 1, false},
-		{"pointer ahead", time.Hour, []result{ptr(40)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 3, 1, false},
+		{"pointer on the missing file", time.Hour, []result{ptr(10)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
+		{"pointer ahead", time.Hour, []result{ptr(40)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
 		{"pointer too soon", time.Hour, []result{tooSoon}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 3, 0, false},
 		{"pointer too soon, then level", time.Hour, []result{tooSoon, ptr(9)}, at(6 * s), []time.Duration{6 * s, 6 * s, 12 * s}, 2, 0, false},
-		{"pointer ahead, then level", time.Hour, []result{ptr(40), ptr(9)}, at(6 * s), []time.Duration{6 * s, 6 * s, 12 * s}, 2, 1, false},
+		{"pointer ahead, then an older one", time.Hour, []result{ptr(40), ptr(9)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
 		{"pointer fails, then level", time.Hour, []result{{err: errors.New("boom")}, ptr(9)}, at(12 * s), []time.Duration{6 * s, 6 * s, 6 * s}, 2, 0, false},
 		{"pointer rate limited, then level", time.Hour, []result{{err: &zkill.RetryAfterError{Wait: 37 * s}}, ptr(9)}, at(43 * s), []time.Duration{37 * s, 6 * s, 6 * s}, 2, 0, false},
 		{"banned", time.Hour, []result{{err: zkill.ErrBanned}}, nil, nil, 1, 0, true},
@@ -706,6 +706,28 @@ func TestLiveCaughtUpNeedsPointerWhenQuiet(t *testing.T) {
 				t.Errorf("checkpoint moved to %d", h.checkpoint(t))
 			}
 		})
+	}
+}
+
+// Once a file is known to be missing, only reading on makes the feed live again.
+func TestLivePointerAheadUntilProgress(t *testing.T) {
+	h := newHarness(t)
+	st := &stampLog{Store: h.st}
+	h.src.pointers = []result{ptr(40), ptr(9)}
+	h.live = NewLive(h.src, st, nil, h.clk.clock())
+	h.seed(t, 10, t0.Add(-time.Hour))
+	h.src.on(10, append(manyNotFound(20), ok(1, "a", nil))...)
+	h.src.on(11, notFound())
+	var read time.Time // when 10 came at last
+	h.clk.onSleep = func(int) {
+		if read.IsZero() && len(st.stamps) > 0 {
+			read = h.clk.now()
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if len(st.stamps) != 1 || h.checkpoint(t) != 11 {
+		t.Fatalf("stamps = %v at checkpoint %d, want one, after reading 10", st.stamps, h.checkpoint(t))
 	}
 }
 

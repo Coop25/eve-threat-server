@@ -68,7 +68,7 @@ type Live struct {
 	n404        int       // consecutive 404s on the forward sequence
 	caughtUp    time.Time // last caught-up time stored (zero if none yet)
 	failures    int       // consecutive bad items or transient errors
-	ahead       bool      // warned that the pointer is past next
+	ahead       bool      // the pointer has shown that the file of next is missing
 
 	sinceRefresh int
 	refreshQ     []int64
@@ -298,8 +298,13 @@ func (l *Live) handle404(ctx context.Context) error {
 // often not the newest: zKillboard moves it about every 51 kills. So at the
 // head it is below next, and at next or above it a file is missing. When the
 // client says it is too soon to read it, that is no agreement and no wait.
+// Once a file is missing, an older pointer (a stale copy, say) changes nothing:
+// only a new next does.
 // The error is not nil only when the ingester has to stop.
 func (l *Live) pointerAgrees(ctx context.Context) (bool, error) {
+	if l.ahead {
+		return false, nil
+	}
 	p, err := l.src.SequencePointer(ctx)
 	if errors.Is(err, zkill.ErrPointerTooSoon) {
 		return false, nil
@@ -309,13 +314,10 @@ func (l *Live) pointerAgrees(ctx context.Context) (bool, error) {
 	}
 	l.failures = 0
 	if p < l.next {
-		l.ahead = false
 		return true, nil
 	}
-	if !l.ahead {
-		l.ahead = true
-		slog.Warn("live: the feed has gone on without the next sequence; not counting as caught up", "next", l.next, "pointer", p)
-	}
+	l.ahead = true
+	slog.Warn("live: the feed has gone on without the next sequence; not counting as caught up", "next", l.next, "pointer", p)
 	return false, nil
 }
 
