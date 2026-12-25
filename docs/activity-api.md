@@ -17,22 +17,28 @@ are placeholders.
 People decide where to fly from this data. A wrong "quiet" can get someone
 killed.
 
-1. **Never report "quiet" unless all of these hold:** `coverage.complete` is
-   `true`, the system's `known` is `true`, and the answer is
-   [fresh](#what-fresh-means). Anything else is **unknown**.
-2. **Never say nothing is happening now unless `coverage.live` is `true`** as
-   well as rule 1. Even then, say "no kills reported": a kill can reach this
-   server late, or never be published.
-3. **No answer means unknown, not safe.** That covers every error status, a
-   timeout, an answer you cannot read, and a system missing from the answer.
-4. **Show unknown as unknown.** Do not draw it as zero, as green or as an empty
+1. **Never report "quiet" unless all of these hold:** `coverage.complete` and
+   `coverage.live` are `true`, the system's `known` is `true`, the answer is
+   [fresh](#what-fresh-means), and it has no kills for the system. When it has
+   no kills and any of the others fails, the system is **unknown**.
+2. **Never hide kills you know of.** When a fresh answer has kills for a known
+   system, show them, even if `complete` or `live` is `false`. Say "at least N"
+   then: some may be missing.
+3. **Never say nothing is happening now.** At most, say "no recent kills
+   reported", under the conditions [below](#which-claim-needs-what). A kill can
+   reach this server late, or never be published.
+4. **No answer means unknown, not safe.** That covers every error status, a
+   timeout, and an answer you cannot read or that is not
+   [a full answer to your request](#check-every-answer).
+5. **Show unknown as unknown.** Do not draw it as zero, as green or as an empty
    space.
-5. **Never call a system safe.** This data only counts published kills. It does
+6. **Never call a system safe.** This data only counts published kills. It does
    not see who is there.
-6. **Keep the token on a server.** Never put it in a browser, a desktop app you
+7. **Keep the token on a server.** Never put it in a browser, a desktop app you
    hand out, a log or a repository.
-7. **Follow `Retry-After`.** Send nothing until that many seconds have passed.
-8. **Ignore fields you do not know.** New ones may be added.
+8. **Follow `Retry-After`.** Send nothing until that many seconds have passed, or
+   a day if it asks for more.
+9. **Ignore fields you do not know.** New ones may be added.
 
 ### What "fresh" means
 
@@ -41,7 +47,22 @@ measured on your own clock. After that it is stale, and every system in it is
 unknown until you have a new answer. Do not compare `generated_at` with your
 clock: the two clocks can differ.
 
-If you pass results on to browsers or a voice bot, they must go stale there too.
+If you pass results on to browsers or a voice bot, they must go stale there too:
+send the seconds that are left with each one.
+
+### Check every answer
+
+Many JSON libraries turn a missing field into `false`, `0` or an empty list, and
+a cut or wrong answer then looks like "quiet". Treat the **whole answer** as no
+answer, so every system in it as unknown, unless:
+
+- `coverage.complete` and `coverage.live` are there, and `window_hours` is `168`;
+- each system has `system_id`, `known`, `kills.last_7d` with `ships` and `pods`,
+  `categories`, `recent_kills`, and `last_kill_at`, which may be `null` but not
+  missing;
+- the systems are exactly the ones you asked for: none missing, none twice, and
+  none you did not ask for. A second, empty entry could otherwise replace one
+  with kills.
 
 ### Which claim needs what
 
@@ -49,15 +70,21 @@ If you pass results on to browsers or a voice bot, they must go stale there too.
 
 | You want to say | Needed |
 |---|---|
-| No kills reported in the last 7 days ("quiet") | complete, live, known, fresh, and `last_kill_at` is `null` |
+| No kills reported in the last 7 days ("quiet") | complete, live, known, fresh, and no kills: `last_kill_at` is `null`, every number in `kills` and `categories` is 0, and `recent_kills` is empty |
 | No kills reported in the last hour | complete, live, known, fresh, and `last_kill_at` is `null` or more than 1 hour before `generated_at` |
-| There were kills | fresh. When not complete, say "at least N": some may be missing |
+| Nothing is happening now | never. Say "no recent kills reported", which needs complete, live, known, fresh, and `last_kill_at` `null` or more than 15 minutes before `generated_at` |
+| N kills in the last 7 days ("active") | complete, live, known, fresh, and at least one kill |
+| At least N kills in the last 7 days ("active, at least N") | known, fresh, and at least one kill, but not complete or not live |
 | Anything else | say "unknown" |
+
+Why 15 minutes: the newest 7 are a blind spot. `live` lets the server be 5
+minutes behind the feed, and an answer is used for 2 more. A last kill only a
+little older than that can be part of a fight that is still going on.
 
 `complete` is never `true` while `live` is `false`. Check both anyway.
 
-Use `last_kill_at` for these claims, not `kills`: `kills` leaves out destroyed
-structures.
+For the last hour and for recent kills, use `last_kill_at`, not `kills`: `kills`
+leaves out destroyed structures.
 
 ## Get a token
 
@@ -88,7 +115,7 @@ Content-Type: application/json
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `systems` | array of integers | yes | 1 to 200 EVE solar system IDs, each above 0. Repeats count toward the 200. Names are not accepted. |
+| `systems` | array of integers | yes | 1 to 200 EVE solar system IDs, each from 1 to 2147483647. Repeats count toward the 200. Names are not accepted. |
 | `window_hours` | integer | no | Only `168` (7 days) is accepted. Leave it out or send `168`. |
 
 - The body is one JSON object of at most 8 KiB (8,192 bytes). Nothing but white
@@ -230,7 +257,7 @@ system can have had those.
 | `system_id` | integer | no | The ID you asked for. |
 | `known` | boolean | no | `false` when the server does not know this system ID. Its zeros mean nothing: treat it as unknown. |
 | `kills.last_1h`, `kills.last_24h`, `kills.last_7d` | object | no | Kills in that time before `generated_at`. Each window includes the shorter ones. |
-| `….ships` | integer | no | Everything destroyed that is not a pod or a structure. Nearly always ships, but customs offices and old starbases (POSes) count here too, not as structures. |
+| `….ships` | integer | no | Ships destroyed, pods left out. Structures of every kind are left out too: they are only in `categories`. Something whose type the server does not know yet counts here. |
 | `….pods` | integer | no | Pods (capsules) destroyed. |
 | `categories` | object of integers | no | The 7 days' kills by [category](#categories), pods left out. The seven add up to ships plus structures. |
 | `gang_sizes` | object of integers | no | The same kills by how many capsuleers attacked: `solo` 1, `small` 2 to 5, `medium` 6 to 15, `large` 16 or more. NPCs are not counted. A kill with no capsuleer recorded is in none of them. |
@@ -251,8 +278,8 @@ when a kill's clock is slightly ahead. Treat a negative age as 0.
 | `name` | string | no | The group's name, in English. |
 | `count` | integer | no | How many kills had at least one capsuleer flying one. It counts kills, not attackers, so one kill can count in several groups. |
 
-Pod kills are left out here. So are attackers in pods and in ships the server
-does not know.
+Pod kills are left out here. So are attackers in pods, in structures, in anything
+else that is not a ship, and in types the server does not know.
 
 ### Each entry of `recent_kills`
 
@@ -274,7 +301,7 @@ Each kill gets one category: the **first** row that fits.
 | Order | Category | When |
 |---|---|---|
 | 1 | `unclassified` | The server does not know the victim's ship type yet. It counts as a ship. |
-| 2 | `structure` | The victim is a structure, such as a citadel. Customs offices and starbases are not in this row. |
+| 2 | `structure` | The victim is a structure: a citadel or other Upwell structure, a customs office, part of a starbase (POS), or a sovereignty structure. |
 | 3 | `gank` | The kill is labelled a suicide gank (`ganked`, as on zKillboard). |
 | 4 | `fleet` | 50 or more attackers. |
 | 5 | `other` | In highsec, the victim flew a typical gank ship: Catalyst, Thrasher or an Attack Battlecruiser. |
@@ -294,15 +321,15 @@ message. After every status but `200`, the systems you asked for are
 | Status | `error` | Meaning | What to do | Retry? |
 |---|---|---|---|---|
 | `200` | | An answer. | Check `coverage` and `known` before you use it. | |
-| `400` | `invalid request body` | Not valid JSON, an unknown field, something after the object, or an ID that does not fit in 32 bits. | Fix the request. | No |
-| `401` | `missing or invalid token` | The token is missing, wrong or revoked. | Stop polling and tell the operator. They need a new token. | No |
-| `403` | `this token cannot read kill activity` | The token was made without that permission. | Stop polling. Make a new token with Read kill activity ticked. | No |
-| `403` | `this account may not read kill activity` | The owner's permission is off. | Stop polling and tell the operator. The same token works again if an admin switches it back on. | After a person has acted |
-| `403` | `this account no longer has access` | The token's owner lost access to the server. | Stop polling and tell the operator. | After a person has acted |
+| `400` | `invalid request body` | Not valid JSON, an unknown field, a value of the wrong type (such as an ID in quotes or with a fraction), something after the object, or a number too big for 64 bits. | Fix the request. | No |
+| `401` | `missing or invalid token` | The token is missing, wrong or revoked. | Tell the operator: they need a new token. [Ask every 10 minutes at most](#after-401-or-403). | After a person has acted |
+| `403` | `this token cannot read kill activity` | The token was made without that permission. | Tell the operator: they need a new token, with Read kill activity ticked. Ask every 10 minutes at most. | After a person has acted |
+| `403` | `this account may not read kill activity` | The owner's permission is off. | Tell the operator. The same token works again if an admin switches it back on. Ask every 10 minutes at most. | After a person has acted |
+| `403` | `this account no longer has access` | The token's owner lost access to the server. | Tell the operator. Ask every 10 minutes at most. | After a person has acted |
 | `413` | `request body too large` | Over 8 KiB. | Send fewer systems. | No |
 | `415` | `content type must be application/json` | Wrong or missing `Content-Type`. | Fix the header. | No |
 | `422` | `systems must list 1 to 200 system IDs` | None, or more than 200. | Split the list. | No |
-| `422` | `system IDs must be positive` | An ID is 0 or below. | Drop that ID. | No |
+| `422` | `system IDs must be between 1 and 2147483647` | An ID is outside that range. | Drop that ID. | No |
 | `422` | `window_hours must be 168` | Another window. | Send `168` or leave it out. | No |
 | `429` | `too many requests; slow down` | Over the rate limit. | Wait `Retry-After` seconds. | Yes |
 | `500` | `failed to load kill activity` | A server or database error. | Wait 30 seconds. | Yes |
@@ -314,8 +341,15 @@ A proxy in front of the server can answer too, with `502`, `504` or `52x`, and
 the server itself with `404` or `405`. Those bodies may be HTML or plain text.
 `404` or `405` means the address or method is wrong, or the server is too old to
 have this API. A plain-text `403` that says `cross-origin request` means the
-call came from a browser: make it from your server. A `3xx` is an error: do not follow it, since that could send the
-token elsewhere.
+call came from a browser: make it from your server. A `3xx` is an error: do not
+follow it, since that could send the token elsewhere.
+
+### After 401 or 403
+
+Only a person can fix these. Tell the operator once, show every system as
+unknown, and ask again **at most once every 10 minutes**, so that the tool
+recovers by itself when an admin switches a permission back on. A revoked token
+never works again.
 
 ## Polling
 
@@ -327,8 +361,8 @@ token elsewhere.
 - **Keep each system's answer for 60 seconds.** Then ask only for systems whose
   answer is older than that, or that are new to you.
 - **Split lists over 200.** Send the parts one after another, not together.
-- **Rate limit:** for each token, 5 requests in quick succession, then 1 per second. One
-  request per second never hits it.
+- **Rate limit:** for each token, 5 requests in quick succession, then 1 per
+  second. One request per second never hits it.
 - **Time limit:** the server gives itself 4 seconds. Give up after 5.
 - **When a refresh fails, the systems in it are unknown at once.** Do not keep
   showing "quiet" from the answer before.
@@ -352,8 +386,8 @@ redirects.
 A complete client. It needs Go 1.21 or later and only the standard library. Save
 it as `killactivity/killactivity.go` in your module.
 
-It applies the rules on this page: `Quiet` is `true` only when every condition
-holds, and everything else is `Unknown`.
+It applies the rules on this page: `Quiet` only when every condition holds,
+`Active` or `AtLeast` when there are kills, and `Unknown` for everything else.
 
 ```go
 // Package killactivity reads kills by solar system from an eve-threat-server.
@@ -383,6 +417,7 @@ const (
 	pace       = time.Second     // from one request to the next
 	refreshAge = time.Minute     // a younger answer is not asked for again
 	freshFor   = 2 * time.Minute // an older answer says nothing
+	maxWait    = 24 * time.Hour  // however long the server asks to wait
 
 	maxAnswer = 4 << 20 // bytes read of an answer
 	maxError  = 4 << 10 // bytes read of an error
@@ -395,6 +430,7 @@ const (
 	Unknown State = iota // never show this as quiet or safe
 	Quiet                // no kills reported in the last 7 days
 	Active               // kills reported in the last 7 days
+	AtLeast              // the same, but more may be missing: say "at least"
 )
 
 // Answer is the server's answer.
@@ -487,21 +523,34 @@ type Entry struct {
 	asked time.Time // when the request was sent, on this machine's clock
 }
 
-// State says what may be said about the system now. Without a fresh, complete
-// and live answer that knows the system, it is Unknown.
+// State says what may be said about the system now. Without a fresh answer that
+// knows the system it is Unknown, and so is one without kills that is not
+// complete and live.
 func (e Entry) State() State {
+	covered := e.Coverage.Complete && e.Coverage.Live
 	switch {
-	case e.age() > freshFor || !e.Coverage.Complete || !e.Coverage.Live || !e.System.Known:
+	case e.age() > freshFor || !e.System.Known:
 		return Unknown
-	case e.System.LastKillAt == nil && e.System.Kills.Last7d == (Count{}):
+	case e.System.hasKills() && covered:
+		return Active
+	case e.System.hasKills():
+		return AtLeast
+	case covered:
 		return Quiet
 	default:
-		return Active
+		return Unknown
 	}
 }
 
+// hasKills reports whether anything in the entry speaks of a kill. Structures
+// are not in Kills.
+func (s System) hasKills() bool {
+	var none System
+	return s.LastKillAt != nil || s.Kills != none.Kills || s.Categories != none.Categories || len(s.RecentKills) > 0
+}
+
 // FreshFor is how long the entry can still be used. Send it along with
-// anything you pass on. It is negative once the entry is stale.
+// anything you pass on. It is not positive once the entry is stale.
 func (e Entry) FreshFor() time.Duration { return freshFor - e.age() }
 
 // age goes by both clocks: one can stop while the machine sleeps, the other can
@@ -554,20 +603,21 @@ func New(address, token string) (*Client, error) {
 	}, nil
 }
 
-// String keeps the token out of logs.
-func (c *Client) String() string { return "kill activity client" }
+// String and GoString keep the token out of logs, %#v included.
+func (c *Client) String() string   { return "kill activity client" }
+func (c *Client) GoString() string { return c.String() }
 
 // Quiet reports whether no kills were reported in the system in the last 7
-// days. False can also mean unknown: State tells which.
+// days. False can also mean active or unknown: State tells which.
 func (c *Client) Quiet(system int32) bool { return c.State(system) == Quiet }
 
 // State is what may be said about a system now.
 func (c *Client) State(system int32) State { return c.Get(system).State() }
 
 // Get returns the system's entry, for showing counts, or an empty one when
-// there is no fresh answer. Check its State first: while that is Unknown, kills
-// may be missing, so counts mean "at least" and zeros mean nothing. Do not
-// change the entry's slices.
+// there is no fresh answer. Check its State first: while that is AtLeast, more
+// kills may be missing, and while it is Unknown the numbers mean nothing. Do
+// not change the entry's slices.
 func (c *Client) Get(system int32) Entry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -579,14 +629,15 @@ func (c *Client) Get(system int32) Entry {
 
 // Update asks for the systems that have no answer younger than a minute. Call
 // it about every 15 seconds with every system you need, and again when a new one
-// appears. After an error, the systems it could not refresh are Unknown.
-// Calling again is the retry: until the server's Retry-After has passed, Update
-// returns an error without sending anything.
+// appears. After an error, ctx ending included, the systems it could not refresh
+// are Unknown. Calling again is the retry: until the server's Retry-After has
+// passed, Update returns an error without sending anything.
 func (c *Client) Update(ctx context.Context, systems []int32) error {
 	select {
 	case c.turn <- struct{}{}:
 		defer func() { <-c.turn }()
 	case <-ctx.Done():
+		c.forget(c.due(systems))
 		return ctx.Err()
 	}
 	due := c.due(systems)
@@ -692,39 +743,85 @@ func (c *Client) send(req *http.Request, systems []int32) (Answer, time.Duration
 	if err != nil {
 		return Answer{}, wait, fmt.Errorf("kill activity: %w", err)
 	}
-	var answer Answer
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		return Answer{}, wait, fmt.Errorf("kill activity: unreadable answer: %w", err)
-	}
-	got := map[int32]bool{}
-	for _, s := range answer.Systems {
-		got[s.SystemID] = true
-	}
-	for _, id := range systems {
-		if !got[id] || answer.WindowHours != windowHours {
-			return Answer{}, wait, errors.New("kill activity: not the answer to this request")
-		}
+	answer, err := readAnswer(raw, systems)
+	if err != nil {
+		return Answer{}, wait, fmt.Errorf("kill activity: unusable answer: %w", err)
 	}
 	return answer, 0, nil
 }
 
-// retryAfter is how long to wait after an error status.
+// readAnswer decodes the answer to a request for the systems. A field left out
+// would decode as false, zero or nothing, and could pass for "quiet", so an
+// answer that lacks one that matters, or is not about exactly these systems, is
+// refused whole.
+func readAnswer(raw []byte, systems []int32) (Answer, error) {
+	var has struct {
+		Coverage struct {
+			Complete *bool `json:"complete"`
+			Live     *bool `json:"live"`
+		} `json:"coverage"`
+		Systems []struct {
+			SystemID *int32 `json:"system_id"`
+			Known    *bool  `json:"known"`
+			Kills    struct {
+				Last7d struct {
+					Ships *int `json:"ships"`
+					Pods  *int `json:"pods"`
+				} `json:"last_7d"`
+			} `json:"kills"`
+			Categories  map[string]int    `json:"categories"`
+			LastKillAt  json.RawMessage   `json:"last_kill_at"` // null is an answer, nothing is not
+			RecentKills []json.RawMessage `json:"recent_kills"`
+		} `json:"systems"`
+	}
+	var answer Answer
+	if err := errors.Join(json.Unmarshal(raw, &has), json.Unmarshal(raw, &answer)); err != nil {
+		return Answer{}, err
+	}
+	if has.Coverage.Complete == nil || has.Coverage.Live == nil || answer.WindowHours != windowHours {
+		return Answer{}, errors.New("a field is missing")
+	}
+	asked := map[int32]bool{}
+	for _, id := range systems {
+		asked[id] = true
+	}
+	for _, s := range has.Systems {
+		if s.SystemID == nil || s.Known == nil || s.Kills.Last7d.Ships == nil || s.Kills.Last7d.Pods == nil ||
+			s.Categories == nil || s.LastKillAt == nil || s.RecentKills == nil {
+			return Answer{}, errors.New("a field is missing")
+		}
+		if !asked[*s.SystemID] {
+			return Answer{}, errors.New("a system is repeated or was not asked for")
+		}
+		delete(asked, *s.SystemID)
+	}
+	if len(asked) > 0 {
+		return Answer{}, errors.New("a system is missing")
+	}
+	return answer, nil
+}
+
+// retryAfter is how long to wait after an error status: what the server asks,
+// up to maxWait.
 func retryAfter(resp *http.Response) time.Duration {
 	header := resp.Header.Get("Retry-After")
-	if secs, err := strconv.Atoi(header); err == nil && secs > 0 {
-		return time.Duration(min(secs, 24*60*60)) * time.Second
+	// A number too big to parse comes back as the biggest there is.
+	if secs, err := strconv.ParseInt(header, 10, 64); (err == nil || errors.Is(err, strconv.ErrRange)) && secs > 0 {
+		return time.Duration(min(secs, int64(maxWait/time.Second))) * time.Second
 	}
 	if at, err := http.ParseTime(header); err == nil && time.Until(at) > 0 {
-		return time.Until(at)
+		return min(time.Until(at), maxWait)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 		return 30 * time.Second
 	}
-	return 10 * time.Minute // the token, address or request is wrong: waiting alone will not help
+	return 10 * time.Minute // the token, address or request is wrong: a person has to act
 }
 ```
 
-Using it, with your own `chainSystems`, `alertOperator` and `show`:
+Using it, with your own `chainSystems`, `alertOperator` and `show`. `show` gets
+the time a text may stay up, and must change it to "unknown" by itself when that
+has passed. Otherwise a loop that hangs leaves "no kills" on the screen.
 
 ```go
 client, err := killactivity.New(os.Getenv("ETS_ACTIVITY_URL"), os.Getenv("ETS_ACTIVITY_TOKEN"))
@@ -742,15 +839,18 @@ for {
 	}
 	for _, id := range systems {
 		entry := client.Get(id)
+		s, left := entry.System, entry.FreshFor()
+		counts := fmt.Sprintf("%d ships, %d pods, %d structures",
+			s.Kills.Last7d.Ships, s.Kills.Last7d.Pods, s.Categories.Structure)
 		switch entry.State() {
 		case killactivity.Quiet:
-			show(id, "no kills reported in 7 days")
+			show(id, "no kills reported in 7 days", left)
 		case killactivity.Active:
-			s := entry.System
-			show(id, fmt.Sprintf("in 7 days: %d ships, %d pods, %d structures",
-				s.Kills.Last7d.Ships, s.Kills.Last7d.Pods, s.Categories.Structure))
+			show(id, "in 7 days: "+counts, left)
+		case killactivity.AtLeast:
+			show(id, "in 7 days, at least: "+counts+" (some may be missing)", left)
 		default:
-			show(id, "unknown")
+			show(id, "unknown", 0)
 		}
 	}
 	select {
@@ -763,11 +863,11 @@ for {
 
 - Call `Update` every 15 seconds. It sends only what is due, so each system is
   asked for about once a minute.
-- After `401` or `403` the client sends nothing for 10 minutes. A new token needs
-  a new client.
-- `State` can change from `Quiet` to `Unknown` just because time passed. Ask it
-  each time you show or say something. When you must pass a result on, send
-  `entry.FreshFor()` with it.
+- After `401` or `403` the client sends nothing for 10 minutes, then tries once
+  more. A new token needs a new client.
+- `State` can change to `Unknown` just because time passed. Ask it each time you
+  show or say something. When you must pass a result on, send `entry.FreshFor()`
+  with it.
 
 ## Changes from the Scanning Buddy proposal
 
@@ -792,34 +892,45 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
    token there as two settings. Do not write a real token into code, tests or
    documentation.
 3. If the tool is in Go, copy the client above. Otherwise write one that does
-   the same: 5-second timeout, no redirects, capped bodies, one request at a
-   time, one second between requests, `Retry-After`, 60-second cache, 2-minute
-   freshness.
+   the same: 5-second timeout, no redirects, capped bodies,
+   [every answer checked](#check-every-answer), one request at a time, one second
+   between requests, `Retry-After`, 60-second cache, 2-minute freshness.
 4. Poll from one place on the server, for all users together.
-5. Give the user interface three states: quiet, active and unknown. Make unknown
-   look different from quiet. Voice callouts say nothing, or "unknown", never
-   "quiet".
+5. Give the user interface four states: quiet, active, active with "at least",
+   and unknown. Make unknown look different from quiet. For an unknown system,
+   voice callouts say nothing, or "unknown", never "quiet".
 6. Send each state to browsers with the number of seconds it stays fresh, so that
    an open page falls back to unknown when updates stop.
-7. Tell the operator on `401` and `403`.
+7. On `401` and `403`, tell the operator once and ask again every 10 minutes at
+   most.
 8. Test against a fake server on `127.0.0.1`, never the real one:
 
 | Case | The fake server sends | Expect |
 |---|---|---|
 | Complete and quiet | the example above, second system | quiet |
 | Complete with kills | the example above, first system | active |
-| Incomplete | `complete: false`, `live: true`, no kills | unknown |
-| Not live | `complete: false`, `live: false`, no kills | unknown |
-| Unknown system | `known: false`, `complete: true` | unknown |
+| Incomplete, no kills | `complete: false`, `live: true`, second system | unknown |
+| Not live, no kills | `complete: false`, `live: false`, second system | unknown |
+| Incomplete, with kills | `complete: false`, `live: true`, first system | active, at least 3 ships and 1 pod |
+| Not live, with kills | `complete: false`, `live: false`, first system | active, at least 3 ships and 1 pod |
+| Unknown system | `known: false`, `complete: true`, with and without kills | unknown |
+| Only a structure destroyed | `last_kill_at` set, `categories.structure: 1`, `kills` all 0 | active |
+| Contradiction | the second system, but one category is 1, or `recent_kills` has an entry | not quiet |
 | Stale | a quiet answer, then 2 minutes without a new one | unknown |
-| `401` | `{"error": "missing or invalid token"}` | unknown, operator told, polling stops |
-| `403` | `{"error": "this account may not read kill activity"}` | unknown, operator told, polling stops |
+| `401` | `{"error": "missing or invalid token"}` | unknown, operator told once, nothing sent for 10 minutes |
+| `403` | `{"error": "this account may not read kill activity"}` | unknown, operator told once, nothing sent for 10 minutes |
 | `429` | `Retry-After: 1` | unknown, nothing sent for 1 second, then it recovers |
 | `503` | `Retry-After: 5` | unknown, nothing sent for 5 seconds, then it recovers |
+| Far `Retry-After` | `503` with `99999999999999999999`, or a date years away | unknown, nothing sent for a day |
 | Timeout | no answer for 6 seconds | unknown after 5 seconds |
-| Broken answer | `200` with HTML, cut-off JSON, or a system missing | unknown |
+| Broken answer | `200` with HTML or cut-off JSON | unknown |
+| Missing field | a quiet answer without `complete`, `live`, `known`, `last_kill_at`, `last_7d`, its `ships` or `pods`, `categories` or `recent_kills`: one at a time | unknown |
+| System missing | two asked for, one in the answer | both unknown |
+| System twice | the first system, then the same ID again without kills | unknown, not quiet |
+| System not asked for | the systems asked for and one more | all unknown |
 | Redirect | `302` to another host | unknown, and the other host gets no request |
 | Over 200 systems | an answer for each request | 450 systems make 3 requests, never two at once |
+| No more updates | a quiet answer, then your update loop hangs | the page shows unknown after 2 minutes |
 | Failure after quiet | a quiet answer, then `503` on the refresh | unknown at once |
 
 9. Search the tool's logs and web pages for the token. It must not be there.

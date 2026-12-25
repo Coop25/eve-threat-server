@@ -246,10 +246,21 @@ of disk. Your hardware and database will differ. The health check's
 keep your own copy of that file, change it there too. If the tunnel did not
 start, run `docker compose up -d` again.
 
-**Speed:** on that same test database, an answer for the 200 busiest systems took
-0.5 to 0.7 seconds. With nothing cached, right after the host restarts, it took
-5.5 to 6.1 seconds. That is over the 4-second limit, so such requests get a `503`
-that tells the tool to try again, until the database has warmed up.
+- **Don't update during the nightly [backup](#backups)** (03:00 UTC unless you
+  changed it). The update waits until the dump has finished, and the site is down
+  all that time.
+- **If the index build fails**, for example because the disk is full, the app
+  restarts and tries again. Free some space, or go back: the previous version
+  still starts on this database.
+
+**Speed:** measured on a Postgres limited to 2 CPUs and 4 GB, with 4.6 million
+generated kills. An answer for the 200 busiest systems, about 40,000 kills, took
+0.8 seconds, also with two at once, and 0.9 to 1.0 right after Postgres
+restarted. With two such reads running all the time, looking up the kills of 200
+capsuleers took 0.75 seconds instead of 0.5. With nothing cached, as after the
+host restarts, an answer needs 9 to 10 seconds. That is over the 4-second limit,
+so the first requests get a `503` that tells the tool to try again. In the test
+the third try worked.
 
 **Rolling back:** versions before this feature refuse tokens made without Send
 scans. They ignore what a token may do, so a token with both permissions can

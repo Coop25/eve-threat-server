@@ -2,7 +2,8 @@
 
 Date: 2026-12-25
 Status: approved in conversation, then revised after a review by Claude and Codex
-(see Review). The owner chose one token per group, and
+(see Review), and corrected after the final review (see Changes after the final
+review). The owner chose one token per group, and
 token permissions picked on the Profile page behind an admin-granted permission.
 Source: "Kill data for Scanning Buddy: a proposal for eve-threat-server" (2026-12-24)
 
@@ -66,7 +67,7 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
 `POST /api/v1/systems/activity`, `Authorization: Bearer <token>`, body
 `{"systems": [31000123, 30002813], "window_hours": 168}`.
 
-- 1 to 200 systems, counted before duplicates are merged, each a positive ID.
+- 1 to 200 systems, counted before duplicates are merged, each from 1 to 2147483647.
   `window_hours` may be left out; any value other than 168 is refused. Body at most
   8 KiB, one JSON object and nothing after it.
 
@@ -75,14 +76,17 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
  "coverage": {"complete": true, "live": true, "caught_up_at": "2026-12-23T19:58:30Z"},
  "systems": [{
    "system_id": 31000123, "known": true,
-   "kills": {"last_1h": {"ships": 1, "pods": 0}, "last_24h": {"ships": 3, "pods": 2}, "last_7d": {"ships": 5, "pods": 2}},
-   "categories": {"hunter": 3, "pve_victim": 1, "fleet": 0, "gank": 0, "structure": 0, "other": 1, "unclassified": 0},
-   "gang_sizes": {"solo": 2, "small": 3, "medium": 0, "large": 0},
-   "last_kill_at": "2026-12-23T18:00:00Z",
-   "kills_by_hour": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 0, 0],
-   "top_attacker_ships": [{"kind": "ship_group", "id": 834, "name": "Stealth Bomber", "count": 3}],
-   "recent_kills": [{"killmail_id": 1, "at": "2026-12-23T18:00:00Z", "victim_ship_type_id": 11192,
-     "victim_ship_name": "Buzzard", "attacker_count": 2, "attacker_corp_id": 1, "attacker_alliance_id": 0, "category": "hunter"}]
+   "kills": {"last_1h": {"ships": 1, "pods": 0}, "last_24h": {"ships": 2, "pods": 1}, "last_7d": {"ships": 2, "pods": 1}},
+   "categories": {"hunter": 1, "pve_victim": 1, "fleet": 0, "gank": 0, "structure": 0, "other": 0, "unclassified": 0},
+   "gang_sizes": {"solo": 1, "small": 1, "medium": 0, "large": 0},
+   "last_kill_at": "2026-12-23T19:30:00Z",
+   "kills_by_hour": [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+   "top_attacker_ships": [{"kind": "ship_group", "id": 834, "name": "Stealth Bomber", "count": 2}],
+   "recent_kills": [
+     {"killmail_id": 2, "at": "2026-12-23T19:30:00Z", "victim_ship_type_id": 11192, "victim_ship_name": "Buzzard",
+      "attacker_count": 2, "attacker_corp_id": 1, "attacker_alliance_id": 0, "category": "hunter"},
+     {"killmail_id": 1, "at": "2026-12-23T08:05:00Z", "victim_ship_type_id": 17480, "victim_ship_name": "Procurer",
+      "attacker_count": 1, "attacker_corp_id": 1, "attacker_alliance_id": 0, "category": "pve_victim"}]
  }]}
 ```
 
@@ -102,7 +106,9 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
   `live` is false.
 - `coverage.live` is true when the live feed was at its head in the last 5 minutes
   (it is stamped about every 3) and is neither off nor banned. `caught_up_at` is
-  that moment, or null: kills after it may not be here yet.
+  that moment, or null: kills after it may not be here yet. A 404 on the next feed
+  file means the head only within 15 minutes of the last kill. After that the
+  feed's sequence pointer has to agree, on every stamp.
 - Kills, system data and coverage are read in one database snapshot, so a backfill
   finishing halfway cannot make an empty answer look complete.
 - Coverage is about the kills zKillboard published. It never means a system is safe.
@@ -113,7 +119,9 @@ lists are.
 
 1. `unclassified`: the victim's ship type is not in the static data yet. It counts
    as a ship, so an unknown kill is never hidden
-2. `structure`: the victim is a structure
+2. `structure`: the victim is in EVE category 65 (Structure), 46 (Orbitals: customs
+   offices), 23 (Starbase) or 40 (Sovereignty Structures). Other pages keep their
+   own rule, category 65 only
 3. `gank`: labelled `ganked`
 4. `fleet`: 50+ attackers
 5. `other`: highsec, and the victim flew a gank ship (anti-ganking)
@@ -130,9 +138,9 @@ Attacker counts here are the killmail's own, not the gang labels.
 | 401 | token missing, wrong or revoked |
 | 403 | the owner lost access, or the token or its owner may not read kills |
 | 413 / 415 / 400 | body too large / not JSON content type / malformed |
-| 422 | no systems, more than 200, an ID that is not positive, or another window |
+| 422 | no systems, more than 200, an ID outside 1 to 2147483647, or another window |
 | 429 | over the rate limit, with `Retry-After` |
-| 503 | took over 4 seconds, or the static data has not loaded yet, with `Retry-After: 5`; or the token check failed |
+| 503 | took over 4 seconds, or Postgres stopped the query at its own 4-second limit, or the static data has not loaded yet, with `Retry-After: 5`; or the token check failed |
 | 500 | database error. A failed coverage check is an error, never "complete" |
 
 A read-only token sent to `POST /api/v1/scans` gets 403.
@@ -147,6 +155,10 @@ A read-only token sent to `POST /api/v1/scans` gets 403.
   the scan limit.
 - At most 2 of these queries at once, and 1 per owner, so one group cannot hold
   both. The 4 seconds cover reading the body, waiting and the query.
+- Postgres stops each statement after 4 seconds too, in case the cancel request
+  does not reach it. The query uses no parallel workers, so one read takes one CPU.
+- The connection pool has at least 8 connections, unless the database URL sets
+  `pool_max_conns`, so two reads never hold more than a quarter of it.
 - Database only: a request never causes a zKillboard or ESI call.
 - No cross-origin exemption: a server sends no `Origin`, and browsers stay out.
 
@@ -166,6 +178,10 @@ polling could see an old kill change category. It does not say who scanned or wh
 - **Not say "quiet" when `coverage.complete` is false, or claim nothing is
   happening now when `coverage.live` is false.** The same goes for a system with
   `known` false, and for a failed or old answer. Required before we give them a token.
+- **Not hide kills it knows of.** A fresh answer with kills for a known system that
+  is incomplete or not live is shown as "active, at least N".
+- Refuse an answer with a field missing, or with a system missing, repeated or not
+  asked for: read carelessly, each of those can look like "quiet".
 - Expect fleet to mean 50+, and quiet systems to be listed.
 - Keep the token on their server, and follow `Retry-After`.
 
@@ -175,6 +191,27 @@ polling could see an old kill change category. It does not say who scanned or wh
 their Claude, must be able to integrate from that one page without reading this
 repository or asking us. A test decodes its example answer, so it cannot drift from
 the code. The Profile page links to it beside the address.
+
+## Changes after the final review
+
+Decided on 2026-12-25, after a review of the whole branch:
+
+- **Structures** are four EVE categories here, not only 65. Customs offices,
+  starbases and sovereignty structures were counted as ships before.
+- **System IDs** too big for 32 bits get 422, like those below 1, instead of 400.
+- **Load** is bounded in Postgres too. Measured with 2 CPUs, 4 GB, 4.6 million kills
+  and realistic fleets: 0.8 s warm for the 200 busiest systems, alone or two at
+  once. Parallel workers saved nothing measurable, and when forced they slowed
+  scans more, so they are off. With nothing cached a read takes 9 to 10 s, and the
+  third try succeeds.
+- **`live` after 15 quiet minutes** needs the sequence pointer. Before, any 404 for
+  up to 24 hours counted as the head, so a skipped file would have read as live.
+  Two costs. The pointer may be read once in 5 minutes, so in a quiet spell a stamp
+  comes about every 5 minutes and `live` can be false for a moment before each. And
+  the pointer moves about every 51 kills, so a skipped file goes unnoticed until
+  then.
+- **"At least N"**: the first guide hid known kills when coverage was incomplete.
+- The example answer contradicted itself and is corrected.
 
 ## Review
 
