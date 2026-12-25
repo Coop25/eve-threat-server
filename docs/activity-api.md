@@ -403,6 +403,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -508,13 +509,29 @@ type RecentKill struct {
 }
 
 // Error is any status but 200. On 401 and 403 a person has to act.
+//
+// Message is whatever answered: a proxy could repeat the request in it, token
+// included. So Error leaves it out. Do not log it.
 type Error struct {
 	Status  int
 	Message string // may be empty
 }
 
-func (e *Error) Error() string {
-	return fmt.Sprintf("kill activity: status %d %q", e.Status, e.Message)
+func (e *Error) Error() string { return fmt.Sprintf("kill activity: status %d", e.Status) }
+
+// These say what went wrong without the cause, which can quote what was
+// received. To find the cause, send the request with curl.
+var (
+	errTimeout  = errors.New("kill activity: no answer in time")
+	errNoAnswer = errors.New("kill activity: could not connect, or the answer broke off")
+)
+
+func transportError(err error) error {
+	var e net.Error
+	if errors.As(err, &e) && e.Timeout() {
+		return errTimeout
+	}
+	return errNoAnswer
 }
 
 // Entry is what the client holds on one system.
@@ -730,7 +747,7 @@ func (c *Client) send(req *http.Request, systems []int32) (Answer, time.Duration
 	const wait = 5 * time.Second
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Answer{}, wait, fmt.Errorf("kill activity: %w", err)
+		return Answer{}, wait, transportError(err)
 	}
 	defer resp.Body.Close()
 
@@ -746,7 +763,7 @@ func (c *Client) send(req *http.Request, systems []int32) (Answer, time.Duration
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
-		return Answer{}, wait, fmt.Errorf("kill activity: %w", err)
+		return Answer{}, wait, transportError(err)
 	}
 	answer, err := readAnswer(raw, systems)
 	if err != nil {
@@ -782,8 +799,8 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 		} `json:"systems"`
 	}
 	var answer Answer
-	if err := errors.Join(json.Unmarshal(raw, &has), json.Unmarshal(raw, &answer)); err != nil {
-		return Answer{}, err
+	if json.Unmarshal(raw, &has) != nil || json.Unmarshal(raw, &answer) != nil {
+		return Answer{}, errors.New("not the JSON expected") // the cause can quote the answer
 	}
 	lacks := func(c counts, keys ...string) bool {
 		return slices.ContainsFunc(keys, func(key string) bool { return c[key] == nil })
@@ -844,7 +861,7 @@ if err != nil {
 for {
 	systems := chainSystems()
 	if err := client.Update(ctx, systems); err != nil {
-		log.Print(err) // holds no token and no system IDs
+		log.Print(err) // never holds anything the other side sent
 		var e *killactivity.Error
 		if errors.As(err, &e) && (e.Status == 401 || e.Status == 403) {
 			alertOperator(e) // comes back every round: tell them once
@@ -930,6 +947,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Only a structure destroyed | `last_kill_at` set, `categories.structure: 1`, `kills` all 0 | active |
 | Contradiction | the second system, but one category, gang size or hour is 1, or `recent_kills` or `top_attacker_ships` has an entry | not quiet |
 | Stale | a quiet answer, then 2 minutes without a new one | unknown |
+| Echo | `502` whose `error` repeats the `Authorization` header | unknown, and the token is not in the log |
 | `401` | `{"error": "missing or invalid token"}` | unknown, operator told once, nothing sent for 10 minutes |
 | `403` | `{"error": "this account may not read kill activity"}` | unknown, operator told once, nothing sent for 10 minutes |
 | `429` | `Retry-After: 1` | unknown, nothing sent for 1 second, then it recovers |
