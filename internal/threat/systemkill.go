@@ -10,15 +10,16 @@ type SystemKill struct {
 }
 
 // SystemKillCategory is the category of a whole kill, the first that applies:
-// "unclassified" (victim type not in the static data), "structure", "gank",
-// "fleet", "other" (anti-ganking), "pve_victim", "hunter" or "other". The
-// ExplainKills categories judge one capsuleer's part in a kill, so they do not
-// fit here. Attacker counts are the killmail's own, not the gang labels.
+// "unclassified" (victim type not in the static data), "structure"
+// (IsAnyStructure), "gank", "fleet", "other" (anti-ganking), "pve_victim",
+// "hunter" or "other". The ExplainKills categories judge one capsuleer's part
+// in a kill, so they do not fit here. Attacker counts are the killmail's own,
+// not the gang labels.
 func SystemKillCategory(k SystemKill) string {
 	switch {
 	case k.VictimCategory == 0:
 		return "unclassified"
-	case k.VictimCategory == StructureCategory:
+	case IsAnyStructure(k.VictimCategory):
 		return "structure"
 	case k.Ganked:
 		return "gank"

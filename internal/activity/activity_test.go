@@ -102,6 +102,62 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+// Every fact a kill's category depends on has to reach SystemKillCategory: each
+// kill here changes category, or gang size, when one of them is lost, wrong or
+// swapped with another.
+func TestSummarizeCategories(t *testing.T) {
+	const highsec, lowsec, wormhole = int32(30000142), int32(30002813), int32(31000005)
+	const barge, stealthBomber = int32(463), int32(834)
+	security := map[int32]float64{highsec: 0.9, lowsec: 0.3, wormhole: -0.99}
+	ship := Count{Ships: 1}
+	hunted := func(k *store.ActivityKill) { k.AttackerGroups = []int32{25, stealthBomber} }
+	catalyst := func(k *store.ActivityKill) {
+		k.VictimShipType, k.VictimShipGroup = 16240, 420
+		hunted(k)
+	}
+	victim := func(category int32) func(*store.ActivityKill) {
+		return func(k *store.ActivityKill) { k.VictimCategory = category }
+	}
+	for _, c := range []struct {
+		name                  string
+		system                int32
+		attackers, capsuleers int
+		change                func(*store.ActivityKill)
+		want                  Categories
+		gang                  GangSizes
+		count                 Count
+	}{
+		{"gank", highsec, 3, 2, func(k *store.ActivityKill) { k.Ganked = true }, Categories{Gank: 1}, GangSizes{Small: 1}, ship},
+		{"fleet of 50, 5 of them capsuleers", lowsec, 50, 5, nil, Categories{Fleet: 1}, GangSizes{Small: 1}, ship},
+		{"49 attackers", lowsec, 49, 48, nil, Categories{Other: 1}, GangSizes{Large: 1}, ship},
+		{"gank ship in highsec", highsec, 2, 1, catalyst, Categories{Other: 1}, GangSizes{Solo: 1}, ship},
+		{"gank ship in lowsec", lowsec, 2, 1, catalyst, Categories{Hunter: 1}, GangSizes{Solo: 1}, ship},
+		{"barge killed by 9", wormhole, 9, 1, func(k *store.ActivityKill) { k.VictimShipGroup = barge }, Categories{PvEVictim: 1}, GangSizes{Solo: 1}, ship},
+		{"barge killed by 10, 9 of them capsuleers", wormhole, 10, 9, func(k *store.ActivityKill) { k.VictimShipGroup = barge }, Categories{Other: 1}, GangSizes{Medium: 1}, ship},
+		{"hunter", wormhole, 2, 2, hunted, Categories{Hunter: 1}, GangSizes{Small: 1}, ship},
+		{"citadel", lowsec, 60, 60, victim(threat.StructureCategory), Categories{Structure: 1}, GangSizes{Large: 1}, Count{}},
+		{"customs office", lowsec, 60, 60, victim(threat.OrbitalCategory), Categories{Structure: 1}, GangSizes{Large: 1}, Count{}},
+		{"starbase", lowsec, 6, 6, victim(threat.StarbaseCategory), Categories{Structure: 1}, GangSizes{Medium: 1}, Count{}},
+		{"sovereignty structure", lowsec, 6, 6, victim(threat.SovereigntyCategory), Categories{Structure: 1}, GangSizes{Medium: 1}, Count{}},
+		{"unknown type", highsec, 60, 1, func(k *store.ActivityKill) { k.VictimShipGroup, k.VictimCategory, k.Ganked = 0, 0, true },
+			Categories{Unclassified: 1}, GangSizes{Solo: 1}, ship},
+		{"other", lowsec, 1, 1, nil, Categories{Other: 1}, GangSizes{Solo: 1}, ship},
+	} {
+		k := kill(1, c.system, time.Hour)
+		k.AttackerCount, k.Capsuleers = c.attackers, c.capsuleers
+		if c.change != nil {
+			c.change(&k)
+		}
+		got := Summarize(store.ActivitySnapshot{Kills: []store.ActivityKill{k}, Security: security}, []int32{c.system}, now)[0]
+		if got.Categories != c.want || got.GangSizes != c.gang {
+			t.Errorf("%s: %+v %+v, want %+v %+v", c.name, got.Categories, got.GangSizes, c.want, c.gang)
+		}
+		if n := got.Kills.Last7d; n != c.count {
+			t.Errorf("%s: counted as %+v", c.name, n)
+		}
+	}
+}
+
 func TestSummarizeEdges(t *testing.T) {
 	const sys = int32(30000142)
 	// Exactly on a boundary is inside it; slightly ahead of now is now.

@@ -23,6 +23,9 @@ func TestSystemKillCategory(t *testing.T) {
 		want string
 	}{
 		{"structure killed by 60", with(ship(1657, 60), func(k *SystemKill) { k.VictimCategory, k.Ganked = StructureCategory, true }), "structure"},
+		{"customs office killed by 60", with(ship(1025, 60), func(k *SystemKill) { k.VictimCategory = OrbitalCategory }), "structure"},
+		{"starbase", with(ship(365, 5), func(k *SystemKill) { k.VictimCategory, k.HunterHull = StarbaseCategory, true }), "structure"},
+		{"sovereignty structure", with(ship(1012, 5), func(k *SystemKill) { k.VictimCategory = SovereigntyCategory }), "structure"},
 		{"ganked freighter", with(ship(freighter, 60), ganked), "gank"},
 		{"barge killed by 60", ship(barge, 60), "fleet"},
 		{"50 attackers", ship(frigate, 50), "fleet"},

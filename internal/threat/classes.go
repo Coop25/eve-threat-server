@@ -25,11 +25,30 @@ const (
 	ShipCategory = 6
 	// StructureCategory is the Structure category.
 	StructureCategory = 65
+	// OrbitalCategory is the Orbitals category: customs offices.
+	OrbitalCategory = 46
+	// StarbaseCategory is the Starbase category: control towers and what
+	// stands around them.
+	StarbaseCategory = 23
+	// SovereigntyCategory is the Sovereignty Structures category.
+	SovereigntyCategory = 40
 	// DeployableCategory is the Deployable category.
 	DeployableCategory = 22
 	// CapsuleGroup is Capsule: a pod, every variant included.
 	CapsuleGroup = 29
 )
+
+// IsAnyStructure reports whether a victim of the category is a structure of
+// any kind: a citadel, customs office, starbase or sovereignty structure. The
+// score and the breakdown only know StructureCategory; this is for the kill
+// activity API.
+func IsAnyStructure(categoryID int32) bool {
+	switch categoryID {
+	case StructureCategory, OrbitalCategory, StarbaseCategory, SovereigntyCategory:
+		return true
+	}
+	return false
+}
 
 // IsNPCCorp reports whether a corporation ID is an NPC corporation
 // (1000000-1999999): the starter and school corps every new capsuleer joins,

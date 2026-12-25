@@ -162,7 +162,7 @@ func (c *Count) add(pod bool, victimCategory int32) {
 	switch {
 	case pod:
 		c.Pods++
-	case victimCategory != threat.StructureCategory:
+	case !threat.IsAnyStructure(victimCategory):
 		c.Ships++
 	}
 }
