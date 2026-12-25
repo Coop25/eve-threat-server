@@ -10,6 +10,7 @@ import (
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var activityTypes = []StaticType{
@@ -242,6 +243,43 @@ func TestSystemActivityDuringStaticReload(t *testing.T) {
 		}, nil)
 	if _, known := got.Security[30000142]; !known || len(got.Kills) != 1 || got.Kills[0].VictimShipGroup != 25 {
 		t.Fatalf("read during a static reload: %+v", got)
+	}
+}
+
+// Postgres itself stops a read that takes too long, even one waiting for a
+// lock, and the connection goes back without the limit.
+func TestSystemActivityStatementTimeout(t *testing.T) {
+	s := NewTestStore(t)
+	s.activityTimeout = 100 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	now := time.Now()
+	if err := s.ReplaceStatic(ctx, "b1", activitySystems, nil, nil, activityTypes); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"ship_types", "ingest_gaps"} {
+		tx, err := s.Pool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `LOCK TABLE `+table+` IN ACCESS EXCLUSIVE MODE`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.SystemActivity(ctx, []int32{30000142}, now.AddDate(0, 0, -7), now)
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "57014" || !reflect.DeepEqual(got, ActivitySnapshot{}) {
+			t.Fatalf("%s locked: got %+v, err %v; want an empty snapshot and SQLSTATE 57014", table, got, err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range s.Pool().AcquireAllIdle(ctx) {
+		var timeout string
+		if err := c.QueryRow(ctx, `SHOW statement_timeout`).Scan(&timeout); err != nil || timeout != "0" {
+			t.Errorf("statement_timeout left on a connection: %q, %v", timeout, err)
+		}
+		c.Release()
 	}
 }
 

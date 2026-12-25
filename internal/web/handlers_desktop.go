@@ -44,11 +44,15 @@ type TokenStore interface {
 
 // tokenLimiter is a bounded set of per-token buckets kept in memory.
 type tokenLimiter struct {
+	rate, burst float64 // requests per second, and at once
+
 	mu      sync.Mutex
 	buckets map[string]*rateBucket
 }
 
-func newTokenLimiter() *tokenLimiter { return &tokenLimiter{buckets: map[string]*rateBucket{}} }
+func newTokenLimiter(rate, burst float64) *tokenLimiter {
+	return &tokenLimiter{rate: rate, burst: burst, buckets: map[string]*rateBucket{}}
+}
 
 // allow takes a token from the bucket; when empty it reports how long until
 // the next one.
@@ -60,13 +64,13 @@ func (l *tokenLimiter) allow(key string, now time.Time) (bool, time.Duration) {
 		if len(l.buckets) >= tokenBucketMax {
 			l.evictLocked(now)
 		}
-		l.buckets[key] = &rateBucket{tokens: desktopBurst - 1, lastSeen: now}
+		l.buckets[key] = &rateBucket{tokens: l.burst - 1, lastSeen: now}
 		return true, 0
 	}
-	b.tokens = min(desktopBurst, b.tokens+max(0, now.Sub(b.lastSeen).Seconds())*desktopRate)
+	b.tokens = min(l.burst, b.tokens+max(0, now.Sub(b.lastSeen).Seconds())*l.rate)
 	b.lastSeen = now
 	if b.tokens < 1 {
-		return false, time.Duration((1 - b.tokens) / desktopRate * float64(time.Second))
+		return false, time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
 	}
 	b.tokens--
 	return true, 0

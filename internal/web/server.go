@@ -185,8 +185,8 @@ func NewServer(deps Deps) *Server {
 	}
 	// tokenLimit holds the scan rate buckets: per desktop token and per
 	// user for the paste box (keys "user:<id>").
-	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter(), history: newHistoryCache(),
-		activityLimit: newTokenLimiter(), activityGate: newActivityGate(), activityTimeout: activityTimeLimit}
+	s := &Server{deps: deps, mux: http.NewServeMux(), tokenLimit: newTokenLimiter(desktopRate, desktopBurst), history: newHistoryCache(),
+		activityLimit: newTokenLimiter(activityRate, activityBurst), activityGate: newActivityGate(), activityTimeout: activityTimeLimit}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	if deps.Users != nil {
 		s.auth = newAuthService(deps.Auth, deps.Users)

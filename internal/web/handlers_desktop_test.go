@@ -395,7 +395,7 @@ func TestDesktopIgnoresCrossOriginCheck(t *testing.T) {
 }
 
 func TestTokenLimiterBounded(t *testing.T) {
-	l := newTokenLimiter()
+	l := newTokenLimiter(1, 5)
 	now := testNow
 	for i := range tokenBucketMax + 50 {
 		l.allow(string(rune('a'+i%26))+strings.Repeat("k", i/26), now)

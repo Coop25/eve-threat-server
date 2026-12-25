@@ -25,9 +25,15 @@ const (
 
 	// activityTimeLimit covers reading the body, waiting for a turn and the
 	// query together.
-	activityTimeLimit = 4 * time.Second
+	activityTimeLimit = store.ActivityTimeout
+	// queryCanceled is the SQLSTATE of a statement Postgres stopped, as it
+	// does at its own time limit.
+	queryCanceled = "57014"
 	// activityReads is how many reads may query the database at once.
 	activityReads = 2
+
+	activityRate  = 1.0 // reads per second per token; docs/activity-api.md promises both
+	activityBurst = 5.0
 
 	// activityLiveWithin is how lately the live feed must have been at its
 	// head to count as live. It is stamped about every 3 minutes.
@@ -139,7 +145,12 @@ func (s *Server) handleSystemActivity(w http.ResponseWriter, r *http.Request) {
 	case activityEnded(w, r, deadline):
 		return
 	default:
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		if ok && pgErr.Code == queryCanceled {
+			writeUnavailable(w, "took too long; try again")
+			return
+		}
+		if ok {
 			log.Printf("system activity: database error %s", pgErr.Code)
 		} else {
 			log.Print("system activity: read failed")
@@ -172,7 +183,7 @@ func readActivityRequest(w http.ResponseWriter, r *http.Request, deadline time.T
 		return nil, false
 	}
 	var body struct {
-		Systems     []int32 `json:"systems"`
+		Systems     []int64 `json:"systems"` // wider than an ID, to tell too big from malformed
 		WindowHours *int    `json:"window_hours"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -200,11 +211,11 @@ func readActivityRequest(w http.ResponseWriter, r *http.Request, deadline time.T
 	systems := make([]int32, 0, len(body.Systems))
 	seen := map[int32]bool{}
 	for _, id := range body.Systems {
-		if id <= 0 {
-			writeError(w, http.StatusUnprocessableEntity, "system IDs must be positive")
+		if id < 1 || id > math.MaxInt32 {
+			writeError(w, http.StatusUnprocessableEntity, "system IDs must be between 1 and "+strconv.Itoa(math.MaxInt32))
 			return nil, false
 		}
-		if !seen[id] {
+		if id := int32(id); !seen[id] {
 			seen[id] = true
 			systems = append(systems, id)
 		}

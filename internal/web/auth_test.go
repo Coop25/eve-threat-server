@@ -436,6 +436,12 @@ func TestAdminGrantsReadAPI(t *testing.T) {
 	if !readAPI(c) {
 		t.Fatal("granted permission missing from /api/me")
 	}
+	// Switching something else leaves it granted.
+	for _, body := range []string{`{"can_manage_users":true}`, `{"can_lookup":false}`, `{"can_lookup":true}`} {
+		if out := admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, body); !strings.Contains(out, `"can_read_api":true`) {
+			t.Fatalf("patch %s = %s", body, out)
+		}
+	}
 }
 
 func TestAddUserRejectsInvalidID(t *testing.T) {

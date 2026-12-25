@@ -39,6 +39,11 @@ type ActivitySnapshot struct {
 // every system and ship would read as unknown.
 var ErrStaticNotReady = errors.New("static data not loaded yet")
 
+// ActivityTimeout is how long one kill activity read may take. Postgres stops
+// each of its statements after it too, so a read whose caller has gone cannot
+// run on when the cancel request does not get through.
+const ActivityTimeout = 4 * time.Second
+
 // activityTx is one unchanging view of the database, so a backfill that
 // finishes between the reads cannot make missing kills look complete.
 var activityTx = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
@@ -54,15 +59,18 @@ func (s *Store) SystemActivity(ctx context.Context, systems []int32, since, now 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Compiling the kill query takes longer than it saves, and parallel workers
+	// save too little to be worth another CPU of a small server. SET takes no
+	// snapshot, so it may come before the lock, whose wait it then bounds.
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL jit = off; SET LOCAL max_parallel_workers_per_gather = 0; SET LOCAL statement_timeout = %d`,
+		s.activityTimeout.Milliseconds())); err != nil {
+		return ActivitySnapshot{}, fmt.Errorf("activity settings: %w", err)
+	}
 	// ReplaceStatic truncates these tables, which empties them even for a
 	// snapshot taken before it. Locking them before the snapshot (the first
 	// query takes it) means they are read whole, old or new.
 	if _, err := tx.Exec(ctx, `LOCK TABLE systems, ship_types IN ACCESS SHARE MODE`); err != nil {
 		return ActivitySnapshot{}, fmt.Errorf("lock static: %w", err)
-	}
-	// Compiling the kill query takes longer than it saves.
-	if _, err := tx.Exec(ctx, `SET LOCAL jit = off`); err != nil {
-		return ActivitySnapshot{}, fmt.Errorf("set jit: %w", err)
 	}
 	build, err := staticBuild(ctx, tx)
 	if err != nil {

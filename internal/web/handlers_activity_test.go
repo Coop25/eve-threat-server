@@ -347,6 +347,13 @@ func TestActivityInput(t *testing.T) {
 		{"201 copies", systems(201, func(int) int { return 30000142 }), 422},
 		{"ID 0", `{"systems":[30000142,0]}`, 422},
 		{"negative ID", `{"systems":[-1]}`, 422},
+		{"ID past 32 bits", `{"systems":[30000142,2147483648]}`, 422},
+		{"ID far below 0", `{"systems":[-2147483649]}`, 422},
+		{"largest ID", `{"systems":[2147483647]}`, 200},
+		{"ID past 64 bits", `{"systems":[9223372036854775808]}`, 400},
+		{"201 IDs past 32 bits", systems(201, func(int) int { return 1 << 40 }), 422},
+		{"ID as text", `{"systems":["30000142"]}`, 400},
+		{"ID with a fraction", `{"systems":[30000142.5]}`, 400},
 		{"another window", `{"systems":[30000142],"window_hours":24}`, 422},
 		{"window 0", `{"systems":[30000142],"window_hours":0}`, 422},
 		{"200 systems", systems(200, distinct), 200},
@@ -363,6 +370,13 @@ func TestActivityInput(t *testing.T) {
 		got, _, out := e.activityPost(plain, c.body)
 		if got != c.want {
 			t.Errorf("%s = %d, want %d (%s)", c.name, got, c.want, out)
+		}
+		about := "system IDs must be between 1 and 2147483647"
+		if !strings.Contains(c.name, "ID") || strings.HasPrefix(c.name, "201 ") {
+			about = "systems must list 1 to 200 system IDs"
+		}
+		if got == 422 && !strings.Contains(c.name, "window") && !strings.Contains(out, about) {
+			t.Errorf("%s: %s, want %q", c.name, out, about)
 		}
 	}
 
@@ -391,6 +405,29 @@ func TestActivityRateLimit(t *testing.T) {
 		t.Fatalf("sixth read = %d, Retry-After %q (%s)", got, hdr.Get("Retry-After"), out)
 	}
 	e.desktopOK(plain, `{"text":"Bob"}`)
+}
+
+// A published limit stays what it is when the scan limit is tuned.
+func TestActivityRateIsItsOwn(t *testing.T) {
+	e, _ := newActivityEnv(t)
+	if l := e.srv.activityLimit; l.rate != 1 || l.burst != 5 {
+		t.Errorf("activity limit = %v/s, burst %v; docs/activity-api.md says 1 and 5", l.rate, l.burst)
+	}
+	l := newTokenLimiter(2, 3)
+	for i := range 3 {
+		if ok, _ := l.allow("a", testNow); !ok {
+			t.Fatalf("request %d refused", i+1)
+		}
+	}
+	if ok, wait := l.allow("a", testNow); ok || wait != 500*time.Millisecond {
+		t.Errorf("fourth = %v, wait %v; want refused for 500ms", ok, wait)
+	}
+	if ok, _ := l.allow("a", testNow.Add(500*time.Millisecond)); !ok {
+		t.Error("refused after the wait")
+	}
+	if ok, _ := l.allow("a", testNow.Add(time.Hour)); !ok || l.buckets["a"].tokens != 2 {
+		t.Errorf("after an hour %v tokens are left, want the burst less one", l.buckets["a"].tokens)
+	}
 }
 
 // blockingActivity signals each read that gets in, then holds it until its
@@ -594,6 +631,18 @@ func TestActivityFailureIsPrivate(t *testing.T) {
 				t.Errorf("next read = %d %s", w.Code, w.Body)
 			}
 		})
+	}
+}
+
+// A read Postgres stopped at its own limit is worth another try.
+func TestActivityStatementTimeout(t *testing.T) {
+	e, admin := newActivityEnv(t)
+	plain, _ := mintTokenWith(t, admin, "map", false, true)
+	e.useActivity(activityFunc(func(context.Context, []int32) (store.ActivitySnapshot, error) {
+		return store.ActivitySnapshot{}, fmt.Errorf("activity kills: %w", &pgconn.PgError{Code: "57014"})
+	}), time.Minute)
+	if out := e.mustActivity(503, plain, askJita); !strings.Contains(out, "took too long; try again") {
+		t.Errorf("answer = %s", out)
 	}
 }
 

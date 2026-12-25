@@ -102,6 +102,10 @@ func TestReadAPIPermission(t *testing.T) {
 	if err != nil || !got.CanReadAPI || !got.CanLookup || got.CanManageUsers || got.SessionVersion != u.SessionVersion+1 {
 		t.Fatalf("patch = %+v, %v", got, err)
 	}
+	// A patch of another permission leaves it alone.
+	if got, err = s.PatchUserPermissions(ctx, id, PermissionPatch{ManageUsers: &yes}); err != nil || !got.CanReadAPI || !got.CanManageUsers {
+		t.Fatalf("patch another = %+v, %v", got, err)
+	}
 	if u, err = s.AddUser(ctx, id, true, false); err != nil || u.CanReadAPI {
 		t.Fatalf("add again = %+v, %v", u, err)
 	}
