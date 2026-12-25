@@ -1,7 +1,9 @@
 package activity
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -157,5 +159,44 @@ func TestTopAttackerShips(t *testing.T) {
 	snap.Kills = []store.ActivityKill{pod}
 	if got := Summarize(snap, []int32{sys}, now)[0].TopAttackerShips; got == nil || len(got) != 0 {
 		t.Errorf("top with only a pod = %#v, want []", got)
+	}
+}
+
+// TestActivityDocExample keeps the integration guide's example answer the same
+// shape as the real one: no field missing, extra or renamed.
+func TestActivityDocExample(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/activity-api.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, found := strings.Cut(string(doc), "<!-- example-response -->")
+	example, _, ended := strings.Cut(rest, "<!-- /example-response -->")
+	if !found || !ended {
+		t.Fatal("the guide has no marked example response")
+	}
+	example = strings.TrimSpace(example)
+	example = strings.TrimSuffix(strings.TrimPrefix(example, "```json"), "```")
+
+	var resp Response
+	dec := json.NewDecoder(strings.NewReader(example))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&resp); err != nil {
+		t.Fatalf("decode the example: %v", err)
+	}
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generic := func(b []byte) (v any) {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if got, want := generic([]byte(example)), generic(encoded); !reflect.DeepEqual(got, want) {
+		t.Errorf("the example is not what the server would send:\n%v\nwant\n%v", got, want)
 	}
 }
