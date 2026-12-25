@@ -35,7 +35,7 @@ COPY --chown=ets:ets static ./static
 USER ets
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10m --retries=3 \
   CMD addr="${ETS_ADDR:-:8080}"; curl -fsS "http://localhost:${addr##*:}/healthz" || exit 1
 
 CMD ["eve-threat-server"]

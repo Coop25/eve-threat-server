@@ -134,7 +134,12 @@ func (s *Store) RecordGap(ctx context.Context, from, to time.Time) error {
 
 // OpenGaps returns unresolved gaps, oldest first.
 func (s *Store) OpenGaps(ctx context.Context) ([]Gap, error) {
-	rows, err := s.pool.Query(ctx,
+	return openGaps(ctx, s.pool)
+}
+
+// openGaps is OpenGaps on the pool or inside a transaction.
+func openGaps(ctx context.Context, q querier) ([]Gap, error) {
+	rows, err := q.Query(ctx,
 		`SELECT id, gap_start, gap_end, detected_at, resolved_at FROM ingest_gaps WHERE resolved_at IS NULL ORDER BY gap_start, id`)
 	if err != nil {
 		return nil, fmt.Errorf("open gaps: %w", err)
@@ -369,9 +374,17 @@ func (s *Store) CoverageHoles(ctx context.Context, since time.Time) ([]Hole, err
 // after its first checkpoint and that no open gap overlaps. Days with no
 // backfill row have status "missing", so unseen data never reads as covered.
 func (s *Store) CoverageHolesAt(ctx context.Context, since, now time.Time) ([]Hole, error) {
-	gaps, err := s.OpenGaps(ctx)
+	holes, _, err := coverageHoles(ctx, s.pool, s.liveOff.Load(), since, now)
+	return holes, err
+}
+
+// coverageHoles is CoverageHolesAt on the pool or inside a transaction;
+// liveOff says live ingest is not running in this process. It also returns
+// when the live feed was last at its head, nil before the first time.
+func coverageHoles(ctx context.Context, q querier, liveOff bool, since, now time.Time) ([]Hole, *time.Time, error) {
+	gaps, err := openGaps(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []Hole
 	for _, g := range gaps {
@@ -380,12 +393,12 @@ func (s *Store) CoverageHolesAt(ctx context.Context, since, now time.Time) ([]Ho
 
 	var lastSuccess, caughtUp, firstCP *time.Time
 	var banned bool
-	if err := s.pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 SELECT st.last_success_at, st.caught_up_at, st.first_checkpoint_at, COALESCE(st.banned, false)
 FROM (SELECT 1) one LEFT JOIN ingest_state st ON st.id = 1`).Scan(&lastSuccess, &caughtUp, &firstCP, &banned); err != nil {
-		return nil, fmt.Errorf("coverage live state: %w", err)
+		return nil, nil, fmt.Errorf("coverage live state: %w", err)
 	}
-	if s.liveOff.Load() || banned || caughtUp == nil || now.Sub(*caughtUp) > liveStaleAfter {
+	if liveOff || banned || caughtUp == nil || now.Sub(*caughtUp) > liveStaleAfter {
 		start := since
 		switch {
 		case caughtUp != nil:
@@ -402,23 +415,23 @@ FROM (SELECT 1) one LEFT JOIN ingest_state st ON st.id = 1`).Scan(&lastSuccess, 
 	}
 	from, today := utcDay(since), utcDay(now)
 	if today.Before(from) {
-		return out, nil
+		return out, caughtUp, nil
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 SELECT x::date, COALESCE(b.status, 'missing')
 FROM generate_series($1::date, $2::date, interval '1 day') x
 LEFT JOIN backfill_days b ON b.day = x::date
 WHERE b.status IS DISTINCT FROM 'done'
 ORDER BY x`, from, today)
 	if err != nil {
-		return nil, fmt.Errorf("coverage holes: %w", err)
+		return nil, nil, fmt.Errorf("coverage holes: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d time.Time
 		var status string
 		if err := rows.Scan(&d, &status); err != nil {
-			return nil, fmt.Errorf("scan hole: %w", err)
+			return nil, nil, fmt.Errorf("scan hole: %w", err)
 		}
 		d = d.UTC()
 		end := d.AddDate(0, 0, 1)
@@ -430,7 +443,7 @@ ORDER BY x`, from, today)
 		}
 		out = append(out, Hole{Kind: "day", Start: d, End: end, Status: status})
 	}
-	return out, rows.Err()
+	return out, caughtUp, rows.Err()
 }
 
 // overlapsGap reports whether any gap overlaps [start, end).

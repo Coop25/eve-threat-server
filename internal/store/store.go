@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/dbschema"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,6 +21,12 @@ type Store struct {
 	pool    *pgxpool.Pool
 	hooks   userHooks
 	liveOff atomic.Bool // live ingest is not running in this process
+}
+
+// querier runs reads on the pool or inside a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // New connects to Postgres.
