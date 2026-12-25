@@ -39,6 +39,10 @@ const (
 	// head to count as live. It is stamped about every 3 minutes, or every 5
 	// when no kill has come for 15 minutes.
 	activityLiveWithin = 5 * time.Minute
+	// activityStampAhead is how far after now that moment may be. One made
+	// during the read is a little later; one far ahead is from before the
+	// clock was set back.
+	activityStampAhead = time.Minute
 )
 
 // ActivityStore is the slice of the store the kill activity endpoint needs.
@@ -260,7 +264,8 @@ func activityCoverage(snap store.ActivitySnapshot, now time.Time) activity.Cover
 	if snap.CaughtUpAt != nil {
 		at := snap.CaughtUpAt.UTC().Truncate(time.Second)
 		c.CaughtUpAt = &at
-		c.Live = now.Sub(*snap.CaughtUpAt) <= activityLiveWithin
+		age := now.Sub(*snap.CaughtUpAt)
+		c.Live = -activityStampAhead <= age && age <= activityLiveWithin
 	}
 	holes := false
 	for _, h := range snap.Holes {

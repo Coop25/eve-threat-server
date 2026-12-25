@@ -307,6 +307,12 @@ func TestActivityCoverage(t *testing.T) {
 	check("caught up 5 minutes ago", true, true, ago(5*time.Minute))
 	must(e.st.MarkCaughtUp(ctx, now.Add(-6*time.Minute)))
 	check("caught up 6 minutes ago", false, false, ago(6*time.Minute))
+	// A stamp made during the read is a little later than now. One far ahead is
+	// from before the clock was set back, and says nothing.
+	must(e.st.MarkCaughtUp(ctx, now.Add(time.Minute)))
+	check("caught up a minute ahead", true, true, ago(-time.Minute))
+	must(e.st.MarkCaughtUp(ctx, now.Add(time.Minute+time.Second)))
+	check("caught up further ahead", false, false, ago(-time.Minute-time.Second))
 
 	must(e.st.MarkCaughtUp(ctx, now.Add(-time.Minute)))
 	must(e.st.RecordGap(ctx, now.AddDate(0, 0, -30), now.AddDate(0, 0, -30).Add(time.Hour)))
