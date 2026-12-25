@@ -56,10 +56,12 @@ Many JSON libraries turn a missing field into `false`, `0` or an empty list, and
 a cut or wrong answer then looks like "quiet". Treat the **whole answer** as no
 answer, so every system in it as unknown, unless:
 
-- `coverage.complete` and `coverage.live` are there, and `window_hours` is `168`;
-- each system has `system_id`, `known`, `kills.last_7d` with `ships` and `pods`,
-  `categories`, `recent_kills`, and `last_kill_at`, which may be `null` but not
-  missing;
+- `generated_at`, `coverage.complete` and `coverage.live` are there, and
+  `window_hours` is `168`;
+- each system has every field in the table under
+  [Each entry of `systems`](#each-entry-of-systems): all three windows with `ships`
+  and `pods`, all seven categories, all four gang sizes, 24 hours, both lists, and
+  `last_kill_at`. Only `last_kill_at` may be `null`, and it may not be missing;
 - the systems are exactly the ones you asked for: none missing, none twice, and
   none you did not ask for. A second, empty entry could otherwise replace one
   with kills.
@@ -403,6 +405,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -546,7 +549,9 @@ func (e Entry) State() State {
 // are not in Kills.
 func (s System) hasKills() bool {
 	var none System
-	return s.LastKillAt != nil || s.Kills != none.Kills || s.Categories != none.Categories || len(s.RecentKills) > 0
+	return s.LastKillAt != nil || s.Kills != none.Kills || s.Categories != none.Categories || s.GangSizes != none.GangSizes ||
+		len(s.RecentKills) > 0 || len(s.TopAttackerShips) > 0 ||
+		slices.ContainsFunc(s.KillsByHour, func(n int) bool { return n != 0 })
 }
 
 // FreshFor is how long the entry can still be used. Send it along with
@@ -752,9 +757,9 @@ func (c *Client) send(req *http.Request, systems []int32) (Answer, time.Duration
 
 // readAnswer decodes the answer to a request for the systems. A field left out
 // would decode as false, zero or nothing, and could pass for "quiet", so an
-// answer that lacks one that matters, or is not about exactly these systems, is
-// refused whole.
+// answer that lacks one, or is not about exactly these systems, is refused whole.
 func readAnswer(raw []byte, systems []int32) (Answer, error) {
+	type counts map[string]*int
 	var has struct {
 		Coverage struct {
 			Complete *bool `json:"complete"`
@@ -764,21 +769,26 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 			SystemID *int32 `json:"system_id"`
 			Known    *bool  `json:"known"`
 			Kills    struct {
-				Last7d struct {
-					Ships *int `json:"ships"`
-					Pods  *int `json:"pods"`
-				} `json:"last_7d"`
+				Last1h  counts `json:"last_1h"`
+				Last24h counts `json:"last_24h"`
+				Last7d  counts `json:"last_7d"`
 			} `json:"kills"`
-			Categories  map[string]int    `json:"categories"`
-			LastKillAt  json.RawMessage   `json:"last_kill_at"` // null is an answer, nothing is not
-			RecentKills []json.RawMessage `json:"recent_kills"`
+			Categories       counts            `json:"categories"`
+			GangSizes        counts            `json:"gang_sizes"`
+			LastKillAt       json.RawMessage   `json:"last_kill_at"` // null is an answer, nothing is not
+			KillsByHour      []*int            `json:"kills_by_hour"`
+			TopAttackerShips []json.RawMessage `json:"top_attacker_ships"`
+			RecentKills      []json.RawMessage `json:"recent_kills"`
 		} `json:"systems"`
 	}
 	var answer Answer
 	if err := errors.Join(json.Unmarshal(raw, &has), json.Unmarshal(raw, &answer)); err != nil {
 		return Answer{}, err
 	}
-	if has.Coverage.Complete == nil || has.Coverage.Live == nil || answer.WindowHours != windowHours {
+	lacks := func(c counts, keys ...string) bool {
+		return slices.ContainsFunc(keys, func(key string) bool { return c[key] == nil })
+	}
+	if answer.GeneratedAt.IsZero() || has.Coverage.Complete == nil || has.Coverage.Live == nil || answer.WindowHours != windowHours {
 		return Answer{}, errors.New("a field is missing")
 	}
 	asked := map[int32]bool{}
@@ -786,8 +796,11 @@ func readAnswer(raw []byte, systems []int32) (Answer, error) {
 		asked[id] = true
 	}
 	for _, s := range has.Systems {
-		if s.SystemID == nil || s.Known == nil || s.Kills.Last7d.Ships == nil || s.Kills.Last7d.Pods == nil ||
-			s.Categories == nil || s.LastKillAt == nil || s.RecentKills == nil {
+		if s.SystemID == nil || s.Known == nil || s.LastKillAt == nil || s.TopAttackerShips == nil || s.RecentKills == nil ||
+			lacks(s.Kills.Last1h, "ships", "pods") || lacks(s.Kills.Last24h, "ships", "pods") || lacks(s.Kills.Last7d, "ships", "pods") ||
+			lacks(s.Categories, "hunter", "pve_victim", "fleet", "gank", "structure", "other", "unclassified") ||
+			lacks(s.GangSizes, "solo", "small", "medium", "large") ||
+			len(s.KillsByHour) != 24 || slices.Contains(s.KillsByHour, nil) {
 			return Answer{}, errors.New("a field is missing")
 		}
 		if !asked[*s.SystemID] {
@@ -915,7 +928,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Not live, with kills | `complete: false`, `live: false`, first system | active, at least 3 ships and 1 pod |
 | Unknown system | `known: false`, `complete: true`, with and without kills | unknown |
 | Only a structure destroyed | `last_kill_at` set, `categories.structure: 1`, `kills` all 0 | active |
-| Contradiction | the second system, but one category is 1, or `recent_kills` has an entry | not quiet |
+| Contradiction | the second system, but one category, gang size or hour is 1, or `recent_kills` or `top_attacker_ships` has an entry | not quiet |
 | Stale | a quiet answer, then 2 minutes without a new one | unknown |
 | `401` | `{"error": "missing or invalid token"}` | unknown, operator told once, nothing sent for 10 minutes |
 | `403` | `{"error": "this account may not read kill activity"}` | unknown, operator told once, nothing sent for 10 minutes |
@@ -924,7 +937,7 @@ If you wrote code against the proposal "Kill data for Scanning Buddy":
 | Far `Retry-After` | `503` with `99999999999999999999`, or a date years away | unknown, nothing sent for a day |
 | Timeout | no answer for 6 seconds | unknown after 5 seconds |
 | Broken answer | `200` with HTML or cut-off JSON | unknown |
-| Missing field | a quiet answer without `complete`, `live`, `known`, `last_kill_at`, `last_7d`, its `ships` or `pods`, `categories` or `recent_kills`: one at a time | unknown |
+| Missing field | a quiet answer without one field, each in turn: `generated_at`, `complete`, `live`, and every field of a system, a window's `ships`, one category, one gang size and one hour included | unknown |
 | System missing | two asked for, one in the answer | both unknown |
 | System twice | the first system, then the same ID again without kills | unknown, not quiet |
 | System not asked for | the systems asked for and one more | all unknown |
