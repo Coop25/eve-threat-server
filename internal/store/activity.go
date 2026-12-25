@@ -50,7 +50,7 @@ func (s *Store) SystemActivity(ctx context.Context, systems []int32, since, now 
 	var out ActivitySnapshot
 	tx, err := s.pool.BeginTx(ctx, activityTx)
 	if err != nil {
-		return out, fmt.Errorf("begin: %w", err)
+		return ActivitySnapshot{}, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -58,30 +58,32 @@ func (s *Store) SystemActivity(ctx context.Context, systems []int32, since, now 
 	// snapshot taken before it. Locking them before the snapshot (the first
 	// query takes it) means they are read whole, old or new.
 	if _, err := tx.Exec(ctx, `LOCK TABLE systems, ship_types IN ACCESS SHARE MODE`); err != nil {
-		return out, fmt.Errorf("lock static: %w", err)
+		return ActivitySnapshot{}, fmt.Errorf("lock static: %w", err)
 	}
 	// Compiling the kill query takes longer than it saves.
 	if _, err := tx.Exec(ctx, `SET LOCAL jit = off`); err != nil {
-		return out, fmt.Errorf("set jit: %w", err)
+		return ActivitySnapshot{}, fmt.Errorf("set jit: %w", err)
 	}
 	build, err := staticBuild(ctx, tx)
 	if err != nil {
-		return out, err
+		return ActivitySnapshot{}, err
 	}
 	if build == "" {
-		return out, ErrStaticNotReady
+		return ActivitySnapshot{}, ErrStaticNotReady
 	}
 	if out.Security, err = systemSecurity(ctx, tx, systems); err != nil {
-		return out, err
+		return ActivitySnapshot{}, err
 	}
 	if out.Kills, err = activityKills(ctx, tx, systems, since, now.Add(time.Minute)); err != nil {
-		return out, err
+		return ActivitySnapshot{}, err
 	}
 	if out.GroupNames, err = groupNames(ctx, tx, out.Kills); err != nil {
-		return out, err
+		return ActivitySnapshot{}, err
 	}
-	out.Holes, out.CaughtUpAt, err = coverageHoles(ctx, tx, s.liveOff.Load(), since, now)
-	return out, err
+	if out.Holes, out.CaughtUpAt, err = coverageHoles(ctx, tx, s.liveOff.Load(), since, now); err != nil {
+		return ActivitySnapshot{}, err
+	}
+	return out, nil
 }
 
 // systemSecurity returns the security of each of the systems that is in the

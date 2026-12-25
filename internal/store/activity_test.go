@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/killmail"
+	"github.com/jackc/pgx/v5"
 )
 
 var activityTypes = []StaticType{
@@ -130,43 +131,84 @@ func TestSystemActivityNeedsStatic(t *testing.T) {
 	}
 }
 
-// A backfill that finishes between the reads must not make an answer without
-// its kills look complete.
-func TestSystemActivitySnapshot(t *testing.T) {
+// With live ingest off, a feed that was at its head a moment ago is no proof
+// of current kills.
+func TestSystemActivityLiveOff(t *testing.T) {
 	s := NewTestStore(t)
 	ctx := context.Background()
-	day := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
-	now := day.Add(23 * time.Hour)
-	if err := s.RecordGap(ctx, day.Add(time.Hour), day.Add(2*time.Hour)); err != nil {
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.ReplaceStatic(ctx, "b1", activitySystems, nil, nil, activityTypes); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkCaughtUp(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := s.Pool().BeginTx(ctx, activityTx)
-	if err != nil {
-		t.Fatal(err)
+	for _, on := range []bool{true, false} {
+		s.SetLiveIngestEnabled(on)
+		got, err := s.SystemActivity(ctx, []int32{30000142}, now.AddDate(0, 0, -7), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hole := hasHole(got.Holes, "live"); hole == on {
+			t.Errorf("live ingest on = %v: live hole = %v", on, hole)
+		}
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if gaps, err := openGaps(ctx, tx); err != nil || len(gaps) != 1 {
-		t.Fatalf("gaps %v %v", gaps, err)
-	}
+}
 
-	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{mapKM(1, 30000142, day.Add(90*time.Minute), nil, false)}); err != nil {
+// A failed coverage check gives nothing that could be taken for an answer.
+func TestSystemActivityCoverageError(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	if err := s.ReplaceStatic(ctx, "b1", activitySystems, nil, nil, activityTypes); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkBackfillDay(ctx, day, "done", 1, 0); err != nil {
+	if _, err := s.Pool().Exec(ctx, `DROP TABLE ingest_state`); err != nil {
 		t.Fatal(err)
 	}
-	if holes, err := s.CoverageHolesAt(ctx, day, now); err != nil || len(holes) != 0 {
-		t.Fatalf("outside the transaction: %v %v", holes, err)
+	got, err := s.SystemActivity(ctx, []int32{30000142}, now.AddDate(0, 0, -7), now)
+	if err == nil || !reflect.DeepEqual(got, ActivitySnapshot{}) {
+		t.Fatalf("got %+v, err %v; want an empty snapshot and an error", got, err)
 	}
-	holes, _, err := coverageHoles(ctx, tx, false, day, now)
+}
+
+// A backfill that finishes between the reads must not make an answer without
+// its kills look complete: SystemActivity has read the kills when it stops at
+// the locked gaps, and only then is the missing kill stored.
+func TestSystemActivitySnapshot(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	since := now.AddDate(0, 0, -7)
+	if err := s.ReplaceStatic(ctx, "b1", activitySystems, nil, nil, activityTypes); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordGap(ctx, now.Add(-3*time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	systems := []int32{30000142}
+	got := activityWhileLocked(t, s, "ingest_gaps", systems, since, now,
+		func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `LOCK TABLE ingest_gaps IN ACCESS EXCLUSIVE MODE`)
+			return err
+		},
+		func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := UpsertKillmailsTx(ctx, tx, []killmail.Killmail{mapKM(1, 30000142, now.Add(-2*time.Hour), nil, false)}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE ingest_gaps SET resolved_at = now()`)
+			return err
+		})
+	if len(got.Kills) != 0 || !hasHole(got.Holes, "gap") {
+		t.Errorf("kills = %+v, holes = %v; want no kill and the gap", got.Kills, got.Holes)
+	}
+	// The backfill did land: a new read has the kill and no gap.
+	got, err := s.SystemActivity(ctx, systems, since, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(holes, func(h Hole) bool { return h.Kind == "gap" }) {
-		t.Fatalf("holes in the transaction = %v, want the gap", holes)
+	if len(got.Kills) != 1 || hasHole(got.Holes, "gap") {
+		t.Errorf("afterwards: kills = %+v, holes = %v; want the kill and no gap", got.Kills, got.Holes)
 	}
 }
 
@@ -175,8 +217,7 @@ func TestSystemActivitySnapshot(t *testing.T) {
 // finding every system and ship unknown.
 func TestSystemActivityDuringStaticReload(t *testing.T) {
 	s := NewTestStore(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := s.ReplaceStatic(ctx, "b1", activitySystems, nil, nil, activityTypes); err != nil {
 		t.Fatal(err)
@@ -184,49 +225,86 @@ func TestSystemActivityDuringStaticReload(t *testing.T) {
 	if _, err := s.UpsertKillmails(ctx, []killmail.Killmail{mapKM(1, 30000142, now.Add(-time.Hour), nil, false)}); err != nil {
 		t.Fatal(err)
 	}
-	reload, err := s.Pool().Begin(ctx)
+	got := activityWhileLocked(t, s, "systems", []int32{30000142}, now.AddDate(0, 0, -7), now,
+		func(ctx context.Context, tx pgx.Tx) error {
+			for _, q := range []string{
+				`CREATE TEMP TABLE sys ON COMMIT DROP AS SELECT * FROM systems`,
+				`CREATE TEMP TABLE typ ON COMMIT DROP AS SELECT * FROM ship_types`,
+				`TRUNCATE systems, regions, system_neighbours, ship_types`,
+				`INSERT INTO systems SELECT * FROM sys`,
+				`INSERT INTO ship_types SELECT * FROM typ`,
+			} {
+				if _, err := tx.Exec(ctx, q); err != nil {
+					return err
+				}
+			}
+			return nil
+		}, nil)
+	if _, known := got.Security[30000142]; !known || len(got.Kills) != 1 || got.Kills[0].VictimShipGroup != 25 {
+		t.Fatalf("read during a static reload: %+v", got)
+	}
+}
+
+func hasHole(holes []Hole, kind string) bool {
+	return slices.ContainsFunc(holes, func(h Hole) bool { return h.Kind == kind })
+}
+
+// activityWhileLocked runs SystemActivity against a transaction that locks
+// table: lock runs in it first, then, once SystemActivity waits for that
+// table, change (unless nil), and the transaction commits. It returns what
+// SystemActivity read. However the test ends, the lock is released and
+// SystemActivity has returned.
+func activityWhileLocked(t *testing.T, s *Store, table string, systems []int32, since, now time.Time, lock, change func(context.Context, pgx.Tx) error) ActivitySnapshot {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tx, err := s.Pool().Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = reload.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback(context.Background()) }()
 	var pid int
-	if err := reload.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{
-		`CREATE TEMP TABLE sys ON COMMIT DROP AS SELECT * FROM systems`,
-		`CREATE TEMP TABLE typ ON COMMIT DROP AS SELECT * FROM ship_types`,
-		`TRUNCATE systems, regions, system_neighbours, ship_types`,
-		`INSERT INTO systems SELECT * FROM sys`,
-		`INSERT INTO ship_types SELECT * FROM typ`,
-	} {
-		if _, err := reload.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
+	if err := lock(ctx, tx); err != nil {
+		t.Fatal(err)
 	}
-	type result struct {
-		a   ActivitySnapshot
-		err error
-	}
-	done := make(chan result, 1)
+
+	var got ActivitySnapshot
+	var gotErr error
+	done := make(chan struct{})
 	go func() {
-		a, err := s.SystemActivity(ctx, []int32{30000142}, now.AddDate(0, 0, -7), now)
-		done <- result{a, err}
+		defer close(done)
+		got, gotErr = s.SystemActivity(ctx, systems, since, now)
 	}()
-	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
-		if err := s.Pool().QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+	defer func() { cancel(); <-done }()
+
+	// The table is looked up in this test's own schema, and the blocker is
+	// this transaction, so another test's lock is never taken for this one.
+	for waiting := false; !waiting; {
+		select {
+		case <-done:
+			t.Fatalf("SystemActivity did not wait for %s: %+v, %v", table, got, gotErr)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if err := s.Pool().QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_locks
+			 WHERE NOT granted AND relation = $1::text::regclass AND $2 = ANY(pg_blocking_pids(pid)))`, table, pid).Scan(&waiting); err != nil {
+			t.Fatalf("waiting for SystemActivity to reach %s: %v", table, err)
+		}
+	}
+	if change != nil {
+		if err := change(ctx, tx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := reload.Commit(ctx); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r := <-done
-	if r.err != nil {
-		t.Fatal(r.err)
+	<-done
+	if gotErr != nil {
+		t.Fatal(gotErr)
 	}
-	if _, known := r.a.Security[30000142]; !known || len(r.a.Kills) != 1 || r.a.Kills[0].VictimShipGroup != 25 {
-		t.Fatalf("read during a static reload: %+v", r.a)
-	}
+	return got
 }
