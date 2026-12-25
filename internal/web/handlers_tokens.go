@@ -20,12 +20,16 @@ type tokenJSON struct {
 	Name       string     `json:"name"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
+
+	CanScan      bool `json:"can_scan"`
+	CanReadKills bool `json:"can_read_kills"`
 }
 
 func writeTokens(w http.ResponseWriter, toks []store.Token) {
 	out := make([]tokenJSON, 0, len(toks))
 	for _, t := range toks {
-		out = append(out, tokenJSON{ID: t.ID, UserID: t.UserID, Name: t.Name, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt})
+		out = append(out, tokenJSON{ID: t.ID, UserID: t.UserID, Name: t.Name, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt,
+			CanScan: t.Perms.Scan, CanReadKills: t.Perms.ReadKills})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
 }
@@ -45,6 +49,9 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r.Context())
 	var body struct {
 		Name string `json:"name"`
+		// Left out, a token sends scans and nothing else.
+		CanScan      *bool `json:"can_scan"`
+		CanReadKills *bool `json:"can_read_kills"`
 	}
 	if !decodeJSONBody(w, r, &body) {
 		return
@@ -54,7 +61,19 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "name must be 1 to 64 characters")
 		return
 	}
-	plain, tok, err := s.deps.Tokens.CreateToken(r.Context(), sess.UserID, name)
+	perms := store.TokenPerms{
+		Scan:      body.CanScan == nil || *body.CanScan,
+		ReadKills: body.CanReadKills != nil && *body.CanReadKills,
+	}
+	if !perms.Scan && !perms.ReadKills {
+		writeError(w, http.StatusUnprocessableEntity, "a token must be able to do something")
+		return
+	}
+	if perms.ReadKills && !sess.CanReadAPI {
+		writeError(w, http.StatusForbidden, "you do not have permission to create this kind of token")
+		return
+	}
+	plain, tok, err := s.deps.Tokens.CreateToken(r.Context(), sess.UserID, name, perms)
 	if errors.Is(err, store.ErrUserNotFound) {
 		writeError(w, http.StatusForbidden, "this account no longer has access")
 		return
@@ -100,7 +119,14 @@ func (s *Server) handleAdminListTokens(w http.ResponseWriter, r *http.Request) {
 	writeTokens(w, toks)
 }
 
-// handleEndpoint shows the address to paste into eve-maj-preview.
+// handleEndpoint shows the address to paste into eve-maj-preview and, to users
+// who may create tokens that read kill activity, the address those tokens use.
 func (s *Server) handleEndpoint(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"url": strings.TrimRight(s.deps.PublicBaseURL, "/") + "/api/v1/scans"})
+	sess, _ := SessionFrom(r.Context())
+	base := strings.TrimRight(s.deps.PublicBaseURL, "/")
+	out := map[string]string{"url": base + "/api/v1/scans"}
+	if sess.CanReadAPI {
+		out["activity_url"] = base + "/api/v1/systems/activity"
+	}
+	writeJSON(w, http.StatusOK, out)
 }

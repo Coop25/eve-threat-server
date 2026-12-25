@@ -42,6 +42,12 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// writeUnavailable is a 503 that asks the caller to try again in 5 seconds.
+func writeUnavailable(w http.ResponseWriter, msg string) {
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, msg)
+}
+
 // requirePage guards HTML pages: no session redirects to login, a session
 // without lookup access redirects to /access-needed.
 func (s *Server) requirePage(next http.Handler) http.Handler {
@@ -130,6 +136,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"permissions": map[string]bool{
 			"can_lookup":       sess.CanLookup,
 			"can_manage_users": sess.CanManageUsers,
+			"can_read_api":     sess.CanReadAPI,
 			"is_super_admin":   sess.IsSuperAdmin,
 		},
 	})

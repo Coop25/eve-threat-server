@@ -7,6 +7,7 @@
 // Query switches: ?members=14 (a 14-member channel), ?personal=1 (personal
 // session, no channel), ?member=1 (in Halvard's channel, not the owner: no
 // member names), ?empty=1 (no cards, tokens, channels or gaps),
+// ?noread=1 (a user who may not share kill activity),
 // ?collapsed=1 / ?collapsed=0 (start with the live-systems column collapsed or
 // expanded; stored in localStorage like the page's own toggle), ?scanning=1
 // (two seconds in, a 1,248-name scan of Tama starts: card_start, names
@@ -23,6 +24,8 @@
 
   const params = new URLSearchParams(location.search);
   const EMPTY = params.get("empty") === "1";
+  const PAUSED = params.get("paused") === "1"; // tokens that read kills, whose owner no longer may
+  const NOREAD = PAUSED || params.get("noread") === "1";
   const MEMBERS = params.get("members") === "14" ? 14 : 4;
   if (params.has("collapsed")) {
     try {
@@ -369,13 +372,14 @@
 
   let tokenSeq = 10;
   const tokensByUser = new Map();
-  function token(userId, name, created, used) {
-    return { id: "tok-" + ++tokenSeq, user_id: userId, name, created_at: ago(created), last_used_at: used ? ago(used) : null };
+  function token(userId, name, created, used, scan = true, read = false) {
+    return { id: "tok-" + ++tokenSeq, user_id: userId, name, created_at: ago(created), last_used_at: used ? ago(used) : null, can_scan: scan, can_read_kills: read };
   }
   if (!EMPTY) {
-    tokensByUser.set(ME.user_id, [token(ME.user_id, "Desktop - main rig", "21d", "3m"), token(ME.user_id, "Laptop", "60d", "9d"), token(ME.user_id, "Old install", "120d", null)]);
-    tokensByUser.set(USERS[1].user_id, [token(USERS[1].user_id, "Halvard desktop", "14d", "40s")]);
-    tokensByUser.set(USERS[3].user_id, [token(USERS[3].user_id, "teshi-pc", "33d", "2d"), token(USERS[3].user_id, "teshi-laptop", "5d", null)]);
+    tokensByUser.set(ME.user_id, [token(ME.user_id, "Desktop - main rig", "21d", "3m"), token(ME.user_id, "Laptop", "60d", "9d"), token(ME.user_id, "Old install", "120d", null)]
+      .concat(PAUSED ? [token(ME.user_id, "Chain mapper", "30d", "2d", false, true), token(ME.user_id, "Both", "31d", "2m", true, true)] : []));
+    tokensByUser.set(USERS[1].user_id, [token(USERS[1].user_id, "Halvard desktop", "14d", "40s"), token(USERS[1].user_id, "Chain mapper", "6d", "1m", false, true)]);
+    tokensByUser.set(USERS[3].user_id, [token(USERS[3].user_id, "teshi-pc", "33d", "2d"), token(USERS[3].user_id, "teshi-laptop", "5d", null), token(USERS[3].user_id, "wh-tool", "8d", "3d", true, true)]);
   }
   const tokensOf = (id) => tokensByUser.get(id) || [];
 
@@ -385,13 +389,13 @@
     { user_id: "412345678901234567", username: "korrin", avatar_url: "", provider: "discord", attempts: 1, first_seen_at: new Date(Date.now() - 300000).toISOString(), last_seen_at: new Date(Date.now() - 300000).toISOString() },
   ];
   const adminUsers = [
-    { user_id: ME.user_id, username: ME.username, avatar_url: "", can_lookup: true, can_manage_users: true, is_super_admin: true, last_active_at: ago("12s") },
-    { user_id: USERS[1].user_id, username: "Halvard", avatar_url: "", can_lookup: true, can_manage_users: true, is_super_admin: false, last_active_at: ago("40s") },
-    { user_id: USERS[2].user_id, username: "mira.k", avatar_url: "", can_lookup: true, can_manage_users: false, is_super_admin: false, last_active_at: ago("5m") },
-    { user_id: USERS[3].user_id, username: "Teshi", avatar_url: "", can_lookup: true, can_manage_users: false, is_super_admin: false, last_active_at: ago("2h") },
-    { user_id: USERS[4].user_id, username: "Brannoch", avatar_url: "", can_lookup: false, can_manage_users: false, is_super_admin: false, last_active_at: ago("40d") },
+    { user_id: ME.user_id, username: ME.username, avatar_url: "", can_lookup: true, can_manage_users: true, can_read_api: true, is_super_admin: true, last_active_at: ago("12s") },
+    { user_id: USERS[1].user_id, username: "Halvard", avatar_url: "", can_lookup: true, can_manage_users: true, can_read_api: true, is_super_admin: false, last_active_at: ago("40s") },
+    { user_id: USERS[2].user_id, username: "mira.k", avatar_url: "", can_lookup: true, can_manage_users: false, can_read_api: false, is_super_admin: false, last_active_at: ago("5m") },
+    { user_id: USERS[3].user_id, username: "Teshi", avatar_url: "", can_lookup: true, can_manage_users: false, can_read_api: false, is_super_admin: false, last_active_at: ago("2h") },
+    { user_id: USERS[4].user_id, username: "Brannoch", avatar_url: "", can_lookup: false, can_manage_users: false, can_read_api: false, is_super_admin: false, last_active_at: ago("40d") },
     // Added by an admin but never signed in: no username, no last_active_at.
-    { user_id: "301234567890123456", username: "", avatar_url: "", can_lookup: true, can_manage_users: false, is_super_admin: false },
+    { user_id: "301234567890123456", username: "", avatar_url: "", can_lookup: true, can_manage_users: false, can_read_api: false, is_super_admin: false },
   ];
 
   function adminChannels() {
@@ -651,7 +655,7 @@
   function route(method, path, query, body) {
     let m;
     if (method === "GET" && path === "/api/me") {
-      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url, provider: params.get("eve") === "1" ? "eve" : "discord" }, permissions: { can_lookup: true, can_manage_users: true, is_super_admin: true } });
+      return json(200, { user: { id: ME.user_id, username: ME.username, avatar_url: ME.avatar_url, provider: params.get("eve") === "1" ? "eve" : "discord" }, permissions: { can_lookup: true, can_manage_users: true, can_read_api: !NOREAD, is_super_admin: !NOREAD } });
     }
     if (path === "/api/me/settings") {
       if (method === "PUT") settings = Object.assign({}, settings, body);
@@ -666,7 +670,7 @@
       personal: [{ kind: "character", id: 91234567, name: "Kael Drift", standing: "watch", level: "caution", note: "", created_at: new Date().toISOString() }],
       can_edit_server: true,
     });
-    if (method === "GET" && path === "/api/me/endpoint") return json(200, { url: location.origin + "/api/v1/scans" });
+    if (method === "GET" && path === "/api/me/endpoint") return json(200, Object.assign({ url: location.origin + "/api/v1/scans" }, NOREAD ? {} : { activity_url: location.origin + "/api/v1/systems/activity" }));
     if (method === "GET" && path === "/api/sessions/current") return json(200, currentSession());
     if (method === "POST" && path === "/api/sessions/share") {
       if (sessionState.shared) return json(409, { error: "share is only offered from your personal session; leave the channel first" });
@@ -731,9 +735,13 @@
       if (method === "POST") {
         const name = String(body.name || "").trim();
         if (!name || [...name].length > 64) return json(400, { error: "name must be 1 to 64 characters" });
-        const t = { id: "tok-" + ++tokenSeq, user_id: ME.user_id, name, created_at: new Date().toISOString(), last_used_at: null };
+        const scan = body.can_scan !== false;
+        const read = body.can_read_kills === true;
+        if (!scan && !read) return json(422, { error: "a token must be able to do something" });
+        if (read && NOREAD) return json(403, { error: "you do not have permission to create this kind of token" });
+        const t = { id: "tok-" + ++tokenSeq, user_id: ME.user_id, name, created_at: new Date().toISOString(), last_used_at: null, can_scan: scan, can_read_kills: read };
         tokensByUser.set(ME.user_id, [t].concat(tokensOf(ME.user_id)));
-        return json(201, { token: "ets_preview_" + Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), id: t.id, name: t.name });
+        return json(201, { token: (scan ? "ets_" : "etsr_") + "preview_" + Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), id: t.id, name: t.name });
       }
     }
     if (method === "DELETE" && (m = /^\/api\/(?:admin\/)?tokens\/([^/]+)$/.exec(path))) {
@@ -754,7 +762,7 @@
       if (method === "POST") {
         if (!/^(?:\d{17,20}|(?:eve:)?[1-9]\d{7,9})$/.test(String(body.user_id || ""))) return json(400, { error: "user_id must be a Discord user ID (17 to 20 digits) or an EVE character ID" });
         if (adminUsers.some((u) => u.user_id === body.user_id)) return json(409, { error: "user already exists" });
-        const u = { user_id: body.user_id, username: "", avatar_url: "", can_lookup: Boolean(body.can_lookup), can_manage_users: Boolean(body.can_manage_users), is_super_admin: false };
+        const u = { user_id: body.user_id, username: "", avatar_url: "", can_lookup: Boolean(body.can_lookup), can_manage_users: Boolean(body.can_manage_users), can_read_api: false, is_super_admin: false };
         const req = accessRequests.find((r) => r.user_id === u.user_id || r.user_id === "eve:" + u.user_id);
         if (req) Object.assign(u, { user_id: req.user_id, username: req.username, avatar_url: req.avatar_url });
         accessRequests = accessRequests.filter((r) => r.user_id !== u.user_id);
@@ -769,7 +777,7 @@
       if (i < 0) return json(404, { error: "user not found" });
       if (adminUsers[i].is_super_admin && method !== "GET") return json(409, { error: "super-admins are managed in the server configuration and cannot be changed here" });
       if (method === "PATCH") {
-        for (const k of ["can_lookup", "can_manage_users"]) if (typeof body[k] === "boolean") adminUsers[i][k] = body[k];
+        for (const k of ["can_lookup", "can_manage_users", "can_read_api"]) if (typeof body[k] === "boolean") adminUsers[i][k] = body[k];
         return json(200, adminUsers[i]);
       }
       if (method === "DELETE") {

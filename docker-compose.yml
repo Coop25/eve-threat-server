@@ -93,7 +93,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      # An upgrade can build an index before the app answers; giving up on it
+      # would keep the tunnel from starting.
+      start_period: 10m
 
   # Nightly pg_dump of the database, keeping the newest ETS_BACKUP_KEEP.
   # Dumps go to ETS_BACKUP_DIR (a host folder) or, left blank, to the named

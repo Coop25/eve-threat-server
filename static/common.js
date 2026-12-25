@@ -16,6 +16,28 @@ function escapeHtml(value) {
 }
 
 /**
+ * Whether an account with these permissions cannot read kill activity, which
+ * pauses its tokens that would. Super-admins always can.
+ * @param {any} perms can_lookup, can_read_api and is_super_admin
+ * @returns {boolean}
+ */
+function killReadsPaused(perms) {
+  const p = perms || {};
+  return !(p.is_super_admin || (p.can_lookup && p.can_read_api));
+}
+
+/**
+ * Tags for a token that reads kills, or "".
+ * @param {any} token
+ * @param {boolean} paused its owner cannot read kill activity
+ * @returns {string}
+ */
+function killTokenTags(token, paused) {
+  if (!token.can_read_kills) return "";
+  return '<span class="tag">Kill activity</span>' + (paused ? '<span class="tag tag-paused">Paused</span>' : "");
+}
+
+/**
  * Short relative age such as "12s ago", "3m ago", "2d ago".
  * @param {string | number | Date | null | undefined} then
  * @param {number} [now] epoch ms, default now

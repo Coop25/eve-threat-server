@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Coop25/eve-threat-server/internal/dbschema"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,6 +21,14 @@ type Store struct {
 	pool    *pgxpool.Pool
 	hooks   userHooks
 	liveOff atomic.Bool // live ingest is not running in this process
+
+	activityTimeout time.Duration // ActivityTimeout, shorter in tests
+}
+
+// querier runs reads on the pool or inside a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // New connects to Postgres.
@@ -27,8 +36,31 @@ func New(ctx context.Context, url string) (*Store, error) {
 	return newWithParams(ctx, url, nil)
 }
 
-func newWithParams(ctx context.Context, url string, params map[string]string) (*Store, error) {
+// minPoolConns is the pool's size when neither the database URL nor pgx's own
+// default (4, or one per CPU) asks for more: on a small host the two kill
+// activity reads allowed at once must not hold half the connections.
+const minPoolConns = 8
+
+// poolConfig parses the database URL for a pool of at least minConns, unless
+// the URL sets pool_max_conns.
+func poolConfig(url string, minConns int32) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	// pgxpool takes the setting out of what it parsed; pgx leaves it in.
+	raw, err := pgx.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if _, set := raw.RuntimeParams["pool_max_conns"]; !set {
+		cfg.MaxConns = max(cfg.MaxConns, minConns)
+	}
+	return cfg, nil
+}
+
+func newWithParams(ctx context.Context, url string, params map[string]string) (*Store, error) {
+	cfg, err := poolConfig(url, minPoolConns)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
@@ -45,7 +77,7 @@ func newWithParams(ctx context.Context, url string, params map[string]string) (*
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	st := &Store{pool: pool}
+	st := &Store{pool: pool, activityTimeout: ActivityTimeout}
 	st.registerSessionHooks()
 	st.registerTokenHooks()
 	return st, nil

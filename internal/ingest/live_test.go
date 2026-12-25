@@ -1,10 +1,12 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -280,6 +282,7 @@ func TestGapRecordedAfter24h(t *testing.T) {
 func TestNoGapWhenRecent(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, 10, t0.Add(-time.Hour))
+	h.src.pointers = []result{ptr(9)}
 	var rs []result
 	for i := 0; i < 6; i++ {
 		rs = append(rs, notFound())
@@ -629,6 +632,166 @@ func TestLiveNotCaughtUpWhenCheckpointExpired(t *testing.T) {
 	_ = h.run(t)
 	if at := h.caughtUpAt(t); at != nil {
 		t.Fatalf("caught_up_at = %v for a 404 on an expired sequence", at)
+	}
+}
+
+// captureSlog collects the log until the test ends.
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+const aheadWarning = "the feed has gone on without the next sequence"
+
+// A 404 long after the last kill is only the head of the feed when the
+// sequence pointer, which names a file that exists, is not past it.
+func TestLiveCaughtUpNeedsPointerWhenQuiet(t *testing.T) {
+	const s = time.Second
+	tooSoon := result{err: zkill.ErrPointerTooSoon}
+	at := func(d time.Duration) *time.Time { v := t0.Add(d); return &v }
+	for _, tc := range []struct {
+		name     string
+		quiet    time.Duration // since the last success
+		pointers []result
+		want     *time.Time // the stamp after three sleeps
+		sleeps   []time.Duration
+		reads    int // pointer reads
+		warnings int
+		banned   bool
+	}{
+		{"15 minutes", 15 * time.Minute, nil, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 0, 0, false},
+		{"pointer on the last file read", time.Hour, []result{ptr(9)}, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 1, 0, false},
+		{"pointer behind, as it often is", time.Hour, []result{ptr(2)}, at(0), []time.Duration{6 * s, 6 * s, 12 * s}, 1, 0, false},
+		{"pointer on the missing file", time.Hour, []result{ptr(10)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
+		{"pointer ahead", time.Hour, []result{ptr(40)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
+		{"pointer too soon", time.Hour, []result{tooSoon}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 3, 0, false},
+		{"pointer too soon, then level", time.Hour, []result{tooSoon, ptr(9)}, at(6 * s), []time.Duration{6 * s, 6 * s, 12 * s}, 2, 0, false},
+		{"pointer ahead, then an older one", time.Hour, []result{ptr(40), ptr(9)}, nil, []time.Duration{6 * s, 6 * s, 12 * s}, 1, 1, false},
+		{"pointer fails, then level", time.Hour, []result{{err: errors.New("boom")}, ptr(9)}, at(12 * s), []time.Duration{6 * s, 6 * s, 6 * s}, 2, 0, false},
+		{"pointer rate limited, then level", time.Hour, []result{{err: &zkill.RetryAfterError{Wait: 37 * s}}, ptr(9)}, at(43 * s), []time.Duration{37 * s, 6 * s, 6 * s}, 2, 0, false},
+		{"banned", time.Hour, []result{{err: zkill.ErrBanned}}, nil, nil, 1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := captureSlog(t)
+			h := newHarness(t)
+			h.seed(t, 10, t0.Add(-tc.quiet))
+			h.src.pointers = tc.pointers
+			h.src.on(10, notFound())
+			h.clk.onSleep = func(n int) {
+				if n == 3 {
+					h.cancel()
+				}
+			}
+			if err := h.run(t); errors.Is(err, zkill.ErrBanned) != tc.banned {
+				t.Fatalf("Run = %v", err)
+			}
+			got := h.caughtUpAt(t)
+			if (got == nil) != (tc.want == nil) || got != nil && !got.Equal(*tc.want) {
+				t.Errorf("caught_up_at = %v, want %v", got, tc.want)
+			}
+			if !slices.Equal(h.clk.sleeps, tc.sleeps) {
+				t.Errorf("sleeps = %v, want %v", h.clk.sleeps, tc.sleeps)
+			}
+			if h.src.pointerN != tc.reads {
+				t.Errorf("pointer reads = %d, want %d", h.src.pointerN, tc.reads)
+			}
+			if n := strings.Count(logged.String(), aheadWarning); n != tc.warnings {
+				t.Errorf("warnings = %d, want %d: %s", n, tc.warnings, logged)
+			}
+			if h.checkpoint(t) != 10 {
+				t.Errorf("checkpoint moved to %d", h.checkpoint(t))
+			}
+		})
+	}
+}
+
+// Once a file is known to be missing, only reading on makes the feed live again.
+func TestLivePointerAheadUntilProgress(t *testing.T) {
+	h := newHarness(t)
+	st := &stampLog{Store: h.st}
+	h.src.pointers = []result{ptr(40), ptr(9)}
+	h.live = NewLive(h.src, st, nil, h.clk.clock())
+	h.seed(t, 10, t0.Add(-time.Hour))
+	h.src.on(10, append(manyNotFound(20), ok(1, "a", nil))...)
+	h.src.on(11, notFound())
+	var read time.Time // when 10 came at last
+	h.clk.onSleep = func(int) {
+		if read.IsZero() && len(st.stamps) > 0 {
+			read = h.clk.now()
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if len(st.stamps) != 1 || h.checkpoint(t) != 11 {
+		t.Fatalf("stamps = %v at checkpoint %d, want one, after reading 10", st.stamps, h.checkpoint(t))
+	}
+}
+
+// Each time the feed goes on without us is worth a new warning.
+func TestLivePointerAheadWarnsOncePerEpisode(t *testing.T) {
+	logged := captureSlog(t)
+	h := newHarness(t)
+	h.seed(t, 10, t0.Add(-time.Hour))
+	h.src.pointers = []result{ptr(40)}
+	h.src.on(10, append(manyNotFound(4), ok(1, "a", nil))...)
+	h.src.on(11, append(manyNotFound(25), ok(2, "b", nil))...) // well over 15 minutes
+	_ = h.run(t)
+	if n := strings.Count(logged.String(), aheadWarning); n != 2 {
+		t.Errorf("warnings = %d, want 2: %s", n, logged)
+	}
+}
+
+// limitedPointer refuses a pointer read within 5 minutes, as the client does.
+type limitedPointer struct {
+	*fakeSource
+	now  func() time.Time
+	last time.Time
+}
+
+func (p *limitedPointer) SequencePointer(ctx context.Context) (int64, error) {
+	if now := p.now(); p.last.IsZero() || now.Sub(p.last) >= 5*time.Minute {
+		p.last = now
+		return p.fakeSource.SequencePointer(ctx)
+	}
+	return 0, zkill.ErrPointerTooSoon
+}
+
+type stampLog struct {
+	*store.Store
+	stamps []time.Time
+}
+
+func (s *stampLog) MarkCaughtUp(_ context.Context, at time.Time) error {
+	s.stamps = append(s.stamps, at)
+	return nil
+}
+
+// A quiet feed stays caught up for as long as the pointer agrees, however
+// seldom the pointer may be read.
+func TestLiveQuietFeedStaysCaughtUp(t *testing.T) {
+	h := newHarness(t)
+	st := &stampLog{Store: h.st}
+	h.src.pointers = []result{ptr(9)}
+	h.live = NewLive(&limitedPointer{fakeSource: h.src, now: h.clk.now}, st, nil, h.clk.clock())
+	h.seed(t, 10, t0)
+	h.src.on(10, manyNotFound(120)...) // about two hours
+	h.clk.onSleep = func(n int) {
+		if n == 120 {
+			h.cancel()
+		}
+	}
+	_ = h.run(t)
+	if len(st.stamps) == 0 || h.clk.now().Sub(st.stamps[len(st.stamps)-1]) > 6*time.Minute {
+		t.Fatalf("stamps = %v, now %v", st.stamps, h.clk.now())
+	}
+	for i := 1; i < len(st.stamps); i++ {
+		if gap := st.stamps[i].Sub(st.stamps[i-1]); gap > 6*time.Minute {
+			t.Errorf("no stamp for %v before %v", gap, st.stamps[i])
+		}
 	}
 }
 

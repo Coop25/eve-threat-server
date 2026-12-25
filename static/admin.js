@@ -143,7 +143,7 @@ function renderUsers(users, tokensByUser, meId, now) {
       const tokenCell = toks.length
         ? '<div class="adm-tokens">' + toks.map((t) => {
           const used = ageSeconds(t.last_used_at, now);
-          return '<span class="adm-tok"><b>' + escapeHtml(t.name) + "</b><span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
+          return '<span class="adm-tok"><b>' + escapeHtml(t.name) + "</b>" + killTokenTags(t, killReadsPaused(u)) + "<span" + (used !== null && used < RECENT_SECONDS ? ' class="used-recent"' : "") + ">" +
             escapeHtml(t.last_used_at ? "used " + formatAge(t.last_used_at, now) : "never used") + "</span>" +
             '<button type="button" data-revoke-token="' + escapeHtml(t.id) + '" aria-label="Revoke token ' + escapeHtml(t.name) + " of " + escapeHtml(label) +
             '" title="Revoke">×</button></span>';
@@ -153,7 +153,7 @@ function renderUsers(users, tokensByUser, meId, now) {
       const lastCell = '<td class="' + (last === null ? "last-none" : last < RECENT_SECONDS ? "last-recent" : "last-old") + '">' + escapeHtml(formatAge(u.last_active_at, now)) + "</td>";
       if (u.is_super_admin) {
         return (
-          '<tr class="row-super"><td>' + who + '</td><td colspan="2" class="c"><span class="adm-cfg">Managed in the server configuration</span></td>' +
+          '<tr class="row-super"><td>' + who + '</td><td colspan="3" class="c"><span class="adm-cfg">Managed in the server configuration</span></td>' +
           lastCell + "<td>" + tokenCell + '</td><td class="c"></td></tr>'
         );
       }
@@ -163,7 +163,8 @@ function renderUsers(users, tokensByUser, meId, now) {
       const remove = you ? "" : '<button type="button" class="btn btn-danger btn-sm" data-remove="' + id + '">Remove</button>';
       return (
         '<tr class="' + (u.can_lookup ? "" : "row-nolook") + '"><td>' + who + '</td><td class="c">' + sw("can_lookup", u.can_lookup, "Can look up") +
-        '</td><td class="c">' + sw("can_manage_users", u.can_manage_users, "Can manage users") + "</td>" +
+        '</td><td class="c">' + sw("can_manage_users", u.can_manage_users, "Can manage users") +
+        '</td><td class="c">' + sw("can_read_api", u.can_read_api, "Can share kill activity") + "</td>" +
         lastCell + "<td>" + tokenCell + '</td><td class="c">' + remove + "</td></tr>"
       );
     })

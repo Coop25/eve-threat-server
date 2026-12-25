@@ -70,14 +70,14 @@
               <form method="post" action="/auth/link/discord" class="inline" id="link-discord" hidden><button type="submit" class="btn">Link Discord</button></form>
               <form method="post" action="/auth/link/eve" class="inline" id="link-eve" hidden><button type="submit" class="btn">Link EVE character</button></form>
             </div>
-            <p class="hint">You sign in to the other login to prove it's yours. If that login already has its own account here, that account is merged into this one: its permissions, blue and watch list, desktop tokens and intel move here, and your settings here are kept.</p>
+            <p class="hint">You sign in to the other login to prove it's yours. If that login already has its own account here, that account is merged into this one: its permissions, blue and watch list, tokens and intel move here, and your settings here are kept.</p>
           </div>
         </section>
 
         <section class="block" aria-labelledby="ep-h">
           <div class="block-h"><h2 id="ep-h">Desktop app endpoint</h2><span>Read only</span></div>
           <div class="block-b">
-            <p class="hint">Paste this address and one of your tokens into the desktop app to send local here.</p>
+            <p class="hint">Paste this address and a token that sends scans into the desktop app to send local here.</p>
             <div class="copy-row">
               <label class="sr" for="endpoint">Desktop endpoint URL</label>
               <input id="endpoint" type="text" readonly>
@@ -85,23 +85,37 @@
             </div>
             <ol class="steps" aria-label="Connecting the desktop app">
               <li><span>Copy the <b>endpoint</b> above.</span></li>
-              <li><span>Create a <b>token</b> for each PC that runs the app.</span></li>
+              <li><span>Create a <b>token</b> for the app, one for each PC.</span></li>
               <li><span>Paste both into the desktop app. Its scans show up on <a href="/">Scan</a> as yours.</span></li>
             </ol>
             <p class="hint pf-api-doc">Building your own client? <a href="https://github.com/Coop25/eve-threat-server/blob/master/docs/desktop-api.md" target="_blank" rel="noopener">Read the scan API docs</a>.</p>
+            <div class="pf-activity" id="activity-endpoint" hidden>
+              <label class="lbl" for="activity-url">Kill activity endpoint</label>
+              <div class="copy-row">
+                <input id="activity-url" type="text" readonly>
+                <button class="btn" type="button" id="copy-activity" aria-label="Copy kill activity endpoint">Copy</button>
+              </div>
+              <p class="hint pf-api-doc">For other tools that show kills by system. <a href="https://github.com/Coop25/eve-threat-server/blob/master/docs/activity-api.md" target="_blank" rel="noopener">Read the kill activity docs</a>.</p>
+            </div>
           </div>
         </section>
       </div>
 
       <div class="pf-stack">
         <section class="block" aria-labelledby="tok-h">
-          <div class="block-h"><h2 id="tok-h">Desktop tokens</h2><span><b id="token-count" class="count">0</b> active</span></div>
+          <div class="block-h"><h2 id="tok-h">Tokens</h2><span><b id="token-count" class="count">0</b> active</span></div>
           <div class="block-b">
             <form class="tok-form" id="token-form" autocomplete="off">
               <div class="field">
                 <label for="token-name">Name</label>
                 <input id="token-name" type="text" maxlength="64" required placeholder="e.g. Main PC">
               </div>
+              <fieldset class="tok-perms" id="token-perms" aria-describedby="token-perms-hint" hidden>
+                <legend class="lbl">This token can</legend>
+                <label class="switch"><input id="token-scan" type="checkbox" checked><span class="tr" aria-hidden="true"></span><span>Send scans<small>For the desktop app: puts local on your Scan page</small></span></label>
+                <label class="switch"><input id="token-read" type="checkbox"><span class="tr" aria-hidden="true"></span><span>Read kill activity<small>For other tools: kills by system. Everyone using that tool can see it</small></span></label>
+                <p class="hint" id="token-perms-hint">For another tool, untick Send scans.</p>
+              </fieldset>
               <button class="btn btn-primary" id="token-create" type="submit">
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8"/></svg>
                 Create token
@@ -122,19 +136,21 @@
                 <button class="btn btn-primary" type="button" id="copy-token">Copy</button>
                 <button class="btn" type="button" id="dismiss-token">Done</button>
               </div>
+              <div class="secret-addrs" id="new-token-addresses"></div>
             </div>
 
             <div class="pf-tbl-bar">
               <h3>Your tokens<span>newest first</span></h3>
-              <small>Revoking stops that desktop app at its next scan.</small>
+              <small>Revoking stops that app at its next request.</small>
             </div>
             <div class="pf-tbl-wrap">
               <table id="token-table" class="pf-table">
                 <thead><tr><th>Name</th><th>Created</th><th>Last used</th><th><span class="sr">Actions</span></th></tr></thead>
                 <tbody id="token-rows"></tbody>
               </table>
-              <p class="pf-empty" id="token-empty" hidden>No tokens yet. Create one above to connect the desktop app.</p>
+              <p class="pf-empty" id="token-empty" hidden>No tokens yet. Create one above to connect an app.</p>
             </div>
+            <p class="hint pf-paused" id="token-paused" hidden></p>
           </div>
         </section>
 

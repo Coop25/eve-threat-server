@@ -207,6 +207,7 @@ kbd { font: 11px/1 var(--mono); padding: 2px 4px; border: 1px solid var(--line-2
 .tag-nearby { color: var(--accent); border-color: var(--accent-line); }
 /* where a capsuleer kills: colored like the security of that space; filled
    when it is the space being scanned */
+.tag-paused { color: var(--caution); border-color: var(--caution-edge); }
 .tag-area { font-weight: 500; border-style: dotted; }
 .tag-area-hi { color: var(--sec-hi); border-color: var(--sec-hi); }
 .tag-area-low { color: var(--sec-low); border-color: var(--sec-low); }
@@ -962,8 +963,16 @@ main.page.pf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
 .steps li::before { content: counter(s); display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--line-2); font: 600 11px/1 var(--mono); color: var(--accent); }
 .steps b { color: var(--text); font-weight: 600; }
 
+/* the kill activity address, for users who may share it */
+.pf-activity { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pf-activity .lbl { display: block; margin-bottom: 3px; }
+
 /* tokens */
-.tok-form { display: flex; gap: 6px; align-items: flex-end; max-width: 560px; }
+.tok-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; max-width: 560px; }
+.tok-perms { flex: 0 0 100%; min-width: 0; margin: 4px 0; }
+/* a floated legend is a grid row of the box instead of sitting on its border */
+.tok-perms legend { float: left; padding: 0; }
+.tok-perms .hint { margin: 0; }
 .tok-form .btn-primary { height: 34px; }
 .pf-error { margin: 6px 0 0; font-size: 13px; color: var(--danger); }
 .pf-error:empty { display: none; }
@@ -979,11 +988,16 @@ main.page.pf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
   overflow-x: auto; white-space: nowrap; user-select: all;
 }
 .secret .copy-row .btn { height: 36px; }
+.secret-addrs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.secret-addrs:empty { display: none; }
+.secret-addrs .lbl { display: block; margin-bottom: 3px; }
 .pf-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 16px 0 8px; }
 .pf-tbl-bar h3 { margin: 0; font: 700 13px/1 var(--ui); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .pf-tbl-bar h3 span { color: var(--faint); letter-spacing: .04em; text-transform: none; font-weight: 500; margin-left: 6px; }
 .pf-tbl-bar small { color: var(--faint); font-size: 12px; }
-.pf-tbl-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--panel); }
+/* relative: contains the hidden header labels, or they widen the page */
+.pf-tbl-wrap { position: relative; overflow-x: auto; border: 1px solid var(--line); background: var(--panel); }
+.pf .pf-paused { margin: 8px 0 0; }
 .pf-table { width: 100%; border-collapse: collapse; min-width: 480px; }
 .pf-table th { background: var(--panel-2); text-align: left; padding: 7px 12px; font: 600 11px/1 var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--line-2); white-space: nowrap; }
 .pf-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: 14px; }
@@ -991,6 +1005,7 @@ main.page.pf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
 .pf-table tbody tr:hover td { background: rgba(255, 255, 255, .02); }
 .pf-table td.act { text-align: right; width: 1%; white-space: nowrap; }
 .t-name { font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.t-tags .tag { white-space: nowrap; }
 .t-name svg { color: var(--faint); flex: none; }
 .t-id { display: block; margin: 1px 0 0 22px; font: 11px var(--mono); color: var(--faint); }
 .used-live { color: var(--quiet); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
@@ -1020,6 +1035,9 @@ main.page.pf { display: block; margin: 0; padding: 18px max(16px, env(safe-area-
   .secret .copy-row { flex-wrap: wrap; }
   .secret .copy-row code { flex-basis: 100%; }
   .secret .copy-row .btn { flex: 1; }
+  .secret-addrs .copy-row { flex-wrap: nowrap; }
+  .secret-addrs .copy-row code { flex-basis: 0; }
+  .secret-addrs .copy-row .btn { flex: none; }
   .moved { grid-template-columns: auto minmax(0, 1fr); }
   .moved .btn { grid-column: 1 / -1; }
 }
@@ -1138,11 +1156,14 @@ main.page.adm { display: grid; gap: 14px; margin: 0; padding: 14px max(16px, env
 .adm-tok b { font: 500 12px var(--mono); color: var(--text); }
 .adm-tok span { color: var(--faint); }
 .adm-tok .used-recent { color: var(--quiet); }
+.adm-tok .tag { margin-left: 0; }
+.adm-tok .tag-paused { color: var(--caution); }
 .adm-tok button { min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 3px; background: none; border: 1px solid transparent; color: var(--faint); font-size: 14px; line-height: 1; }
 .adm-tok button:hover { color: var(--danger); border-color: var(--danger-line); background: var(--danger-tint); }
 .adm-tok button[data-confirming] { padding: 0 6px; font-size: 12px; font-weight: 600; color: #fff; background: var(--danger-solid); border-color: var(--danger-solid); }
 .adm-none { font-size: 12px; color: var(--placeholder); font-style: italic; }
 .adm-tbl-foot { padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; }
+.adm-tbl-foot p { flex: 0 0 100%; margin: 0; color: var(--muted); }
 
 /* add a user */
 .adm-add .block-b { display: grid; gap: 10px; }
@@ -1153,9 +1174,9 @@ main.page.adm { display: grid; gap: 14px; margin: 0; padding: 14px max(16px, env
 .adm-help { font-size: 12px; color: var(--faint); }
 .adm-err { font-size: 13px; color: var(--danger); }
 .adm-err:empty { display: none; }
-.adm-perm-row { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); background: var(--panel-2); }
-.adm-perm-row .switch { color: var(--text); }
-.adm-perm-row .switch small { display: block; color: var(--faint); font-size: 12px; }
+.adm-perm-row, .tok-perms { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); background: var(--panel-2); }
+.adm-perm-row .switch, .tok-perms .switch { color: var(--text); }
+.adm-perm-row .switch small, .tok-perms .switch small { display: block; color: var(--faint); font-size: 12px; }
 .adm-add .btn-primary { height: 36px; font-size: 15px; }
 
 /* open channels */
@@ -1730,6 +1751,10 @@ html.kiosk .map-zoom { bottom: 70px; } /* above Exit kiosk */
   .pf-table td { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; }
   .pf-table td[data-label]:not([data-label=""])::before { content: attr(data-label); color: var(--muted); }
   .pf-table td[data-label]:first-child::before { content: none; }
+  /* what a token can do goes on its own line, under the name */
+  .pf-table td:first-child:has(.t-tags) { flex-wrap: wrap; }
+  .pf-table td:first-child:has(.t-tags) .t-name { flex: 1; min-width: 0; }
+  .t-tags { order: 1; flex: 0 0 100%; padding-left: 16px; }
   .pf-table td.act { width: auto; justify-content: flex-end; padding-top: 6px; }
 
   /* Admin: the page column must not grow to the tables' width, so the

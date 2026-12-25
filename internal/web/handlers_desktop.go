@@ -36,19 +36,23 @@ const (
 // TokenStore is the slice of the store the token routes and the desktop
 // endpoint need.
 type TokenStore interface {
-	CreateToken(ctx context.Context, userID, name string) (string, store.Token, error)
+	CreateToken(ctx context.Context, userID, name string, p store.TokenPerms) (string, store.Token, error)
 	ListTokens(ctx context.Context, userID string) ([]store.Token, error)
 	RevokeToken(ctx context.Context, tokenID, actorUserID string, actorIsAdmin bool) error
-	UserForToken(ctx context.Context, plain string) (userID, tokenID string, err error)
+	UserForToken(ctx context.Context, plain string) (store.TokenAuth, error)
 }
 
 // tokenLimiter is a bounded set of per-token buckets kept in memory.
 type tokenLimiter struct {
+	rate, burst float64 // requests per second, and at once
+
 	mu      sync.Mutex
 	buckets map[string]*rateBucket
 }
 
-func newTokenLimiter() *tokenLimiter { return &tokenLimiter{buckets: map[string]*rateBucket{}} }
+func newTokenLimiter(rate, burst float64) *tokenLimiter {
+	return &tokenLimiter{rate: rate, burst: burst, buckets: map[string]*rateBucket{}}
+}
 
 // allow takes a token from the bucket; when empty it reports how long until
 // the next one.
@@ -60,13 +64,13 @@ func (l *tokenLimiter) allow(key string, now time.Time) (bool, time.Duration) {
 		if len(l.buckets) >= tokenBucketMax {
 			l.evictLocked(now)
 		}
-		l.buckets[key] = &rateBucket{tokens: desktopBurst - 1, lastSeen: now}
+		l.buckets[key] = &rateBucket{tokens: l.burst - 1, lastSeen: now}
 		return true, 0
 	}
-	b.tokens = min(desktopBurst, b.tokens+max(0, now.Sub(b.lastSeen).Seconds())*desktopRate)
+	b.tokens = min(l.burst, b.tokens+max(0, now.Sub(b.lastSeen).Seconds())*l.rate)
 	b.lastSeen = now
 	if b.tokens < 1 {
-		return false, time.Duration((1 - b.tokens) / desktopRate * float64(time.Second))
+		return false, time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
 	}
 	b.tokens--
 	return true, 0
@@ -103,34 +107,85 @@ func truncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// tokenUse is what a bearer-token request wants to do.
+type tokenUse int
+
+const (
+	useScan      tokenUse = iota // send scans
+	useReadKills                 // read kill activity
+)
+
+// bearerAuth checks that the request's bearer token, and the account that owns
+// it, may do use. When not (or when that cannot be checked) it writes the
+// 401, 403 or 503 itself and returns false.
+func (s *Server) bearerAuth(w http.ResponseWriter, r *http.Request, use tokenUse) (store.TokenAuth, bool) {
+	refuse := func(status int, msg string) (store.TokenAuth, bool) {
+		if status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+		}
+		if status == http.StatusServiceUnavailable {
+			writeUnavailable(w, msg)
+		} else {
+			writeError(w, status, msg)
+		}
+		return store.TokenAuth{}, false
+	}
+	plain := bearerToken(r)
+	if plain == "" {
+		return refuse(http.StatusUnauthorized, "missing or invalid token")
+	}
+	auth, err := s.deps.Tokens.UserForToken(r.Context(), plain)
+	if errors.Is(err, store.ErrTokenInvalid) {
+		return refuse(http.StatusUnauthorized, "missing or invalid token")
+	}
+	if err != nil {
+		log.Printf("bearer token lookup: %v", err)
+		return refuse(http.StatusServiceUnavailable, "token check unavailable")
+	}
+
+	// The token's own permission binds super-admins too.
+	ownerMay := auth.OwnerLookup
+	switch use {
+	case useScan:
+		if !auth.Perms.Scan {
+			return refuse(http.StatusForbidden, "this token cannot send scans")
+		}
+	case useReadKills:
+		if !auth.Perms.ReadKills {
+			return refuse(http.StatusForbidden, "this token cannot read kill activity")
+		}
+		ownerMay = ownerMay && auth.OwnerReadAPI
+	default:
+		return refuse(http.StatusForbidden, "forbidden")
+	}
+	if ownerMay {
+		return auth, true
+	}
+
+	// Configured super-admins always have every permission.
+	super, err := s.auth.accountSuperAdmin(r.Context(), auth.UserID)
+	switch {
+	case err != nil:
+		log.Printf("bearer token owner check: %v", err)
+		return refuse(http.StatusServiceUnavailable, "token check unavailable")
+	case super:
+		return auth, true
+	case !auth.OwnerLookup:
+		return refuse(http.StatusForbidden, "this account no longer has access")
+	default:
+		return refuse(http.StatusForbidden, "this account may not read kill activity")
+	}
+}
+
 // handleDesktopScan is POST /api/v1/scans for eve-maj-preview: bearer-token
 // authenticated, no cookies.
 func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	plain := bearerToken(r)
-	if plain == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, "missing or invalid token")
+	auth, ok := s.bearerAuth(w, r, useScan)
+	if !ok {
 		return
 	}
-	userID, tokenID, err := s.deps.Tokens.UserForToken(ctx, plain)
-	switch {
-	case errors.Is(err, store.ErrTokenInvalid):
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, "missing or invalid token")
-		return
-	case errors.Is(err, store.ErrNoAccess):
-		// Configured super-admins always have access.
-		if super, err := s.auth.accountSuperAdmin(ctx, userID); err != nil || !super {
-			writeError(w, http.StatusForbidden, "this account no longer has access")
-			return
-		}
-	case err != nil:
-		log.Printf("desktop token lookup: %v", err)
-		writeError(w, http.StatusServiceUnavailable, "token check unavailable")
-		return
-	}
-	if ok, wait := s.tokenLimit.allow(tokenID, s.deps.Now()); !ok {
+	if ok, wait := s.tokenLimit.allow(auth.TokenID, s.deps.Now()); !ok {
 		secs := max(1, int(math.Ceil(wait.Seconds())))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		writeError(w, http.StatusTooManyRequests, "too many scans; slow down")
@@ -165,7 +220,7 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		systemID = 0
 	}
 	character := truncateRunes(strings.TrimSpace(body.Character), maxCharacterLen)
-	cur, err := s.submitScan(ctx, userID, body.Text, systemID, character, "desktop")
+	cur, err := s.submitScan(ctx, auth.UserID, body.Text, systemID, character, "desktop")
 	if err != nil {
 		s.writeScanError(w, err)
 		return
@@ -174,7 +229,7 @@ func (s *Server) handleDesktopScan(w http.ResponseWriter, r *http.Request) {
 		log.Printf("desktop scan: client=%q", truncateRunes(c, maxClientLen))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"delivered": s.deps.Hub.HasUserPage(cur.ID, userID),
+		"delivered": s.deps.Hub.HasUserPage(cur.ID, auth.UserID),
 		"url":       strings.TrimRight(s.deps.PublicBaseURL, "/") + "/",
 		"session":   cur.ID,
 		// false when a system was sent but not recognised.

@@ -61,8 +61,13 @@ const staticBuildKey = "build"
 // StaticBuild returns the build identifier of the stored static data, or ""
 // when none has been loaded.
 func (s *Store) StaticBuild(ctx context.Context) (string, error) {
+	return staticBuild(ctx, s.pool)
+}
+
+// staticBuild is StaticBuild on the pool or inside a transaction.
+func staticBuild(ctx context.Context, q querier) (string, error) {
 	var v string
-	err := s.pool.QueryRow(ctx, `SELECT value FROM static_meta WHERE key=$1`, staticBuildKey).Scan(&v)
+	err := q.QueryRow(ctx, `SELECT value FROM static_meta WHERE key=$1`, staticBuildKey).Scan(&v)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

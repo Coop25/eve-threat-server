@@ -175,6 +175,7 @@ func newEnv(t *testing.T) *env {
 		OnUserAccessChanged: func(id string) { e.hub.CloseUser(id) },
 		Sessions:            hookedSessions{SessionStore: e.st, e: e},
 		Tokens:              e.st,
+		Activity:            e.st,
 		Hub:                 e.hub,
 		Breakdowns:          e.breakdowns,
 		Standings:           e.st,
@@ -394,6 +395,52 @@ func TestAdminAddsUserByIDThenLoginHasAccess(t *testing.T) {
 	}
 	if body := admin.mustStatus(200, "GET", "/api/admin/users", ""); !strings.Contains(body, userID) || !strings.Contains(body, "Name 200") {
 		t.Fatalf("list = %s", body)
+	}
+}
+
+func TestAdminGrantsReadAPI(t *testing.T) {
+	e := newEnv(t)
+	readAPI := func(c *client) bool {
+		t.Helper()
+		var v struct {
+			Permissions map[string]bool `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(c.mustStatus(200, "GET", "/api/me", "")), &v); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := v.Permissions["can_read_api"]
+		if !ok {
+			t.Fatalf("/api/me lacks can_read_api: %+v", v.Permissions)
+		}
+		return got
+	}
+	admin := e.newClient()
+	admin.login(adminID)
+	if !readAPI(admin) {
+		t.Fatal("a super-admin can read the API with nothing set")
+	}
+	if body := admin.mustStatus(200, "GET", "/api/admin/users", ""); !strings.Contains(body, `"can_read_api":true`) {
+		t.Fatalf("super-admin view = %s", body)
+	}
+	admin.mustStatus(201, "POST", "/api/admin/users", `{"user_id":"`+userID+`","can_lookup":true}`)
+	c := e.newClient()
+	c.login(userID)
+	if readAPI(c) {
+		t.Fatal("a new user must not read the API")
+	}
+	c.mustStatus(403, "PATCH", "/api/admin/users/"+userID, `{"can_read_api":true}`)
+	if out := admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, `{"can_read_api":true}`); !strings.Contains(out, `"can_read_api":true`) {
+		t.Fatalf("patch = %s", out)
+	}
+	c.login(userID) // the patch revoked the old session
+	if !readAPI(c) {
+		t.Fatal("granted permission missing from /api/me")
+	}
+	// Switching something else leaves it granted.
+	for _, body := range []string{`{"can_manage_users":true}`, `{"can_lookup":false}`, `{"can_lookup":true}`} {
+		if out := admin.mustStatus(200, "PATCH", "/api/admin/users/"+userID, body); !strings.Contains(out, `"can_read_api":true`) {
+			t.Fatalf("patch %s = %s", body, out)
+		}
 	}
 }
 

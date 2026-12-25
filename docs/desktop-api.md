@@ -12,7 +12,8 @@ On the server's **Profile** page:
 - **Desktop app endpoint**: the full URL to post to, for example
   `https://threat.example.com/api/v1/scans`. Use it as shown; don't build it
   yourself.
-- **Desktop tokens**: create one per PC or program. The token is shown
+- **Tokens**: create one per PC or program. If the form asks what the token
+  can do, leave **Send scans** ticked: this API needs it. The token is shown
   **once**: store it like a password (for example in the OS credential store).
   Revoke it on the same page; an admin can also revoke it.
 
@@ -69,10 +70,11 @@ Every response is JSON. Errors are `{"error": "<message>"}`.
 | `200` | `... "system_resolved": false` | The scan was kept, but the `system` you sent was not recognised; the page shows it as an unknown system. |
 | `401` | `missing or invalid token` (with `WWW-Authenticate: Bearer`) | Token missing, wrong or revoked. Stop sending and ask the user for a new token. |
 | `403` | `this account no longer has access` | The user's access was removed. Stop sending. |
+| `403` | `this token cannot send scans` | The token was made without Send scans. Stop sending and ask the user for a new token with it ticked. |
 | `413` | `scan too large: at most 5000 lines and 256 KiB` (the server's limits) | Don't resend the same text. |
 | `422` | `no character names found`, `invalid JSON body` or `unreadable request body` | Nothing that looks like a Local list (or bad JSON). Don't resend the same text. |
 | `429` | `too many scans; slow down` (with `Retry-After: <seconds>`) | Wait `Retry-After` seconds before the next request. |
-| `503` | `token check unavailable` | The server could not check the token right now. Try again later. |
+| `503` | `token check unavailable` (with `Retry-After: 5`) | The server could not check the token right now. Wait `Retry-After` seconds, then try again. |
 | `500` | `failed to submit scan` | Server error. Try again later. |
 
 `url` is the scan page (`https://threat.example.com/`); `session` is the

@@ -166,7 +166,7 @@ Nobody gets in without being added (super-admins from
    up** (and **Can manage users** for other admins).
 4. They sign in again and have access.
 
-Removing a user signs them out everywhere, revokes their desktop tokens, ends
+Removing a user signs them out everywhere, revokes their tokens, ends
 channels they own and closes their open pages; they must be added again to
 return.
 
@@ -177,7 +177,7 @@ characters to one account from **Profile → Linked logins**: **Link Discord**
 or **Link EVE character** runs that provider's sign-in, and the login is
 added to the account they are signed in to. After that, signing in with any
 of the account's logins opens the same account, with the same permissions,
-settings, blue and watch list, intel and desktop tokens. Linking uses the
+settings, blue and watch list, intel and tokens. Linking uses the
 redirect URLs already registered with Discord and EVE; there is nothing new
 to set up.
 
@@ -196,8 +196,10 @@ Each user sets up their own desktop app:
 
 1. Open **Profile**. Copy the **Desktop app endpoint**
    (`<ETS_PUBLIC_BASE_URL>/api/v1/scans`).
-2. Under **Desktop tokens**, create a token, give it a name (e.g. the machine), and copy it; it is shown
-   only once.
+2. Under **Tokens**, create a token, give it a name (e.g. the machine), and copy it; it is shown
+   only once. If the form asks what the token can do, leave **Send scans**
+   ticked. For a token another tool reads kills with, see
+   [Kill activity for other tools](#kill-activity-for-other-tools).
 3. Paste both into eve-maj-preview's threat server settings.
 
 Writing your own client? The full contract, with every response code, the
@@ -211,9 +213,58 @@ solar system ID); the card appears on that user's open page. A `200` answers
 `delivered` says whether one of the user's pages was open, and
 `system_resolved` is `false` when a `system` was sent but not recognised. The
 scan is still accepted then, scored as an unknown system (both ways, the worse
-verdict wins). A `422` means no pilot names were found (or the body is not
+verdict wins). A `422` means no capsuleer names were found (or the body is not
 valid JSON). Tokens are limited to 1 scan per second (burst 5) and can be
 revoked on the profile page or by an admin.
+
+### Kill activity for other tools
+
+Another tool, such as a wormhole chain mapper, can read the last 7 days of kills
+by system. Give its developer, or their AI agent,
+[docs/activity-api.md](docs/activity-api.md): it is all they need.
+
+1. On the **Admin** page, switch on **Kill activity** for the user who will own
+   the token. They need **Look up** too. Kill activity is off for everyone until
+   you switch it on; super-admins always have it.
+2. That user opens **Profile → Tokens**, enters a name, **unticks Send scans**,
+   ticks **Read kill activity** and creates the token.
+3. They give the tool the token and the **Kill activity endpoint** address from
+   the same page.
+
+- **One token serves a whole group.** Everyone who uses the tool sees this kill
+  data, also people you never added here. Revoking the token cuts them all off.
+- **Switching the permission off only pauses reading.** Switching it on again, or
+  merging the account into one that has it, brings the tokens back. To end it for
+  good, revoke the token or remove the user.
+- **Privacy:** this app does not log or store which systems were asked for. Extra
+  logging you add to Postgres or a proxy could.
+
+**The first start after updating** builds an index before the site answers. On a
+test database of 4.6 million generated kills it took about 30 seconds and 138 MB
+of disk. Your hardware and database will differ. The health check's
+`start_period` in `docker-compose.yml` is now 10 minutes to allow for it; if you
+keep your own copy of that file, change it there too. If the tunnel did not
+start, run `docker compose up -d` again.
+
+- **Don't update during the nightly [backup](#backups)** (03:00 UTC unless you
+  changed it). The update waits until the dump has finished, and the site is down
+  all that time.
+- **If the index build fails**, for example because the disk is full, the app
+  restarts and tries again. Free some space, or go back: the previous version
+  still starts on this database.
+
+**Speed:** measured on a Postgres limited to 2 CPUs and 4 GB, with 4.6 million
+generated kills. An answer for the 200 busiest systems, about 40,000 kills, took
+0.8 seconds, also with two at once, and 0.9 to 1.0 right after Postgres
+restarted. With two such reads running all the time, looking up the kills of 200
+capsuleers took 0.75 seconds instead of 0.5. With nothing cached, as after the
+host restarts, an answer needs 9 to 10 seconds. That is over the 4-second limit,
+so the first requests get a `503` that tells the tool to try again. In the test
+the third try worked.
+
+**Rolling back:** versions before this feature refuse tokens made without Send
+scans. They ignore what a token may do, so a token with both permissions can
+still send scans there, but they have no kill activity to read.
 
 ### Blues and watchlist
 

@@ -477,6 +477,14 @@ test("desktopState is on when a token was used in the last 10 minutes", () => {
   assert.strictEqual(app.desktopState(null, now), "off");
 });
 
+test("desktopState ignores tokens that cannot send scans: another tool uses those", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const last_used_at = new Date(now - 60000).toISOString();
+  assert.strictEqual(app.desktopState([{ last_used_at, can_scan: false }], now), "off");
+  assert.strictEqual(app.desktopState([{ last_used_at, can_scan: true }], now), "on");
+  assert.strictEqual(app.desktopState([{ last_used_at, can_scan: false }, { last_used_at, can_scan: true }], now), "on");
+});
+
 // settingsDom is a stub page with the sidebar's radio groups, checkboxes and numbers.
 function settingsDom() {
   const radio = (name, value) => ({ name, value, checked: false, type: "radio" });

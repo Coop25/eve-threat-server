@@ -15,23 +15,28 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var (
-	// ErrTokenInvalid means the token is malformed, unknown or revoked.
-	ErrTokenInvalid = errors.New("invalid token")
-	// ErrNoAccess means the token is valid but its user lacks lookup access.
-	ErrNoAccess = errors.New("user has no access")
-)
+// ErrTokenInvalid means the token is malformed, unknown or revoked.
+var ErrTokenInvalid = errors.New("invalid token")
 
 const (
 	tokenPrefix = "ets_"
-	// tokenRandomBytes is the secret's size; the encoded token length follows.
+	// noScanTokenPrefix starts a token that cannot send scans. Servers from
+	// before token permissions let any token scan; they refuse this prefix.
+	noScanTokenPrefix = "etsr_"
+	// tokenRandomBytes is the secret's size; the encoded length follows.
 	tokenRandomBytes = 32
-	tokenLen         = len(tokenPrefix) + 43 // base64url of 32 bytes, unpadded
+	tokenSecretLen   = 43 // base64url of 32 bytes, unpadded
 	// lastUsedInterval bounds how often a busy token writes last_used_at.
 	lastUsedInterval = time.Minute
 )
 
-// Token is a desktop API token's metadata; the secret is never stored.
+// TokenPerms is what a token may do.
+type TokenPerms struct {
+	Scan      bool // send scans
+	ReadKills bool // read kill activity
+}
+
+// Token is an API token's metadata; the secret is never stored.
 type Token struct {
 	ID         string
 	UserID     string
@@ -39,6 +44,15 @@ type Token struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	Perms      TokenPerms
+}
+
+// TokenAuth is a live token and its owner's stored permissions. It does not
+// know configured super-admins; the caller applies those.
+type TokenAuth struct {
+	UserID, TokenID           string
+	Perms                     TokenPerms
+	OwnerLookup, OwnerReadAPI bool
 }
 
 func hashToken(plain string) string {
@@ -58,11 +72,12 @@ func (s *Store) registerTokenHooks() {
 	})
 }
 
-const tokenColumns = `id, user_id, name, created_at, last_used_at, revoked_at`
+const tokenColumns = `id, user_id, name, created_at, last_used_at, revoked_at, can_scan, can_read_kills`
 
 func scanToken(row pgx.Row) (Token, error) {
 	var t Token
-	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt)
+	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt,
+		&t.Perms.Scan, &t.Perms.ReadKills)
 	return t, err
 }
 
@@ -70,20 +85,24 @@ func scanToken(row pgx.Row) (Token, error) {
 // so a concurrent RemoveUser cannot leave a live token behind: the insert
 // share-locks the user row that RemoveUser locks). The plain value is returned once;
 // only its SHA-256 is stored.
-func (s *Store) CreateToken(ctx context.Context, userID, name string) (string, Token, error) {
+func (s *Store) CreateToken(ctx context.Context, userID, name string, p TokenPerms) (string, Token, error) {
 	secret := make([]byte, tokenRandomBytes)
 	if _, err := rand.Read(secret); err != nil {
 		return "", Token{}, err
 	}
-	plain := tokenPrefix + base64.RawURLEncoding.EncodeToString(secret)
+	prefix := tokenPrefix
+	if !p.Scan {
+		prefix = noScanTokenPrefix
+	}
+	plain := prefix + base64.RawURLEncoding.EncodeToString(secret)
 	id, err := randomToken(12)
 	if err != nil {
 		return "", Token{}, err
 	}
 	tok, err := scanToken(s.pool.QueryRow(ctx, `
-		INSERT INTO api_tokens (id, user_id, name, token_hash)
-		SELECT $1, u.user_id, $3, $4 FROM app_users u WHERE u.user_id = $2 FOR SHARE OF u
-		RETURNING `+tokenColumns, id, userID, name, hashToken(plain)))
+		INSERT INTO api_tokens (id, user_id, name, token_hash, can_scan, can_read_kills)
+		SELECT $1, u.user_id, $3, $4, $5, $6 FROM app_users u WHERE u.user_id = $2 FOR SHARE OF u
+		RETURNING `+tokenColumns, id, userID, name, hashToken(plain), p.Scan, p.ReadKills))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", Token{}, ErrUserNotFound
 	}
@@ -130,38 +149,46 @@ func (s *Store) RevokeToken(ctx context.Context, tokenID, actorUserID string, ac
 	return nil
 }
 
+// validTokenForm reports whether plain looks like a token CreateToken made.
+func validTokenForm(plain string) bool {
+	secret, ok := strings.CutPrefix(plain, tokenPrefix)
+	if !ok {
+		secret, ok = strings.CutPrefix(plain, noScanTokenPrefix)
+	}
+	return ok && len(secret) == tokenSecretLen
+}
+
 // UserForToken resolves a plain token on every call (no cache, so revocation
 // and access changes apply immediately). Unknown, revoked or malformed tokens,
-// and tokens whose user has no app_users row,
-// are ErrTokenInvalid; a token whose user lacks can_lookup is
-// ErrNoAccess, returned together with the user ID so the caller can apply
-// configured super-admins.
-func (s *Store) UserForToken(ctx context.Context, plain string) (userID, tokenID string, err error) {
-	if len(plain) != tokenLen || !strings.HasPrefix(plain, tokenPrefix) {
-		return "", "", ErrTokenInvalid
+// and tokens whose user has no app_users row, are ErrTokenInvalid. A token
+// whose user lacks a permission still resolves: the caller decides what the
+// token and its owner must be allowed to do.
+func (s *Store) UserForToken(ctx context.Context, plain string) (TokenAuth, error) {
+	if !validTokenForm(plain) {
+		return TokenAuth{}, ErrTokenInvalid
 	}
-	var revoked, canLookup bool
-	err = s.pool.QueryRow(ctx, `
-		SELECT t.id, t.user_id, t.revoked_at IS NOT NULL, u.can_lookup
+	var a TokenAuth
+	var revoked bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT t.id, t.user_id, t.revoked_at IS NOT NULL, t.can_scan, t.can_read_kills,
+			u.can_lookup, u.can_read_api
 		FROM api_tokens t JOIN app_users u ON u.user_id = t.user_id
-		WHERE t.token_hash = $1`, hashToken(plain)).Scan(&tokenID, &userID, &revoked, &canLookup)
+		WHERE t.token_hash = $1`, hashToken(plain)).Scan(&a.TokenID, &a.UserID, &revoked,
+		&a.Perms.Scan, &a.Perms.ReadKills, &a.OwnerLookup, &a.OwnerReadAPI)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", ErrTokenInvalid
+		return TokenAuth{}, ErrTokenInvalid
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("look up token: %w", err)
+		return TokenAuth{}, fmt.Errorf("look up token: %w", err)
 	}
 	if revoked {
-		return "", "", ErrTokenInvalid
+		return TokenAuth{}, ErrTokenInvalid
 	}
 	if _, err := s.pool.Exec(ctx, `
 		UPDATE api_tokens SET last_used_at = NOW()
 		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - make_interval(secs => $2))`,
-		tokenID, lastUsedInterval.Seconds()); err != nil {
+		a.TokenID, lastUsedInterval.Seconds()); err != nil {
 		log.Printf("update token last_used_at: %v", err)
 	}
-	if !canLookup {
-		return userID, tokenID, ErrNoAccess
-	}
-	return userID, tokenID, nil
+	return a, nil
 }
