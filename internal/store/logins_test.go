@@ -110,6 +110,11 @@ func TestLinkMergesAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	yes := true
+	if _, err := s.PatchUserPermissions(ctx, acctB, PermissionPatch{ReadAPI: &yes}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Linking B's alt merges all of B into A.
 	res, err := s.LinkLogin(ctx, acctA, DiscordUser{ID: acctC, Username: "Alt Two"})
 	if err != nil || res.Absorbed != acctB {
@@ -119,7 +124,7 @@ func TestLinkMergesAccount(t *testing.T) {
 		t.Fatal("absorbed account must be deleted")
 	}
 	a, _, _ := s.GetUser(ctx, acctA)
-	if !a.CanLookup || !a.CanManageUsers {
+	if !a.CanLookup || !a.CanManageUsers || !a.CanReadAPI {
 		t.Fatalf("permissions not combined: %+v", a)
 	}
 	got, _ := s.GetSettings(ctx, acctA)

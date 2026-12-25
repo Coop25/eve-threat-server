@@ -80,12 +80,30 @@ func TestPatchUserPermissionsKeepsUnsetFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := true
-	u, err := s.PatchUserPermissions(ctx, id, nil, &yes)
+	u, err := s.PatchUserPermissions(ctx, id, PermissionPatch{ManageUsers: &yes})
 	if err != nil || !u.CanLookup || !u.CanManageUsers || u.SessionVersion != 2 {
 		t.Fatalf("patch = %+v, %v", u, err)
 	}
-	if _, err := s.PatchUserPermissions(ctx, "999999999999999999", &yes, nil); !errors.Is(err, ErrUserNotFound) {
+	if _, err := s.PatchUserPermissions(ctx, "999999999999999999", PermissionPatch{Lookup: &yes}); !errors.Is(err, ErrUserNotFound) {
 		t.Fatalf("patch unknown = %v", err)
+	}
+}
+
+func TestReadAPIPermission(t *testing.T) {
+	s := NewTestStore(t)
+	ctx := context.Background()
+	const id = "123456789012345678"
+	u, err := s.AddUser(ctx, id, true, false)
+	if err != nil || u.CanReadAPI {
+		t.Fatalf("add = %+v, %v", u, err)
+	}
+	yes := true
+	got, err := s.PatchUserPermissions(ctx, id, PermissionPatch{ReadAPI: &yes})
+	if err != nil || !got.CanReadAPI || !got.CanLookup || got.CanManageUsers || got.SessionVersion != u.SessionVersion+1 {
+		t.Fatalf("patch = %+v, %v", got, err)
+	}
+	if u, err = s.AddUser(ctx, id, true, false); err != nil || u.CanReadAPI {
+		t.Fatalf("add again = %+v, %v", u, err)
 	}
 }
 

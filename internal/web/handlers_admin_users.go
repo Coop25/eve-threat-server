@@ -18,6 +18,7 @@ type userJSON struct {
 	AvatarURL      string      `json:"avatar_url"`
 	CanLookup      bool        `json:"can_lookup"`
 	CanManageUsers bool        `json:"can_manage_users"`
+	CanReadAPI     bool        `json:"can_read_api"`
 	IsSuperAdmin   bool        `json:"is_super_admin"`
 	LastActiveAt   *time.Time  `json:"last_active_at,omitempty"`
 	Logins         []loginJSON `json:"logins"`
@@ -26,7 +27,7 @@ type userJSON struct {
 func (s *Server) userView(u store.User, linked []store.Login) userJSON {
 	v := userJSON{
 		UserID: u.UserID, Username: u.Username, AvatarURL: u.AvatarURL,
-		CanLookup: u.CanLookup, CanManageUsers: u.CanManageUsers,
+		CanLookup: u.CanLookup, CanManageUsers: u.CanManageUsers, CanReadAPI: u.CanReadAPI,
 		Logins: accountLogins(u, linked, ""),
 	}
 	if !u.LastActiveAt.IsZero() {
@@ -34,7 +35,7 @@ func (s *Server) userView(u store.User, linked []store.Login) userJSON {
 		v.LastActiveAt = &t
 	}
 	if s.auth.anySuperAdmin(u.UserID, linked) {
-		v.IsSuperAdmin, v.CanLookup, v.CanManageUsers = true, true, true
+		v.IsSuperAdmin, v.CanLookup, v.CanManageUsers, v.CanReadAPI = true, true, true, true
 	}
 	return v
 }
@@ -144,6 +145,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CanLookup      *bool `json:"can_lookup"`
 		CanManageUsers *bool `json:"can_manage_users"`
+		CanReadAPI     *bool `json:"can_read_api"`
 	}
 	if !decodeJSONBody(w, r, &body) {
 		return
@@ -155,12 +157,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !s.notSuperAdmin(w, r, id) {
 		return
 	}
-	if body.CanLookup == nil && body.CanManageUsers == nil {
+	if body.CanLookup == nil && body.CanManageUsers == nil && body.CanReadAPI == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
 	// Merged in SQL so concurrent patches of different fields cannot lose updates.
-	u, err := s.auth.users.PatchUserPermissions(r.Context(), id, body.CanLookup, body.CanManageUsers)
+	u, err := s.auth.users.PatchUserPermissions(r.Context(), id, store.PermissionPatch{
+		Lookup: body.CanLookup, ManageUsers: body.CanManageUsers, ReadAPI: body.CanReadAPI,
+	})
 	if err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			writeError(w, http.StatusNotFound, "user not found")

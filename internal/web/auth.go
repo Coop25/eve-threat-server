@@ -81,6 +81,7 @@ type Session struct {
 	AvatarURL      string
 	CanLookup      bool
 	CanManageUsers bool
+	CanReadAPI     bool
 	IsSuperAdmin   bool
 }
 
@@ -137,7 +138,7 @@ type UserStore interface {
 	BumpSessionVersion(ctx context.Context, userID string) error
 	TouchUser(ctx context.Context, d store.DiscordUser) (store.User, bool, error)
 	EnsureUser(ctx context.Context, userID string) error
-	PatchUserPermissions(ctx context.Context, userID string, canLookup, canManage *bool) (store.User, error)
+	PatchUserPermissions(ctx context.Context, userID string, p store.PermissionPatch) (store.User, error)
 	RecordAccessRequest(ctx context.Context, d store.DiscordUser) error
 	ListAccessRequests(ctx context.Context) ([]store.AccessRequest, error)
 	DismissAccessRequest(ctx context.Context, userID string) error
@@ -498,7 +499,7 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 			}
 			superAdmin = a.anySuperAdmin(c.Subject, logins)
 		}
-		s.CanLookup, s.CanManageUsers = rec.CanLookup, rec.CanManageUsers
+		s.CanLookup, s.CanManageUsers, s.CanReadAPI = rec.CanLookup, rec.CanManageUsers, rec.CanReadAPI
 		if rec.Username != "" {
 			s.Username, s.AvatarURL = rec.Username, rec.AvatarURL
 		}
@@ -509,7 +510,7 @@ func (a *authService) resolveSession(r *http.Request) (Session, bool, error) {
 		return Session{}, false, nil
 	}
 	if superAdmin {
-		s.CanLookup, s.CanManageUsers, s.IsSuperAdmin = true, true, true
+		s.CanLookup, s.CanManageUsers, s.CanReadAPI, s.IsSuperAdmin = true, true, true, true
 	}
 	return s, true, nil
 }

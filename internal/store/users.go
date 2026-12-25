@@ -22,6 +22,7 @@ type User struct {
 	AvatarURL      string
 	CanLookup      bool
 	CanManageUsers bool
+	CanReadAPI     bool // may create tokens that read kill activity
 	SessionVersion int64
 	LastActiveAt   time.Time // zero when never seen
 	CreatedAt      time.Time
@@ -52,13 +53,13 @@ func (s *Store) OnUserRemoved(h UserRemovedHook) {
 }
 
 const userColumns = `user_id, username, avatar_url, can_lookup, can_manage_users,
-	session_version, last_active_at, created_at`
+	can_read_api, session_version, last_active_at, created_at`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	var last *time.Time
 	if err := row.Scan(&u.UserID, &u.Username, &u.AvatarURL, &u.CanLookup, &u.CanManageUsers,
-		&u.SessionVersion, &last, &u.CreatedAt); err != nil {
+		&u.CanReadAPI, &u.SessionVersion, &last, &u.CreatedAt); err != nil {
 		return User{}, err
 	}
 	if last != nil {
@@ -131,6 +132,7 @@ func (s *Store) AddUser(ctx context.Context, userID string, canLookup, canManage
 		ON CONFLICT (user_id) DO UPDATE
 		SET can_lookup = EXCLUDED.can_lookup,
 			can_manage_users = EXCLUDED.can_manage_users,
+			can_read_api = FALSE,
 			session_version = app_users.session_version + 1,
 			updated_at = NOW()
 		RETURNING `+userColumns, id, canLookup, canManage))
@@ -244,17 +246,23 @@ func (s *Store) TouchUser(ctx context.Context, d DiscordUser) (User, bool, error
 	return u, true, nil
 }
 
+// PermissionPatch names the permissions to change; a nil field is left alone.
+type PermissionPatch struct {
+	Lookup, ManageUsers, ReadAPI *bool
+}
+
 // PatchUserPermissions changes only the non-nil permissions, merged in SQL so
 // concurrent patches of different fields cannot overwrite each other, and
 // bumps session_version. It returns the updated user.
-func (s *Store) PatchUserPermissions(ctx context.Context, userID string, canLookup, canManage *bool) (User, error) {
+func (s *Store) PatchUserPermissions(ctx context.Context, userID string, p PermissionPatch) (User, error) {
 	u, err := scanUser(s.pool.QueryRow(ctx, `
 		UPDATE app_users
 		SET can_lookup = COALESCE($2, can_lookup),
 			can_manage_users = COALESCE($3, can_manage_users),
+			can_read_api = COALESCE($4, can_read_api),
 			session_version = session_version + 1, updated_at = NOW()
 		WHERE user_id = $1
-		RETURNING `+userColumns, strings.TrimSpace(userID), canLookup, canManage))
+		RETURNING `+userColumns, strings.TrimSpace(userID), p.Lookup, p.ManageUsers, p.ReadAPI))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrUserNotFound
 	}

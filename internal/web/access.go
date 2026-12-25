@@ -130,6 +130,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"permissions": map[string]bool{
 			"can_lookup":       sess.CanLookup,
 			"can_manage_users": sess.CanManageUsers,
+			"can_read_api":     sess.CanReadAPI,
 			"is_super_admin":   sess.IsSuperAdmin,
 		},
 	})

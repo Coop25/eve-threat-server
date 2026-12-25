@@ -242,7 +242,8 @@ func mergeAccount(ctx context.Context, tx pgx.Tx, a, b string) ([]string, error)
 	}{
 		{"combine permissions", `
 			UPDATE app_users x SET can_lookup = x.can_lookup OR y.can_lookup,
-				can_manage_users = x.can_manage_users OR y.can_manage_users, updated_at = NOW()
+				can_manage_users = x.can_manage_users OR y.can_manage_users,
+				can_read_api = x.can_read_api OR y.can_read_api, updated_at = NOW()
 			FROM app_users y WHERE x.user_id = $1 AND y.user_id = $2`, false},
 		{"move settings", `
 			UPDATE user_settings SET user_id = $1
