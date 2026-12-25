@@ -36,7 +36,8 @@ const (
 	activityBurst = 5.0
 
 	// activityLiveWithin is how lately the live feed must have been at its
-	// head to count as live. It is stamped about every 3 minutes.
+	// head to count as live. It is stamped about every 3 minutes, or every 5
+	// when no kill has come for 15 minutes.
 	activityLiveWithin = 5 * time.Minute
 )
 

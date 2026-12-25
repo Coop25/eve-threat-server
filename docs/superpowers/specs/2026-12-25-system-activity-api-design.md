@@ -105,7 +105,7 @@ token reaching scans, channels or lists; scans slowing down; a false "quiet".
 - `coverage.complete` is false when any part of the 7 days may be missing, or when
   `live` is false.
 - `coverage.live` is true when the live feed was at its head in the last 5 minutes
-  (it is stamped about every 3) and is neither off nor banned. `caught_up_at` is
+  (it is stamped about every 3, or every 5 in a quiet spell) and is neither off nor banned. `caught_up_at` is
   that moment, or null: kills after it may not be here yet. A 404 on the next feed
   file means the head only within 15 minutes of the last kill. After that the
   feed's sequence pointer has to agree, on every stamp.

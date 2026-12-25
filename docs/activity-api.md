@@ -240,7 +240,7 @@ in whole seconds.
 | Field | Type | Null or empty | Meaning |
 |---|---|---|---|
 | `complete` | boolean | no | `false` when kills from any part of the 7 days may be missing, or when `live` is `false`. |
-| `live` | boolean | no | `true` when the server had read everything in the live kill feed at some moment in the last 5 minutes, and the feed is not switched off or blocked. |
+| `live` | boolean | no | `true` when the server had read everything in the live kill feed at some moment in the last 5 minutes, and the feed is not switched off or blocked. If the feed ever skips a kill file, `live` can stay `true` for a while, usually under an hour, before the server notices. |
 | `caught_up_at` | time | `null` before the first time | That moment. Kills after it may not be here yet. It can be set while `live` is `false`. |
 
 Coverage is about kills that zKillboard published. A kill nobody published is
